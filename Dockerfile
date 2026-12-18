@@ -2,7 +2,8 @@
 #
 # Multi-stage build of the tempro server image.
 #   docker build -t ghcr.io/tempro-app/tempro:dev .
-# Multi-arch (linux/amd64 + linux/arm64) is produced in CI with buildx:
+# CI currently builds linux/amd64 only (no push). Multi-arch images
+# (linux/amd64 + linux/arm64) are planned in the release workflow:
 #   docker buildx build --platform linux/amd64,linux/arm64 .
 #
 # Runtime properties: distroless (no shell, no package manager), non-root

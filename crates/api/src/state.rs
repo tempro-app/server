@@ -5,8 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::role::RoleSet;
 
-/// Readiness flag flipped once the process can serve traffic
-/// (migrations checked, dependencies reachable).
+/// Whether the process accepts new traffic (served by `/readyz`).
+///
+/// The process lifecycle sets it once the listener is bound and clears it as
+/// soon as a graceful shutdown begins. It does not check dependencies yet:
+/// database reachability will be added together with the storage layer.
 #[derive(Debug, Clone, Default)]
 pub struct Readiness(Arc<AtomicBool>);
 

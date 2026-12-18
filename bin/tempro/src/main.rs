@@ -19,7 +19,7 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Serve { roles } => serve::run(config, roles).await,
         Command::Migrate => {
-            let backend: tempro_storage::Backend = config.database_url.parse()?;
+            let backend: tempro_storage::Backend = config.database_url.expose().parse()?;
             tracing::info!(?backend, "no migrations defined yet; nothing to do");
             Ok(())
         }

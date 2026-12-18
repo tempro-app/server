@@ -4,9 +4,9 @@
 //! business' IANA time zone and turned into absolute [`TimeRange`]s for a given
 //! date, correctly handling daylight saving time transitions.
 
-use jiff::Timestamp;
 use jiff::civil::{Date, Time, Weekday};
-use jiff::tz::TimeZone;
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::time_range::TimeRange;
 
@@ -138,9 +138,10 @@ impl WeeklySchedule {
 
     /// Absolute working ranges for `date`, in chronological order.
     ///
-    /// Wall-clock times that do not exist (spring-forward gap) are shifted
-    /// forward and ambiguous ones (fall-back fold) resolve to the earlier
-    /// instant, following RFC 5545 "compatible" disambiguation.
+    /// Wall-clock times that do not exist (spring-forward gap) resolve to the
+    /// end of the gap, that is, the transition instant: an interval that
+    /// starts or ends inside the gap keeps exactly its real part. Ambiguous
+    /// times (fall-back fold) resolve to the earlier instant.
     ///
     /// # Errors
     /// Returns [`ScheduleError::Unresolvable`] for dates outside the supported range.
@@ -150,7 +151,7 @@ impl WeeklySchedule {
             let start = self.resolve(date, interval.start)?;
             let end = self.resolve(date, interval.end)?;
             // An interval that lies entirely inside a spring-forward gap
-            // collapses to nothing: there is no time to work in it.
+            // collapses to nothing (start == end): there is no time to work in it.
             if let Ok(range) = TimeRange::new(start, end) {
                 ranges.push(range);
             }
@@ -159,13 +160,32 @@ impl WeeklySchedule {
     }
 
     fn resolve(&self, date: Date, time: Time) -> Result<Timestamp, ScheduleError> {
-        date.to_datetime(time)
-            .to_zoned_datetime(self.time_zone.clone())
-            .map(|zoned| zoned.timestamp())
+        let ambiguous = self
+            .time_zone
+            .to_ambiguous_timestamp(date.to_datetime(time));
+        let in_gap = matches!(ambiguous.offset(), AmbiguousOffset::Gap { .. });
+        // "Compatible" disambiguation: earlier instant in a fold; in a gap,
+        // the wall-clock time shifted forward by the gap length.
+        let compatible = ambiguous
+            .compatible()
             .map_err(|err| ScheduleError::Unresolvable {
                 date,
                 reason: err.to_string(),
-            })
+            })?;
+        if !in_gap {
+            return Ok(compatible);
+        }
+        // Inside a gap the earliest real instant at or after the requested
+        // wall-clock time is the transition itself, which is the latest
+        // transition at or before the shifted-forward instant.
+        let probe = compatible
+            .checked_add(SignedDuration::from_nanos(1))
+            .unwrap_or(compatible);
+        Ok(self
+            .time_zone
+            .preceding(probe)
+            .next()
+            .map_or(compatible, |transition| transition.timestamp()))
     }
 }
 
@@ -346,14 +366,52 @@ mod tests {
     }
 
     #[test]
-    fn start_inside_the_spring_gap_is_shifted_forward() {
+    fn start_inside_the_spring_gap_starts_when_the_gap_ends() {
         let mut s = WeeklySchedule::new(madrid());
         s.add_interval(Weekday::Sunday, interval(hm(2, 30), hm(5, 0)))
             .expect("no overlap");
-        // 02:30 does not exist; it resolves to 03:30 CEST (01:30Z).
+        // 02:30 does not exist; work starts at 03:00 CEST (01:00Z).
         assert_eq!(
             s.working_ranges(date(2026, 3, 29)),
-            Ok(vec![range("2026-03-29T01:30:00Z", "2026-03-29T03:00:00Z")])
+            Ok(vec![range("2026-03-29T01:00:00Z", "2026-03-29T03:00:00Z")])
+        );
+    }
+
+    #[test]
+    fn interval_straddling_the_end_of_the_spring_gap_keeps_its_real_part() {
+        // [02:30, 03:15): 02:00-03:00 does not exist on 2026-03-29, but
+        // 03:00-03:15 CEST (01:00Z-01:15Z) is real working time.
+        let mut s = WeeklySchedule::new(madrid());
+        s.add_interval(Weekday::Sunday, interval(hm(2, 30), hm(3, 15)))
+            .expect("no overlap");
+        assert_eq!(
+            s.working_ranges(date(2026, 3, 29)),
+            Ok(vec![range("2026-03-29T01:00:00Z", "2026-03-29T01:15:00Z")])
+        );
+    }
+
+    #[test]
+    fn interval_ending_inside_the_spring_gap_ends_at_the_transition() {
+        // [01:00, 02:30): only 01:00-02:00 CET (00:00Z-01:00Z) exists.
+        let mut s = WeeklySchedule::new(madrid());
+        s.add_interval(Weekday::Sunday, interval(hm(1, 0), hm(2, 30)))
+            .expect("no overlap");
+        assert_eq!(
+            s.working_ranges(date(2026, 3, 29)),
+            Ok(vec![range("2026-03-29T00:00:00Z", "2026-03-29T01:00:00Z")])
+        );
+    }
+
+    #[test]
+    fn start_inside_the_fall_back_fold_uses_the_earlier_instant() {
+        // 2026-10-25: 02:00-03:00 happens twice; 02:30 resolves to the first
+        // occurrence (02:30 CEST = 00:30Z); 04:00 CET is 03:00Z.
+        let mut s = WeeklySchedule::new(madrid());
+        s.add_interval(Weekday::Sunday, interval(hm(2, 30), hm(4, 0)))
+            .expect("no overlap");
+        assert_eq!(
+            s.working_ranges(date(2026, 10, 25)),
+            Ok(vec![range("2026-10-25T00:30:00Z", "2026-10-25T03:00:00Z")])
         );
     }
 

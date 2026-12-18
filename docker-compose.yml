@@ -3,13 +3,18 @@
 #   cp .env.example .env            # then edit .env
 #   docker compose up -d            # uses COMPOSE_PROFILES from .env (sqlite by default)
 #
-# Profiles:
+# Profiles (enable exactly one of sqlite / postgres):
 #   sqlite    one container, SQLite in the "tempro-data" volume (simplest)
-#   postgres  tempro + PostgreSQL
+#   postgres  tempro + PostgreSQL (requires POSTGRES_PASSWORD in .env)
 #   proxy     + Caddy with automatic HTTPS for TEMPRO_DOMAIN
-#   updater   TODO: automatic updates with backup and rollback (design §25)
+#   updater   planned: automatic updates with backup and rollback
 #
 # Example: COMPOSE_PROFILES=postgres,proxy docker compose up -d
+#
+# tempro's plain HTTP port is published on 127.0.0.1 only (TEMPRO_HTTP_BIND).
+# With the proxy profile Caddy reaches tempro over the internal network.
+# Set TEMPRO_HTTP_BIND=0.0.0.0 only to reach tempro without the proxy, for
+# example inside a trusted LAN.
 
 x-tempro: &tempro
   image: ${TEMPRO_IMAGE:-ghcr.io/tempro-app/tempro:stable}
@@ -20,7 +25,7 @@ x-tempro: &tempro
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   tmpfs: ["/tmp"]
-  ports: ["8080:8080"]
+  ports: ["${TEMPRO_HTTP_BIND:-127.0.0.1}:${TEMPRO_HTTP_PORT:-8080}:8080"]
   networks:
     default:
       aliases: [tempro]
@@ -49,10 +54,27 @@ services:
       postgres:
         condition: service_healthy
 
+  # Fails fast with a clear message when POSTGRES_PASSWORD is missing.
+  # (A required "${POSTGRES_PASSWORD:?}" variable would also break the sqlite
+  # profile, because Compose interpolates every service, enabled or not.)
+  postgres-preflight:
+    image: postgres:18-alpine
+    profiles: [postgres]
+    restart: "no"
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    entrypoint:
+      - sh
+      - -c
+      - '[ -n "$$POSTGRES_PASSWORD" ] || { echo "POSTGRES_PASSWORD is empty: set a long random value in .env" >&2; exit 1; }'
+
   postgres:
     image: postgres:18-alpine
     profiles: [postgres]
     restart: unless-stopped
+    depends_on:
+      postgres-preflight:
+        condition: service_completed_successfully
     environment:
       POSTGRES_USER: tempro
       POSTGRES_DB: tempro
@@ -81,8 +103,7 @@ services:
       - caddy-data:/data
       - caddy-config:/config
 
-  # updater:
-  #   TODO (design §25): small container that pulls the new image, backs up
+  # updater (planned): small container that pulls the new image, backs up
   #   /data, recreates tempro, checks /readyz and rolls back on failure.
   #   It needs the Docker socket; that risk will be documented and opt-in.
   #   profiles: [updater]

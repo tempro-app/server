@@ -44,7 +44,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Probe"
-              example: { status: starting }
+              example: { status: not_ready }
   /v1/meta:
     get:
       operationId: getMeta
@@ -66,7 +66,7 @@ components:
       properties:
         status:
           type: string
-          enum: [ok, ready, starting]
+          enum: [ok, ready, not_ready]
     Role:
       type: string
       enum: [api, realtime, worker, hub]

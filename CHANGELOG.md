@@ -17,3 +17,5 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   `migrate`, `--version`; configuration from file and environment.
 - Business panel skeleton (Vite + React + TypeScript).
 - Dockerfile (distroless, non-root) and Compose profiles `sqlite`, `postgres`, `proxy`.
+- Graceful shutdown: `/readyz` turns unavailable on SIGTERM/Ctrl+C, optional
+  drain delay, bounded drain timeout (`TEMPRO_SHUTDOWN__*`).

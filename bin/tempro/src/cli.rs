@@ -31,11 +31,25 @@ pub(crate) enum Command {
 }
 
 #[cfg(test)]
+// `figment::Jail` closures must return `figment::Error`, which is large by design.
+#[allow(clippy::result_large_err)]
 mod tests {
-    use clap::CommandFactory;
+    use clap::{CommandFactory, FromArgMatches};
+    use figment::Jail;
     use tempro_api::Role;
 
     use super::*;
+
+    /// Parses like the real binary but ignores `TEMPRO_*` variables, so the
+    /// tests do not depend on the environment of the developer or CI.
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        let command = Cli::command()
+            .mut_arg("config", |arg| arg.env(None))
+            .mut_subcommand("serve", |serve| serve.mut_arg("roles", |arg| arg.env(None)));
+        command
+            .try_get_matches_from(args)
+            .and_then(|matches| Cli::from_arg_matches(&matches))
+    }
 
     #[test]
     fn cli_definition_is_valid() {
@@ -43,15 +57,30 @@ mod tests {
     }
 
     #[test]
+    fn roles_and_config_can_come_from_the_environment() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("TEMPRO_ROLE", "worker");
+            jail.set_env("TEMPRO_CONFIG", "from-env.toml");
+            let cli = Cli::try_parse_from(["tempro", "serve"]).expect("valid args");
+            assert_eq!(cli.config, Some(PathBuf::from("from-env.toml")));
+            let Command::Serve { roles } = cli.command else {
+                panic!("expected serve");
+            };
+            assert_eq!(roles.iter().collect::<Vec<_>>(), vec![Role::Worker]);
+            Ok(())
+        });
+    }
+
+    #[test]
     fn serve_defaults_to_all_roles() {
-        let cli = Cli::try_parse_from(["tempro", "serve"]).expect("valid args");
+        let cli = parse(&["tempro", "serve"]).expect("valid args");
         assert!(matches!(cli.command, Command::Serve { roles } if roles == RoleSet::all()));
     }
 
     #[test]
     fn serve_accepts_combined_roles() {
-        let cli =
-            Cli::try_parse_from(["tempro", "serve", "--role", "api,realtime"]).expect("valid");
+        let cli = parse(&["tempro", "serve", "--role", "api,realtime"]).expect("valid");
         let Command::Serve { roles } = cli.command else {
             panic!("expected serve");
         };
@@ -63,13 +92,12 @@ mod tests {
 
     #[test]
     fn serve_rejects_unknown_roles() {
-        assert!(Cli::try_parse_from(["tempro", "serve", "--role", "db"]).is_err());
+        assert!(parse(&["tempro", "serve", "--role", "db"]).is_err());
     }
 
     #[test]
     fn migrate_and_global_config_flag_parse() {
-        let cli =
-            Cli::try_parse_from(["tempro", "migrate", "--config", "tempro.toml"]).expect("valid");
+        let cli = parse(&["tempro", "migrate", "--config", "tempro.toml"]).expect("valid");
         assert!(matches!(cli.command, Command::Migrate));
         assert_eq!(cli.config, Some(PathBuf::from("tempro.toml")));
     }

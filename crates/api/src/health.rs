@@ -17,14 +17,18 @@ pub(crate) async fn healthz() -> Json<Probe> {
     Json(Probe { status: "ok" })
 }
 
-/// Readiness: the process can serve traffic.
+/// Readiness: the process accepts new traffic. It is unavailable while the
+/// process starts and again as soon as a graceful shutdown begins, so load
+/// balancers stop routing to it before connections are drained.
 pub(crate) async fn readyz(State(state): State<AppState>) -> (StatusCode, Json<Probe>) {
     if state.readiness.is_ready() {
         (StatusCode::OK, Json(Probe { status: "ready" }))
     } else {
         (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(Probe { status: "starting" }),
+            Json(Probe {
+                status: "not_ready",
+            }),
         )
     }
 }
@@ -51,7 +55,17 @@ mod tests {
     async fn readyz_is_unavailable_until_marked_ready() {
         let (status, body) = get(state(), "/readyz").await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(json(&body), json!({ "status": "starting" }));
+        assert_eq!(json(&body), json!({ "status": "not_ready" }));
+    }
+
+    #[tokio::test]
+    async fn readyz_is_unavailable_again_once_shutdown_begins() {
+        let state = state();
+        state.readiness().set(true);
+        state.readiness().set(false);
+        let (status, body) = get(state, "/readyz").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(json(&body), json!({ "status": "not_ready" }));
     }
 
     #[tokio::test]

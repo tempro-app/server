@@ -50,7 +50,7 @@ GEMINI.md
 .aider*
 .copilot/
 .github/copilot-instructions.md
-skills/
+/skills/
 .engram/
 
 # ---- Server specific ----

@@ -14,6 +14,8 @@
 //! salon's time zone, bookings are absolute instants). It performs no IO at
 //! runtime beyond reading the time zone database, which can be bundled.
 
+#![warn(missing_docs)]
+
 pub mod schedule;
 pub mod time_range;
 

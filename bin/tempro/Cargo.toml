@@ -26,6 +26,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 figment = { workspace = true, features = ["test"] }
+tokio = { workspace = true, features = ["io-util"] }
 
 [lints]
 workspace = true

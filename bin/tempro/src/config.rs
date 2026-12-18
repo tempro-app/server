@@ -2,8 +2,10 @@
 //! `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 //! `TEMPRO_LOG__FORMAT=json`).
 
+use std::fmt;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::time::Duration;
 
 use figment::Figment;
 use figment::providers::{Env, Format, Serialized, Toml};
@@ -15,9 +17,61 @@ pub(crate) struct Config {
     /// Address the HTTP server binds to.
     pub(crate) listen: SocketAddr,
     /// Database connection URL (`sqlite://...` or `postgres://...`).
-    pub(crate) database_url: String,
+    pub(crate) database_url: DatabaseUrl,
     /// Logging options.
     pub(crate) log: LogConfig,
+    /// Graceful shutdown options.
+    pub(crate) shutdown: ShutdownConfig,
+}
+
+/// Database connection URL. It may contain a password, so its `Debug`
+/// output only shows the scheme.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct DatabaseUrl(String);
+
+impl DatabaseUrl {
+    /// The full URL, credentials included. Never log it.
+    pub(crate) fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for DatabaseUrl {
+    fn from(url: &str) -> Self {
+        Self(url.to_owned())
+    }
+}
+
+impl fmt::Debug for DatabaseUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.split_once("://") {
+            Some((scheme, _)) => write!(f, "DatabaseUrl({scheme}://[redacted])"),
+            None => f.write_str("DatabaseUrl([redacted])"),
+        }
+    }
+}
+
+/// Graceful shutdown options.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ShutdownConfig {
+    /// Seconds to keep serving after `/readyz` turns unavailable, so load
+    /// balancers stop routing new requests before the listener closes
+    /// (for example, a few seconds in Kubernetes).
+    pub(crate) drain_delay_secs: u64,
+    /// Upper bound, in seconds, for in-flight requests and open connections
+    /// to finish once the listener closes; remaining ones are dropped.
+    pub(crate) timeout_secs: u64,
+}
+
+impl ShutdownConfig {
+    pub(crate) const fn drain_delay(&self) -> Duration {
+        Duration::from_secs(self.drain_delay_secs)
+    }
+
+    pub(crate) const fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_secs)
+    }
 }
 
 /// Logging options.
@@ -43,10 +97,17 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 8080)),
-            database_url: "sqlite://data/tempro.db?mode=rwc".to_owned(),
+            // Relative to the working directory (`./data/tempro.db`), handy for
+            // `cargo run`. The Docker image uses the absolute
+            // `sqlite:///data/tempro.db` (note the third slash).
+            database_url: DatabaseUrl::from("sqlite://data/tempro.db?mode=rwc"),
             log: LogConfig {
                 filter: "info".to_owned(),
                 format: LogFormat::Pretty,
+            },
+            shutdown: ShutdownConfig {
+                drain_delay_secs: 0,
+                timeout_secs: 20,
             },
         }
     }
@@ -73,21 +134,68 @@ impl Config {
 // `figment::Jail` closures must return `figment::Error`, which is large by design.
 #[allow(clippy::result_large_err)]
 mod tests {
+    use std::time::Duration;
+
     use figment::Jail;
 
     use super::*;
 
     #[test]
     fn defaults_apply_without_file_or_env() {
-        Jail::expect_with(|_| {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
             assert_eq!(Config::load(None).expect("valid"), Config::default());
             Ok(())
         });
     }
 
     #[test]
+    fn shutdown_defaults_are_bounded() {
+        let shutdown = Config::default().shutdown;
+        assert_eq!(shutdown.drain_delay(), Duration::ZERO);
+        assert_eq!(shutdown.timeout(), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn shutdown_settings_come_from_the_environment() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS", "5");
+            jail.set_env("TEMPRO_SHUTDOWN__TIMEOUT_SECS", "15");
+            let shutdown = Config::load(None).expect("valid").shutdown;
+            assert_eq!(shutdown.drain_delay(), Duration::from_secs(5));
+            assert_eq!(shutdown.timeout(), Duration::from_secs(15));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn debug_output_never_contains_the_database_password() {
+        let config = Config {
+            database_url: DatabaseUrl::from("postgres://tempro:s3cr3t-pass@db:5432/tempro"),
+            ..Config::default()
+        };
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("s3cr3t-pass"), "{debug}");
+        assert!(debug.contains("postgres://[redacted]"), "{debug}");
+        assert_eq!(
+            config.database_url.expose(),
+            "postgres://tempro:s3cr3t-pass@db:5432/tempro"
+        );
+    }
+
+    #[test]
+    fn debug_output_redacts_urls_without_a_scheme() {
+        assert_eq!(
+            format!("{:?}", DatabaseUrl::from("user:pass@host")),
+            "DatabaseUrl([redacted])"
+        );
+    }
+
+    #[test]
     fn file_overrides_defaults_and_env_overrides_file() {
         Jail::expect_with(|jail| {
+            jail.clear_env();
             jail.create_file(
                 "tempro.toml",
                 r#"
@@ -102,7 +210,7 @@ mod tests {
 
             let config = Config::load(Some(Path::new("tempro.toml"))).expect("valid");
             assert_eq!(config.listen, SocketAddr::from(([127, 0, 0, 1], 9100)));
-            assert_eq!(config.database_url, "postgres://tempro@db/tempro");
+            assert_eq!(config.database_url.expose(), "postgres://tempro@db/tempro");
             assert_eq!(config.log.format, LogFormat::Json);
             assert_eq!(config.log.filter, "debug");
             Ok(())
@@ -111,7 +219,8 @@ mod tests {
 
     #[test]
     fn missing_explicit_file_is_an_error() {
-        Jail::expect_with(|_| {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
             assert!(Config::load(Some(Path::new("missing.toml"))).is_err());
             Ok(())
         });
@@ -120,6 +229,7 @@ mod tests {
     #[test]
     fn invalid_values_are_rejected() {
         Jail::expect_with(|jail| {
+            jail.clear_env();
             jail.set_env("TEMPRO_LISTEN", "not-an-address");
             assert!(Config::load(None).is_err());
             Ok(())

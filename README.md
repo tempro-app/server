@@ -3,8 +3,9 @@
 Server of [tempro](https://github.com/tempro-app), an open-source (AGPL-3.0)
 booking platform for hair salons and barbershops with 0% commission.
 
-One Rust binary runs everywhere: the multi-tenant cloud, the hub, and
-self-hosted installs (Docker, Windows, Linux, macOS). In Kubernetes the same
+One Rust binary is meant to run everywhere: the multi-tenant cloud, the hub,
+and self-hosted installs. Today it ships as a Docker image; native installers
+for Windows, Linux and macOS are planned. In Kubernetes the same
 image runs with different roles (`--role api|realtime|worker|hub`); self-hosted
 installs run every role in one process (`--role all`).
 
@@ -12,17 +13,17 @@ installs run every role in one process (`--role all`).
 
 ## Repository layout
 
-| Path | Contents |
-|---|---|
-| `crates/core` | Pure domain (no IO): time ranges, schedules, availability, policies. Strict TDD, 100% line coverage enforced in CI. |
-| `crates/storage` | SQLite and PostgreSQL adapters. |
-| `crates/api` | HTTP adapter (axum): probes, `/v1` API, public pages. |
-| `crates/identity` | Token verification; OIDC issuance on the hub. |
-| `crates/hub`, `crates/hub-client` | Hub module and the client instances use to talk to it. |
-| `crates/notify`, `crates/jobs` | Notifications and the database-backed job queue. |
-| `bin/tempro` | CLI: `serve`, `migrate`, `--version`. |
-| `web/panel` | Business panel (Vite + React + TypeScript), to be embedded in the binary. |
-| `api/openapi.yaml` | HTTP contract. |
+| Path | Status | Contents |
+|---|---|---|
+| `crates/core` | working | Pure domain (no IO): time ranges and weekly schedules (DST aware). Availability and booking policies are planned. Strict TDD, 100% line coverage enforced in CI. |
+| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`. The rest of the `/v1` API and public pages are planned. |
+| `crates/storage` | started | Parses the database URL (SQLite or PostgreSQL). Adapters and migrations are planned. |
+| `crates/identity` | planned | Token verification; OIDC issuance on the hub. |
+| `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
+| `crates/notify`, `crates/jobs` | planned | Notifications and the database-backed job queue. |
+| `bin/tempro` | working | CLI: `serve`, `migrate` (no migrations yet), `--version`. Only the HTTP probes and `/v1/meta` run today; the `realtime`, `worker` and `hub` roles are accepted but not implemented. |
+| `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
+| `api/openapi.yaml` | working | HTTP contract of the endpoints above. |
 
 ## Requirements
 
@@ -34,11 +35,11 @@ installs run every role in one process (`--role all`).
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace            # or: cargo nextest run --workspace
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo nextest run --workspace --all-features --locked   # or: cargo test --workspace --locked
 
 # Domain coverage (requires cargo-llvm-cov)
-cargo llvm-cov --package tempro-core --fail-under-lines 100
+cargo llvm-cov --package tempro-core --locked --fail-under-lines 100
 
 # Panel
 cd web/panel
@@ -64,6 +65,18 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 cp .env.example .env    # edit it; .env is never committed
 docker compose up -d    # profile from COMPOSE_PROFILES: sqlite, postgres, proxy
 ```
+
+Choose exactly one of `sqlite` or `postgres` (they share port 8080 and the
+data volume); `proxy` adds Caddy with automatic HTTPS. tempro's own port is
+published on `127.0.0.1:8080` only, so the plain HTTP port is never exposed
+to the network. To reach it from other machines without the proxy (for
+example inside a salon's LAN), set `TEMPRO_HTTP_BIND=0.0.0.0` in `.env`.
+The `postgres` profile refuses to start until `POSTGRES_PASSWORD` is set.
+
+On shutdown (SIGTERM or Ctrl+C) `/readyz` turns unavailable first, the server
+keeps serving for `TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS` (default `0`), then it
+stops accepting connections and waits at most
+`TEMPRO_SHUTDOWN__TIMEOUT_SECS` (default `20`) for in-flight requests.
 
 The image (`ghcr.io/tempro-app/tempro`) is distroless, runs as a non-root user
 and works with a read-only root filesystem; only `/data` is writable.
