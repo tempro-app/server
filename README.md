@@ -66,17 +66,22 @@ cp .env.example .env    # edit it; .env is never committed
 docker compose up -d    # profile from COMPOSE_PROFILES: sqlite, postgres, proxy
 ```
 
-Choose exactly one of `sqlite` or `postgres` (they share port 8080 and the
-data volume); `proxy` adds Caddy with automatic HTTPS. tempro's own port is
-published on `127.0.0.1:8080` only, so the plain HTTP port is never exposed
-to the network. To reach it from other machines without the proxy (for
-example inside a salon's LAN), set `TEMPRO_HTTP_BIND=0.0.0.0` in `.env`.
-The `postgres` profile refuses to start until `POSTGRES_PASSWORD` is set.
+Choose exactly one of `sqlite` or `postgres` (they share the published port
+and the data volume); `proxy` adds Caddy with automatic HTTPS. The
+`postgres` profile refuses to start until `POSTGRES_PASSWORD` is set.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TEMPRO_HTTP_BIND` | `127.0.0.1` | Host address tempro's plain HTTP port is published on. Keep the default so it is never exposed to the network; set `0.0.0.0` only to reach tempro without the proxy, for example inside a salon's trusted LAN. |
+| `TEMPRO_HTTP_PORT` | `8080` | Host port for it (the container always listens on 8080). |
+| `TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS` | `0` | Seconds to keep serving after `/readyz` turns unavailable on shutdown. |
+| `TEMPRO_SHUTDOWN__TIMEOUT_SECS` | `20` | Upper bound, in seconds, for in-flight requests once the listener closes. |
 
 On shutdown (SIGTERM or Ctrl+C) `/readyz` turns unavailable first, the server
-keeps serving for `TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS` (default `0`), then it
-stops accepting connections and waits at most
-`TEMPRO_SHUTDOWN__TIMEOUT_SECS` (default `20`) for in-flight requests.
+keeps serving for the drain delay, then it stops accepting connections and
+waits at most the shutdown timeout for in-flight requests. A second signal
+exits immediately. Compose gives the containers a 30 s `stop_grace_period`
+before Docker kills them; keep it above drain delay + timeout.
 
 The image (`ghcr.io/tempro-app/tempro`) is distroless, runs as a non-root user
 and works with a read-only root filesystem; only `/data` is writable.

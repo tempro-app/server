@@ -11,6 +11,16 @@
 #
 # Example: COMPOSE_PROFILES=postgres,proxy docker compose up -d
 #
+# Variables (all optional, set them in .env):
+#   TEMPRO_HTTP_BIND   host address tempro's plain HTTP port is published on
+#                      (default 127.0.0.1)
+#   TEMPRO_HTTP_PORT   host port for it (default 8080; the container always
+#                      listens on 8080)
+#   TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS  seconds to keep serving after /readyz
+#                      turns unavailable on shutdown (default 0)
+#   TEMPRO_SHUTDOWN__TIMEOUT_SECS      upper bound for in-flight requests once
+#                      the listener closes (default 20)
+#
 # tempro's plain HTTP port is published on 127.0.0.1 only (TEMPRO_HTTP_BIND).
 # With the proxy profile Caddy reaches tempro over the internal network.
 # Set TEMPRO_HTTP_BIND=0.0.0.0 only to reach tempro without the proxy, for
@@ -25,6 +35,11 @@ x-tempro: &tempro
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   tmpfs: ["/tmp"]
+  # Docker sends SIGKILL after this grace period. It must exceed the drain
+  # delay plus the shutdown timeout (TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS +
+  # TEMPRO_SHUTDOWN__TIMEOUT_SECS, 0 + 20 by default) so in-flight requests
+  # can finish; raise it if you raise those.
+  stop_grace_period: 30s
   ports: ["${TEMPRO_HTTP_BIND:-127.0.0.1}:${TEMPRO_HTTP_PORT:-8080}:8080"]
   networks:
     default:
@@ -38,6 +53,8 @@ services:
       TEMPRO_DATABASE_URL: "sqlite:///data/tempro.db?mode=rwc"
       TEMPRO_LOG__FILTER: ${TEMPRO_LOG__FILTER:-info}
       TEMPRO_LOG__FORMAT: ${TEMPRO_LOG__FORMAT:-json}
+      TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS: ${TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS:-0}
+      TEMPRO_SHUTDOWN__TIMEOUT_SECS: ${TEMPRO_SHUTDOWN__TIMEOUT_SECS:-20}
     volumes:
       - tempro-data:/data
 
@@ -48,6 +65,8 @@ services:
       TEMPRO_DATABASE_URL: "postgres://tempro:${POSTGRES_PASSWORD:-}@postgres:5432/tempro"
       TEMPRO_LOG__FILTER: ${TEMPRO_LOG__FILTER:-info}
       TEMPRO_LOG__FORMAT: ${TEMPRO_LOG__FORMAT:-json}
+      TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS: ${TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS:-0}
+      TEMPRO_SHUTDOWN__TIMEOUT_SECS: ${TEMPRO_SHUTDOWN__TIMEOUT_SECS:-20}
     volumes:
       - tempro-data:/data
     depends_on:
@@ -61,6 +80,9 @@ services:
     image: postgres:18-alpine
     profiles: [postgres]
     restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     entrypoint:

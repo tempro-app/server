@@ -178,6 +178,10 @@ impl WeeklySchedule {
         // Inside a gap the earliest real instant at or after the requested
         // wall-clock time is the transition itself, which is the latest
         // transition at or before the shifted-forward instant.
+        // `preceding` excludes its argument, and `compatible` may be exactly
+        // the transition instant, so probe one nanosecond later to include it.
+        // The addition only overflows at `Timestamp::MAX`, where no gap can
+        // exist; falling back to `compatible` then keeps a valid instant.
         let probe = compatible
             .checked_add(SignedDuration::from_nanos(1))
             .unwrap_or(compatible);

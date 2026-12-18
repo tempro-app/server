@@ -24,9 +24,14 @@ pub(crate) struct Config {
     pub(crate) shutdown: ShutdownConfig,
 }
 
-/// Database connection URL. It may contain a password, so its `Debug`
-/// output only shows the scheme.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Default database: relative to the working directory (`./data/tempro.db`),
+/// handy for `cargo run`. The Docker image uses the absolute
+/// `sqlite:///data/tempro.db` (note the third slash).
+const DEFAULT_DATABASE_URL: &str = "sqlite://data/tempro.db?mode=rwc";
+
+/// Database connection URL. It may contain a password, so its `Debug` and
+/// `Serialize` output only show the scheme.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct DatabaseUrl(String);
 
@@ -34,6 +39,20 @@ impl DatabaseUrl {
     /// The full URL, credentials included. Never log it.
     pub(crate) fn expose(&self) -> &str {
         &self.0
+    }
+
+    /// `scheme://[redacted]`, or `[redacted]` when there is no scheme.
+    fn redacted(&self) -> String {
+        match self.0.split_once("://") {
+            Some((scheme, _)) => format!("{scheme}://[redacted]"),
+            None => "[redacted]".to_owned(),
+        }
+    }
+}
+
+impl Serialize for DatabaseUrl {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.redacted())
     }
 }
 
@@ -45,10 +64,7 @@ impl From<&str> for DatabaseUrl {
 
 impl fmt::Debug for DatabaseUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0.split_once("://") {
-            Some((scheme, _)) => write!(f, "DatabaseUrl({scheme}://[redacted])"),
-            None => f.write_str("DatabaseUrl([redacted])"),
-        }
+        write!(f, "DatabaseUrl({})", self.redacted())
     }
 }
 
@@ -97,10 +113,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 8080)),
-            // Relative to the working directory (`./data/tempro.db`), handy for
-            // `cargo run`. The Docker image uses the absolute
-            // `sqlite:///data/tempro.db` (note the third slash).
-            database_url: DatabaseUrl::from("sqlite://data/tempro.db?mode=rwc"),
+            database_url: DatabaseUrl::from(DEFAULT_DATABASE_URL),
             log: LogConfig {
                 filter: "info".to_owned(),
                 format: LogFormat::Pretty,
@@ -119,7 +132,10 @@ impl Config {
     /// # Errors
     /// Returns an error when a source cannot be parsed or a value is invalid.
     pub(crate) fn load(file: Option<&Path>) -> Result<Self, Box<figment::Error>> {
-        let mut figment = Figment::from(Serialized::defaults(Self::default()));
+        // `DatabaseUrl` serializes redacted, so its real default is supplied
+        // on its own, on top of the other defaults.
+        let mut figment = Figment::from(Serialized::defaults(Self::default()))
+            .merge(Serialized::default("database_url", DEFAULT_DATABASE_URL));
         if let Some(path) = file {
             figment = figment.merge(Toml::file_exact(path));
         }
@@ -134,8 +150,6 @@ impl Config {
 // `figment::Jail` closures must return `figment::Error`, which is large by design.
 #[allow(clippy::result_large_err)]
 mod tests {
-    use std::time::Duration;
-
     use figment::Jail;
 
     use super::*;
@@ -182,6 +196,19 @@ mod tests {
             config.database_url.expose(),
             "postgres://tempro:s3cr3t-pass@db:5432/tempro"
         );
+    }
+
+    #[test]
+    fn serialized_config_never_contains_the_database_password() {
+        let config = Config {
+            database_url: DatabaseUrl::from("postgres://tempro:s3cr3t-pass@db:5432/tempro"),
+            ..Config::default()
+        };
+        let serialized: String = Figment::from(Serialized::defaults(&config))
+            .extract_inner("database_url")
+            .expect("database_url is serialized");
+        assert!(!serialized.contains("s3cr3t-pass"), "{serialized}");
+        assert_eq!(serialized, "postgres://[redacted]");
     }
 
     #[test]

@@ -14,7 +14,8 @@ pub enum Backend {
 /// Errors raised when a database URL cannot be mapped to a [`Backend`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BackendError {
-    /// The URL has no `scheme:` prefix.
+    /// The URL has no `scheme:` prefix (or what precedes the first `:` is a
+    /// user name, as in `user:pass@host`).
     #[error("database URL has no scheme")]
     MissingScheme,
     /// The scheme is not one of the supported backends.
@@ -26,7 +27,12 @@ impl FromStr for Backend {
     type Err = BackendError;
 
     fn from_str(url: &str) -> Result<Self, Self::Err> {
-        let (scheme, _) = url.split_once(':').ok_or(BackendError::MissingScheme)?;
+        let (scheme, rest) = url.split_once(':').ok_or(BackendError::MissingScheme)?;
+        // `user:pass@host`: the "scheme" is really a user name, followed by
+        // a password. Never echo it back in an error.
+        if !rest.starts_with("//") && rest.contains('@') {
+            return Err(BackendError::MissingScheme);
+        }
         match scheme.to_ascii_lowercase().as_str() {
             "sqlite" => Ok(Self::Sqlite),
             "postgres" | "postgresql" => Ok(Self::Postgres),
@@ -57,6 +63,15 @@ mod tests {
             "tempro.db".parse::<Backend>(),
             Err(BackendError::MissingScheme)
         );
+    }
+
+    #[test]
+    fn never_echoes_credentials_of_a_url_without_scheme() {
+        let err = "user:pass@host/tempro"
+            .parse::<Backend>()
+            .expect_err("no scheme");
+        assert_eq!(err, BackendError::MissingScheme);
+        assert!(!err.to_string().contains("user"), "{err}");
     }
 
     #[test]
