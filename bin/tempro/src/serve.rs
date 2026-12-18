@@ -6,7 +6,6 @@
 //! most the configured timeout to finish. A second signal at any point of
 //! the drain exits immediately, and a server failure ends it at once.
 
-use std::future::Future;
 use std::io;
 use std::time::Duration;
 
@@ -14,7 +13,7 @@ use anyhow::Context as _;
 use axum::Router;
 use tempro_api::{AppState, Readiness, Role, RoleSet};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle};
 
 use crate::config::{Config, ShutdownConfig};
@@ -43,7 +42,7 @@ pub(crate) async fn run(config: Config, roles: RoleSet) -> anyhow::Result<()> {
         app,
         readiness,
         ShutdownSettings::from(&config.shutdown),
-        shutdown_signal,
+        shutdown_signals(),
     )
     .await?;
 
@@ -73,23 +72,22 @@ impl From<&ShutdownConfig> for ShutdownSettings {
     }
 }
 
-/// Serves `app` on `listener`, ready until the first future returned by
-/// `signals` completes, then drains as described in the module
-/// documentation.
+/// Serves `app` on `listener`, ready until the first message arrives on
+/// `signals`, then drains as described in the module documentation.
+///
+/// `signals` is a single subscription created before serving starts, so a
+/// second signal that arrives right after the first one is queued rather
+/// than lost. A closed channel means no further signal will ever arrive.
 ///
 /// # Errors
 /// Returns an error if the HTTP server fails.
-pub(crate) async fn serve_until<S, F>(
+pub(crate) async fn serve_until(
     listener: TcpListener,
     app: Router,
     readiness: Readiness,
     settings: ShutdownSettings,
-    signals: S,
-) -> anyhow::Result<()>
-where
-    S: FnMut() -> F + Send,
-    F: Future<Output = ()> + Send,
-{
+    signals: mpsc::UnboundedReceiver<()>,
+) -> anyhow::Result<()> {
     let (close_tx, close_rx) = oneshot::channel::<()>();
     let server = tokio::spawn(
         axum::serve(listener, app)
@@ -104,17 +102,13 @@ where
 
 /// Drives the shutdown sequence of an already running `server`, which stops
 /// accepting connections once `close` fires.
-async fn supervise<S, F>(
+async fn supervise(
     mut server: JoinHandle<io::Result<()>>,
     close: oneshot::Sender<()>,
     readiness: Readiness,
     settings: ShutdownSettings,
-    mut signals: S,
-) -> anyhow::Result<()>
-where
-    S: FnMut() -> F + Send,
-    F: Future<Output = ()> + Send,
-{
+    mut signals: mpsc::UnboundedReceiver<()>,
+) -> anyhow::Result<()> {
     readiness.set(true);
 
     tokio::select! {
@@ -122,7 +116,7 @@ where
             readiness.set(false);
             return server_outcome(result);
         }
-        () = signals() => {}
+        () = next_signal(&mut signals) => {}
     }
 
     readiness.set(false);
@@ -131,7 +125,7 @@ where
         "shutting down: readiness is off, draining (signal again to exit now)"
     );
     // A second signal skips whatever is left of the drain.
-    let forced = signals();
+    let forced = next_signal(&mut signals);
     tokio::pin!(forced);
 
     tokio::select! {
@@ -177,55 +171,80 @@ fn server_outcome(result: Result<io::Result<()>, JoinError>) -> anyhow::Result<(
         .context("HTTP server failed")
 }
 
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        if let Err(err) = tokio::signal::ctrl_c().await {
-            tracing::error!(%err, "cannot listen for Ctrl+C");
-        }
-    };
+/// Waits for the next signal on `signals`; never completes once the channel
+/// is closed (no source left), so a closed channel cannot trigger shutdown.
+async fn next_signal(signals: &mut mpsc::UnboundedReceiver<()>) {
+    if signals.recv().await.is_none() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Subscribes once to the OS shutdown signals (SIGTERM and SIGINT on Unix,
+/// Ctrl+C on Windows) and forwards every occurrence to the returned channel.
+///
+/// The OS listeners are registered here, before serving starts, and reused
+/// for every signal, so none is lost between the first and the second one.
+/// Must be called from within the Tokio runtime.
+fn shutdown_signals() -> mpsc::UnboundedReceiver<()> {
+    let (sender, receiver) = mpsc::unbounded_channel();
 
     #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        for (kind, name) in [
+            (SignalKind::terminate(), "SIGTERM"),
+            (SignalKind::interrupt(), "SIGINT"),
+        ] {
+            match signal(kind) {
+                Ok(mut stream) => {
+                    let sender = sender.clone();
+                    tokio::spawn(async move {
+                        while stream.recv().await.is_some() {
+                            tracing::info!(signal = name, "shutdown signal received");
+                            if sender.send(()).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+                Err(err) => tracing::error!(%err, signal = name, "cannot listen for signal"),
             }
-            Err(err) => tracing::error!(%err, "cannot listen for SIGTERM"),
         }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
     }
-    tracing::info!("shutdown signal received");
+
+    #[cfg(windows)]
+    match tokio::signal::windows::ctrl_c() {
+        Ok(mut stream) => {
+            let sender = sender.clone();
+            tokio::spawn(async move {
+                while stream.recv().await.is_some() {
+                    tracing::info!(signal = "Ctrl+C", "shutdown signal received");
+                    if sender.send(()).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        Err(err) => tracing::error!(%err, "cannot listen for Ctrl+C"),
+    }
+
+    drop(sender);
+    receiver
 }
 
 #[cfg(test)]
 mod tests {
-    use std::pin::Pin;
-    use std::sync::Arc;
 
     use axum::routing::get;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
-    use tokio::sync::Notify;
     use tokio::time::{Instant, sleep, timeout};
 
     use super::*;
 
-    type Signal = Pin<Box<dyn Future<Output = ()> + Send>>;
-
-    /// A signal source whose futures complete, one per call, on each
-    /// `notify_one` of `trigger` (a permit is kept if nobody waits yet).
-    fn signals(trigger: &Arc<Notify>) -> impl FnMut() -> Signal + Send + use<> {
-        let trigger = Arc::clone(trigger);
-        move || {
-            let trigger = Arc::clone(&trigger);
-            Box::pin(async move { trigger.notified().await })
-        }
+    /// A signal source fed by the returned sender, one signal per message.
+    fn signals() -> (mpsc::UnboundedSender<()>, mpsc::UnboundedReceiver<()>) {
+        mpsc::unbounded_channel()
     }
 
     async fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
@@ -280,17 +299,17 @@ mod tests {
         let address = listener.local_addr().expect("bound address");
         let app = Router::new().route("/", get(|| async { "ok" }));
         let readiness = Readiness::default();
-        let trigger = Arc::new(Notify::new());
+        let (trigger, receiver) = signals();
         let server = tokio::spawn(serve_until(
             listener,
             app,
             readiness.clone(),
             shutdown(10_000, 1_000),
-            signals(&trigger),
+            receiver,
         ));
 
         assert!(wait_until(|| readiness.is_ready()).await, "never ready");
-        trigger.notify_one();
+        trigger.send(()).expect("signal");
         assert!(wait_until(|| !readiness.is_ready()).await, "still ready");
 
         // Readiness is off, yet a new connection is still accepted and served.
@@ -303,17 +322,17 @@ mod tests {
     async fn the_listener_closes_after_the_drain_delay() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let readiness = Readiness::default();
-        let trigger = Arc::new(Notify::new());
+        let (trigger, receiver) = signals();
         let server = tokio::spawn(serve_until(
             listener,
             Router::new(),
             readiness.clone(),
             shutdown(100, 1_000),
-            signals(&trigger),
+            receiver,
         ));
 
         assert!(wait_until(|| readiness.is_ready()).await, "never ready");
-        trigger.notify_one();
+        trigger.send(()).expect("signal");
         let result = timeout(Duration::from_secs(5), server)
             .await
             .expect("shutdown completes")
@@ -326,19 +345,19 @@ mod tests {
     async fn a_second_signal_stops_the_drain_immediately() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let readiness = Readiness::default();
-        let trigger = Arc::new(Notify::new());
+        let (trigger, receiver) = signals();
         let server = tokio::spawn(serve_until(
             listener,
             Router::new(),
             readiness.clone(),
             shutdown(30_000, 30_000),
-            signals(&trigger),
+            receiver,
         ));
 
         assert!(wait_until(|| readiness.is_ready()).await, "never ready");
-        trigger.notify_one();
+        trigger.send(()).expect("signal");
         assert!(wait_until(|| !readiness.is_ready()).await, "still ready");
-        trigger.notify_one();
+        trigger.send(()).expect("signal");
 
         let result = timeout(Duration::from_secs(2), server)
             .await
@@ -348,10 +367,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_signals_delivered_back_to_back_force_exit() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let readiness = Readiness::default();
+        // Both signals arrive before `supervise` waits for the second one:
+        // the subscription created up front must keep both.
+        let (trigger, receiver) = signals();
+        trigger.send(()).expect("first signal");
+        trigger.send(()).expect("second signal");
+
+        let result = timeout(
+            Duration::from_secs(2),
+            serve_until(
+                listener,
+                Router::new(),
+                readiness.clone(),
+                shutdown(30_000, 30_000),
+                receiver,
+            ),
+        )
+        .await
+        .expect("the second signal ends the drain");
+        assert!(result.is_ok());
+        assert!(!readiness.is_ready());
+    }
+
+    #[tokio::test]
+    async fn a_closed_signal_source_never_triggers_shutdown() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let readiness = Readiness::default();
+        let (trigger, receiver) = signals();
+        drop(trigger);
+        let server = tokio::spawn(serve_until(
+            listener,
+            Router::new(),
+            readiness.clone(),
+            shutdown(0, 0),
+            receiver,
+        ));
+
+        assert!(wait_until(|| readiness.is_ready()).await, "never ready");
+        sleep(Duration::from_millis(100)).await;
+        assert!(readiness.is_ready(), "a closed source is not a signal");
+        assert!(!server.is_finished());
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn a_server_failure_during_the_drain_is_reported_immediately() {
         let readiness = Readiness::default();
-        let trigger = Arc::new(Notify::new());
-        trigger.notify_one();
+        let (trigger, receiver) = signals();
+        trigger.send(()).expect("signal");
         let (close_tx, _close_rx) = oneshot::channel::<()>();
         let failing_server = tokio::spawn(async {
             sleep(Duration::from_millis(50)).await;
@@ -365,7 +431,7 @@ mod tests {
                 close_tx,
                 readiness.clone(),
                 shutdown(30_000, 30_000),
-                signals(&trigger),
+                receiver,
             ),
         )
         .await
@@ -381,13 +447,13 @@ mod tests {
         let address = listener.local_addr().expect("bound address");
         let app = Router::new().route("/hang", get(std::future::pending::<()>));
         let readiness = Readiness::default();
-        let trigger = Arc::new(Notify::new());
+        let (trigger, receiver) = signals();
         let server = tokio::spawn(serve_until(
             listener,
             app,
             readiness.clone(),
             shutdown(0, 200),
-            signals(&trigger),
+            receiver,
         ));
         assert!(wait_until(|| readiness.is_ready()).await, "never ready");
 
@@ -399,7 +465,7 @@ mod tests {
             .expect("send request");
         sleep(Duration::from_millis(50)).await;
 
-        trigger.notify_one();
+        trigger.send(()).expect("signal");
         let result = timeout(Duration::from_secs(5), server)
             .await
             .expect("shutdown gives up after its timeout")

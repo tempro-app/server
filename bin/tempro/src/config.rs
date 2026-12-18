@@ -245,6 +245,28 @@ mod tests {
     }
 
     #[test]
+    fn database_url_from_the_environment_overrides_default_and_file() {
+        const SECRET_URL: &str = "postgres://tempro:s3cr3t-pass@db:5432/tempro";
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("TEMPRO_DATABASE_URL", SECRET_URL);
+
+            // Over the default, and the real value (not the redacted form) is loaded.
+            let config = Config::load(None).expect("valid");
+            assert_eq!(config.database_url.expose(), SECRET_URL);
+
+            // Over a file value as well.
+            jail.create_file(
+                "tempro.toml",
+                r#"database_url = "sqlite://data/from-file.db?mode=rwc""#,
+            )?;
+            let config = Config::load(Some(Path::new("tempro.toml"))).expect("valid");
+            assert_eq!(config.database_url.expose(), SECRET_URL);
+            Ok(())
+        });
+    }
+
+    #[test]
     fn missing_explicit_file_is_an_error() {
         Jail::expect_with(|jail| {
             jail.clear_env();
