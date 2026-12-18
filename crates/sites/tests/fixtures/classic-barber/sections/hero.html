@@ -1,0 +1,8 @@
+{#- Hero. Variants: "centered" (default) and "left". #}
+<section class="hero hero--{{ section.variant | default('centered') }}" aria-labelledby="hero-title">
+  <div class="container">
+    <h1 id="hero-title">{{ business.name }}</h1>
+    {% if options.tagline %}<p class="hero__tagline">{{ options.tagline }}</p>{% endif %}
+    <a class="button" href="{{ urls.booking }}">Book an appointment</a>
+  </div>
+</section>

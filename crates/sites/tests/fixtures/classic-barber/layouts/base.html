@@ -1,0 +1,46 @@
+{#-
+  Base layout of the "classic-barber" template.
+  Rendered by the tempro server with MiniJinja; HTML autoescaping is on.
+  Scripts are not allowed; the server will also block them with a
+  Content-Security-Policy on business sites (planned).
+  Context contract: see CONTRIBUTING.md in the templates repository.
+-#}
+<!doctype html>
+<html lang="{{ locale | default('en') }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ business.name }}{% if options.tagline %} | {{ options.tagline }}{% endif %}</title>
+  <meta name="description" content="{{ options.tagline }}">
+  <link rel="stylesheet" href="{{ urls.stylesheet }}">
+</head>
+{#- Option values of type "color" are validated as #RRGGBB before rendering. #}
+<body class="font-{{ options.heading_font }}"
+      style="--accent: {{ options.accent_color }}; --background: {{ options.background_color }};">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container site-header__inner">
+      <a class="brand" href="{{ urls.home }}">{{ business.name }}</a>
+      <a class="button button--small" href="{{ urls.booking }}">Book now</a>
+    </div>
+  </header>
+
+  <main id="main">
+    {#- Each section id maps to sections/<id>.html (ids are validated by the server). #}
+    {%- for section in page.sections %}
+      {% include "sections/" ~ section.id ~ ".html" %}
+    {%- endfor %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>&copy; {{ now_year }} {{ business.name }}</p>
+      <nav aria-label="Legal">
+        <a href="{{ urls.legal_notice }}">Legal notice</a>
+        <a href="{{ urls.privacy }}">Privacy</a>
+        <a href="{{ urls.cookies }}">Cookies</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

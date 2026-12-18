@@ -1,0 +1,223 @@
+/* classic-barber: dark, classic barbershop theme. No external fonts or scripts. */
+
+:root {
+  --accent: #b08d57;
+  --background: #141414;
+  --surface: color-mix(in srgb, var(--background) 85%, white);
+  --text: #f2efe9;
+  --muted: #b9b3a8;
+  --radius: 6px;
+  --space: clamp(1rem, 2.5vw, 2rem);
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-heading: Georgia, "Times New Roman", serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font-family: var(--font-body);
+  line-height: 1.6;
+}
+
+body.font-sans_serif {
+  --font-heading: var(--font-body);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-heading);
+  line-height: 1.2;
+  margin: 0 0 0.5em;
+}
+
+a {
+  color: var(--accent);
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+.container {
+  width: min(100% - 2 * var(--space), 72rem);
+  margin-inline: auto;
+}
+
+.skip-link {
+  position: absolute;
+  left: -999px;
+}
+
+.skip-link:focus {
+  left: var(--space);
+  top: var(--space);
+  background: var(--accent);
+  color: var(--background);
+  padding: 0.5rem 1rem;
+}
+
+.site-header {
+  border-bottom: 1px solid var(--surface);
+}
+
+.site-header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 1rem;
+}
+
+.brand {
+  color: var(--text);
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
+  text-decoration: none;
+}
+
+.button {
+  display: inline-block;
+  background: var(--accent);
+  color: var(--background);
+  border-radius: var(--radius);
+  padding: 0.75rem 1.5rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
+.button--small {
+  padding: 0.5rem 1rem;
+}
+
+.hero {
+  padding-block: calc(var(--space) * 4);
+}
+
+.hero--centered {
+  text-align: center;
+}
+
+.hero h1 {
+  font-size: clamp(2.25rem, 6vw, 4rem);
+}
+
+.hero__tagline {
+  color: var(--muted);
+  font-size: 1.125rem;
+  margin-bottom: 2rem;
+}
+
+.section {
+  padding-block: calc(var(--space) * 2);
+  border-top: 1px solid var(--surface);
+}
+
+.services__list,
+.team__list,
+.location__contact {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.services__list {
+  display: grid;
+  gap: 1rem;
+}
+
+.service {
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 1rem 1.25rem;
+}
+
+.service__header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.service__name {
+  font-size: 1.125rem;
+  margin: 0;
+}
+
+.service__price {
+  color: var(--accent);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.service__description,
+.service__duration,
+.member__role,
+.member__bio {
+  color: var(--muted);
+  margin: 0.25rem 0 0;
+}
+
+.team__list {
+  display: grid;
+  gap: var(--space);
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+}
+
+.member__photo {
+  border-radius: 50%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  width: 10rem;
+}
+
+.location__address {
+  font-style: normal;
+  margin-bottom: 1rem;
+}
+
+.location__contact li + li {
+  margin-top: 0.25rem;
+}
+
+.hours__table {
+  border-collapse: collapse;
+  width: min(100%, 28rem);
+}
+
+.hours__table th,
+.hours__table td {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--surface);
+  text-align: left;
+}
+
+.site-footer {
+  border-top: 1px solid var(--surface);
+  color: var(--muted);
+  padding-block: var(--space);
+  font-size: 0.875rem;
+}
+
+.site-footer nav {
+  display: flex;
+  gap: 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
+}

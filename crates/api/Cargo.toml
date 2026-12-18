@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 serde.workspace = true
+tempro-sites.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

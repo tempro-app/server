@@ -22,14 +22,27 @@ tempro-hub = { path = "crates/hub" }
 tempro-hub-client = { path = "crates/hub-client" }
 tempro-notify = { path = "crates/notify" }
 tempro-jobs = { path = "crates/jobs" }
+tempro-sites = { path = "crates/sites" }
 
 # Third party
+# The template engine and the HTML sanitizer are security boundaries for
+# business sites: they are pinned exactly so every upgrade is reviewed.
+ammonia = "=4.2.6"
 anyhow = "1.0.105"
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 figment = { version = "0.10.19", features = ["env", "toml"] }
 http-body-util = "0.1.5"
 jiff = "1.1.1"
+minijinja = { version = "=3.1.0", default-features = false, features = [
+  "adjacent_loop_items",
+  "builtins",
+  "fuel",
+  "macros",
+  "multi_template",
+  "serde",
+  "std_collections",
+] }
 proptest = "1.12.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

@@ -1,0 +1,20 @@
+{#- Opening hours. Day labels and times arrive localized from the server. #}
+<section class="section hours" id="hours" aria-labelledby="hours-title">
+  <div class="container">
+    <h2 id="hours-title">Opening hours</h2>
+    <table class="hours__table">
+      <tbody>
+        {% for day in hours %}
+        <tr>
+          <th scope="row">{{ day.day }}</th>
+          <td>
+            {% if day.closed or not day.intervals %}Closed{% else %}
+            {% for interval in day.intervals %}{{ interval.start }}&ndash;{{ interval.end }}{% if not loop.last %}, {% endif %}{% endfor %}
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

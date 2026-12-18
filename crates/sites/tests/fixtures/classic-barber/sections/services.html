@@ -1,0 +1,24 @@
+{#- Services and prices. Prices arrive already formatted in the business currency. #}
+<section class="section services" id="services" aria-labelledby="services-title">
+  <div class="container">
+    <h2 id="services-title">Services</h2>
+    {% if services %}
+    <ul class="services__list">
+      {% for service in services %}
+      <li class="service">
+        <div class="service__header">
+          <h3 class="service__name">{{ service.name }}</h3>
+          {% if options.show_prices %}
+          <span class="service__price">{% if service.price_from %}from {% endif %}{{ service.price }}</span>
+          {% endif %}
+        </div>
+        {% if service.description %}<p class="service__description">{{ service.description }}</p>{% endif %}
+        <p class="service__duration">{{ service.duration_min }} min</p>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p>Services will be published soon.</p>
+    {% endif %}
+  </div>
+</section>

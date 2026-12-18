@@ -16,7 +16,8 @@ installs run every role in one process (`--role all`).
 | Path | Status | Contents |
 |---|---|---|
 | `crates/core` | working | Pure domain (no IO): time ranges and weekly schedules (DST aware). Availability and booking policies are planned. Strict TDD, 100% line coverage enforced in CI. |
-| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`. The rest of the `/v1` API and public pages are planned. |
+| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, and a layer that adds the business site security headers. The rest of the `/v1` API and public pages are planned. |
+| `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
 | `crates/storage` | started | Parses the database URL (SQLite or PostgreSQL). Adapters and migrations are planned. |
 | `crates/identity` | planned | Token verification; OIDC issuance on the hub. |
 | `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
@@ -85,6 +86,42 @@ before Docker kills them; keep it above drain delay + timeout.
 
 The image (`ghcr.io/tempro-app/tempro`) is distroless, runs as a non-root user
 and works with a read-only root filesystem; only `/data` is writable.
+
+## Security of business sites
+
+Business websites are rendered from templates contributed to the
+[templates repository](https://github.com/tempro-app/templates). Its validator
+is only an early warning for contributors; the server treats every template as
+untrusted and protects each page with three independent layers
+(`crates/sites`):
+
+1. **Sandboxed rendering.** Templates are loaded from an in-memory set (no
+   filesystem loader, so `include`/`extends`/`import` cannot leave the set and
+   names with `..`, absolute paths or backslashes are rejected). HTML
+   autoescaping is forced, the `safe` filter is removed, missing values are
+   errors (truthiness checks of optional fields still work), and fuel,
+   recursion and output size limits stop runaway templates. A `safe_url`
+   filter is available to template authors.
+2. **Allowlist sanitizer.** Every rendered body passes through
+   [ammonia](https://github.com/rust-ammonia/ammonia) with an allowlist of
+   layout, text, list, table and image elements. Only `https:`, `tel:` and
+   `mailto:` URLs, fragments and same-site relative URLs survive (checked after
+   entity decoding, so whitespace, tabs and mixed case cannot hide
+   `javascript:`). Scripts, event handlers, `<style>` and `style`, iframes
+   (maps are plain links), forms, SVG, MathML, `<meta>`, `<base>` and
+   `<link>` are removed, and links get `rel="noopener noreferrer"`. The
+   template's `<head>` is discarded: the server builds the document head from
+   validated data, and theme options (colors) are served as a generated
+   stylesheet instead of inline CSS.
+3. **Security headers.** Site responses carry a strict
+   Content-Security-Policy (`default-src 'none'`; images, styles and fonts only
+   from the server; `base-uri`, `form-action` and `frame-ancestors` set to
+   `'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+   same-origin`, `X-Frame-Options: DENY` and same-origin COOP/CORP.
+
+A regression suite (`crates/sites/tests`) replays every known bypass of the
+templates validator, renders the real `classic-barber` template and runs a
+property test with hostile business data.
 
 ## Contributing
 

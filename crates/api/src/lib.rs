@@ -6,12 +6,14 @@
 mod health;
 mod meta;
 mod role;
+mod site_headers;
 mod state;
 
 use axum::Router;
 use axum::routing::get;
 
 pub use role::{Role, RoleParseError, RoleSet};
+pub use site_headers::with_site_security_headers;
 pub use state::{AppState, Readiness};
 
 /// Builds the HTTP router for the given application state.

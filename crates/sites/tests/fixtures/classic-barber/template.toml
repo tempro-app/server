@@ -1,0 +1,59 @@
+[template]
+id = "classic-barber"
+name = "Classic Barber"
+version = "0.1.0"
+description = "Dark, classic barbershop look with warm brass accents. Works for any neighborhood barbershop."
+authors = ["tempro contributors"]
+license = "AGPL-3.0-only"
+min_server_version = "0.1.0"
+tags = ["barbershop", "dark", "classic"]
+
+[layout]
+base = "layouts/base.html"
+stylesheet = "assets/style.css"
+default_order = ["hero", "services", "team", "location", "hours"]
+
+[sections.hero]
+label = "Hero"
+required = true
+variants = ["centered", "left"]
+
+[sections.services]
+label = "Services and prices"
+required = true
+
+[sections.team]
+label = "Team"
+
+[sections.location]
+label = "Location and contact"
+
+[sections.hours]
+label = "Opening hours"
+
+[options.accent_color]
+type = "color"
+label = "Accent color"
+default = "#b08d57"
+
+[options.background_color]
+type = "color"
+label = "Background color"
+default = "#141414"
+
+[options.heading_font]
+type = "select"
+label = "Heading font"
+choices = ["serif", "sans_serif"]
+default = "serif"
+
+[options.show_prices]
+type = "boolean"
+label = "Show prices"
+default = true
+
+[options.tagline]
+type = "text"
+label = "Tagline"
+max_length = 120
+default = "Neighborhood barbershop. Classic cuts, sharp fades."
