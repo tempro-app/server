@@ -1,0 +1,94 @@
+# Self-hosted tempro with Docker Compose.
+#
+#   cp .env.example .env            # then edit .env
+#   docker compose up -d            # uses COMPOSE_PROFILES from .env (sqlite by default)
+#
+# Profiles:
+#   sqlite    one container, SQLite in the "tempro-data" volume (simplest)
+#   postgres  tempro + PostgreSQL
+#   proxy     + Caddy with automatic HTTPS for TEMPRO_DOMAIN
+#   updater   TODO: automatic updates with backup and rollback (design §25)
+#
+# Example: COMPOSE_PROFILES=postgres,proxy docker compose up -d
+
+x-tempro: &tempro
+  image: ${TEMPRO_IMAGE:-ghcr.io/tempro-app/tempro:stable}
+  command: ["serve", "--role", "${TEMPRO_ROLE:-all}"]
+  restart: unless-stopped
+  read_only: true
+  user: "65532:65532"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp"]
+  ports: ["8080:8080"]
+  networks:
+    default:
+      aliases: [tempro]
+
+services:
+  tempro-sqlite:
+    <<: *tempro
+    profiles: [sqlite]
+    environment:
+      TEMPRO_DATABASE_URL: "sqlite:///data/tempro.db?mode=rwc"
+      TEMPRO_LOG__FILTER: ${TEMPRO_LOG__FILTER:-info}
+      TEMPRO_LOG__FORMAT: ${TEMPRO_LOG__FORMAT:-json}
+    volumes:
+      - tempro-data:/data
+
+  tempro-postgres:
+    <<: *tempro
+    profiles: [postgres]
+    environment:
+      TEMPRO_DATABASE_URL: "postgres://tempro:${POSTGRES_PASSWORD:-}@postgres:5432/tempro"
+      TEMPRO_LOG__FILTER: ${TEMPRO_LOG__FILTER:-info}
+      TEMPRO_LOG__FORMAT: ${TEMPRO_LOG__FORMAT:-json}
+    volumes:
+      - tempro-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:18-alpine
+    profiles: [postgres]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tempro
+      POSTGRES_DB: tempro
+      # Required: set a long random value in .env.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tempro -d tempro"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: [proxy]
+    restart: unless-stopped
+    environment:
+      TEMPRO_DOMAIN: ${TEMPRO_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  # updater:
+  #   TODO (design §25): small container that pulls the new image, backs up
+  #   /data, recreates tempro, checks /readyz and rolls back on failure.
+  #   It needs the Docker socket; that risk will be documented and opt-in.
+  #   profiles: [updater]
+
+volumes:
+  tempro-data:
+  postgres-data:
+  caddy-data:
+  caddy-config:

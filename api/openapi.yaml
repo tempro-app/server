@@ -1,0 +1,91 @@
+openapi: 3.1.0
+info:
+  title: tempro API
+  version: 0.1.0
+  description: |
+    Public HTTP contract of a tempro server. The API is versioned under `/v1`;
+    within a major version fields are only ever added, never removed.
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness probe
+      tags: [operations]
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Probe"
+              example: { status: ok }
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness probe
+      tags: [operations]
+      responses:
+        "200":
+          description: The process is ready to receive traffic.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Probe"
+              example: { status: ready }
+        "503":
+          description: The process is still starting or is shutting down.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Probe"
+              example: { status: starting }
+  /v1/meta:
+    get:
+      operationId: getMeta
+      summary: Server version and capabilities
+      description: Clients use this to adapt to instances running different versions.
+      tags: [meta]
+      responses:
+        "200":
+          description: Server metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Meta"
+components:
+  schemas:
+    Probe:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, ready, starting]
+    Role:
+      type: string
+      enum: [api, realtime, worker, hub]
+    Meta:
+      type: object
+      required: [name, version, api_version, roles]
+      properties:
+        name:
+          type: string
+          const: tempro
+        version:
+          type: string
+          description: Semantic version of the server binary.
+          examples: ["0.1.0"]
+        api_version:
+          type: string
+          examples: [v1]
+        roles:
+          type: array
+          description: Roles this process is running.
+          items:
+            $ref: "#/components/schemas/Role"

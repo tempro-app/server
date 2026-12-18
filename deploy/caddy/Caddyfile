@@ -1,0 +1,5 @@
+# Reverse proxy with automatic HTTPS for the "proxy" Compose profile.
+{$TEMPRO_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy tempro:8080
+}

@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "bin/tempro"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "AGPL-3.0-only"
+repository = "https://github.com/tempro-app/server"
+homepage = "https://github.com/tempro-app"
+authors = ["tempro contributors"]
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+tempro-core = { path = "crates/core" }
+tempro-storage = { path = "crates/storage" }
+tempro-api = { path = "crates/api" }
+tempro-identity = { path = "crates/identity" }
+tempro-hub = { path = "crates/hub" }
+tempro-hub-client = { path = "crates/hub-client" }
+tempro-notify = { path = "crates/notify" }
+tempro-jobs = { path = "crates/jobs" }
+
+# Third party
+anyhow = "1.0.105"
+axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+figment = { version = "0.10.19", features = ["env", "toml"] }
+http-body-util = "0.1.5"
+jiff = "1.1.1"
+proptest = "1.12.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tower = { version = "0.5.3", features = ["util"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "deny"
+todo = "warn"
+module_name_repetitions = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

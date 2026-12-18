@@ -1,0 +1,15 @@
+[package]
+name = "tempro-storage"
+description = "Storage adapters (SQLite and PostgreSQL) implementing core ports."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

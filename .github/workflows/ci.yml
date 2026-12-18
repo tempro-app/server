@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    uses: tempro-app/.github/.github/workflows/rust-ci.yml@main
+    with:
+      working-directory: .
+      test-os: '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "macos-latest"]'
+
+  panel:
+    uses: tempro-app/.github/.github/workflows/node-ci.yml@main
+    with:
+      working-directory: web/panel
+
+  core-coverage:
+    name: tempro-core coverage (100% lines)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Measure and enforce coverage
+        run: cargo llvm-cov --package tempro-core --locked --fail-under-lines 100 --lcov --output-path lcov.info
+      - name: Summary
+        if: always()
+        run: cargo llvm-cov report --package tempro-core --summary-only
+
+  docker:
+    name: docker build (no push)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Validate compose file
+        run: docker compose --env-file .env.example config -q
+      - name: Build image
+        run: docker buildx build --platform linux/amd64 --tag tempro:ci .
