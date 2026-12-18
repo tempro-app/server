@@ -51,6 +51,8 @@ GEMINI.md
 .copilot/
 .github/copilot-instructions.md
 /skills/
+.agents/
+skills-lock.json
 .engram/
 
 # ---- Server specific ----

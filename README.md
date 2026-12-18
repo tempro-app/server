@@ -13,6 +13,8 @@ installs run every role in one process (`--role all`).
 
 ## Repository layout
 
+Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 | Path | Status | Contents |
 |---|---|---|
 | `crates/core` | working | Pure domain (no IO): time ranges and weekly schedules (DST aware). Availability and booking policies are planned. Strict TDD, 100% line coverage enforced in CI. |
