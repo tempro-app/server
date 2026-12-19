@@ -63,5 +63,6 @@ skills-lock.json
 *.sqlite
 *.sqlite3
 lcov.info
+mutants.out*/
 *.profraw
 web/panel/.vite/

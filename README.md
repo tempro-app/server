@@ -130,7 +130,7 @@ cargo nextest run --workspace --all-features --locked   # or: cargo test --works
 # Domain coverage (requires cargo-llvm-cov); same gate as CI
 cargo llvm-cov --package tempro-core --locked --fail-under-lines 100 --summary-only
 
-# Domain mutation testing (requires cargo-mutants; run before merging core changes)
+# Domain mutation testing (requires cargo-mutants); same gate as CI: no mutant may survive
 cargo mutants --package tempro-core --file 'crates/core/src/**/*.rs'
 # On Windows add --gitignore true (node_modules symlinks under web/ break the copy)
 ```

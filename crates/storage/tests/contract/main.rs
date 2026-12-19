@@ -1,0 +1,93 @@
+//! The storage contract, run against real databases on both backends.
+//!
+//! Every scenario is written once, generic over the adapter, in the module of
+//! its topic, and instantiated for SQLite and PostgreSQL by `contract_tests!`
+//! at the bottom.
+
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    clippy::unwrap_used
+)]
+
+#[path = "../support/mod.rs"]
+mod support;
+
+mod blocks;
+mod booking;
+mod idempotency;
+mod lifecycle;
+mod tenants;
+
+use support::{Fixture, at, range};
+use tempro_core::{BlockId, BlockRequest, Rejection, StorageError};
+use uuid::Uuid;
+
+fn taken() -> StorageError {
+    StorageError::Rejected(Rejection::Taken)
+}
+
+fn block(f: &Fixture, from: (i8, i8), to: (i8, i8)) -> BlockRequest {
+    BlockRequest {
+        tenant: f.tenant,
+        staff: f.id(0),
+        block: BlockId::new(Uuid::new_v4()),
+        range: range(at(from.0, from.1), at(to.0, to.1)),
+    }
+}
+
+macro_rules! contract_tests {
+    ($($module:ident :: $name:ident),+ $(,)?) => {
+        mod sqlite {
+            $(
+                #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+                async fn $name() {
+                    let env = super::support::sqlite().await;
+                    super::$module::$name(env.store.clone()).await;
+                }
+            )+
+        }
+
+        mod postgres {
+            $(
+                #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+                async fn $name() {
+                    let Some(env) = super::support::postgres().await else { return };
+                    super::$module::$name(env.store.clone()).await;
+                }
+            )+
+        }
+    };
+}
+
+contract_tests!(
+    booking::hundred_concurrent_bookings_of_one_interval_store_one,
+    booking::overlapping_bookings_on_different_grids_store_one,
+    booking::concurrent_any_professional_bookings_never_overlap_per_professional,
+    booking::any_professional_falls_through_to_the_next_candidate,
+    booking::adjacent_bookings_do_not_conflict,
+    booking::engine_rejections_pass_through_without_storing_anything,
+    booking::malformed_and_unknown_requests_fail_cleanly,
+    lifecycle::cancel_frees_the_interval_and_is_idempotent,
+    lifecycle::a_cancelled_appointment_cannot_be_restored,
+    lifecycle::reschedule_updates_in_place_and_keeps_the_snapshot,
+    lifecycle::a_failed_reschedule_leaves_the_original_intact,
+    lifecycle::reschedule_rejects_cancelled_unknown_and_foreign_appointments,
+    blocks::blocks_merge_overlapping_blocks_and_keep_adjacent_ones,
+    blocks::blocking_over_an_active_appointment_lists_the_conflicts,
+    blocks::concurrent_overlapping_blocks_end_up_merged,
+    blocks::blocks_of_unknown_staff_are_not_found,
+    blocks::agenda_loading_uses_interval_intersection,
+    idempotency::an_idempotent_retry_returns_the_stored_response,
+    idempotency::the_same_key_with_another_payload_is_a_client_error,
+    idempotency::idempotency_keys_are_scoped_by_tenant_operation_and_caller,
+    idempotency::an_expired_key_is_reclaimed_and_never_replays_its_stale_response,
+    idempotency::concurrent_duplicates_receive_the_stored_response,
+    idempotency::a_failed_command_releases_its_idempotency_claim,
+    idempotency::the_stored_response_holds_identifiers_and_times_only,
+    tenants::a_stale_configuration_version_is_rejected,
+    tenants::the_same_staff_id_in_two_tenants_never_conflicts,
+    tenants::no_command_reads_or_writes_across_tenants,
+);

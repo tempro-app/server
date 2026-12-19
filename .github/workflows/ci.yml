@@ -25,6 +25,19 @@ jobs:
     with:
       working-directory: web/panel
 
+  file-length:
+    name: file length (max 600 lines)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Test the check
+        run: node --test "scripts/*.test.mjs"
+      - name: Enforce the limit
+        run: node scripts/file-length.mjs
+
   core-coverage:
     name: tempro-core coverage (100% lines)
     runs-on: ubuntu-latest
@@ -41,6 +54,27 @@ jobs:
       - name: Summary
         if: always()
         run: cargo llvm-cov report --package tempro-core --summary-only
+
+  core-mutants:
+    name: tempro-core mutation tests (no survivors)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      # Fails (exit 2) when a mutant survives and (exit 3) when one times out.
+      - name: Run mutation tests
+        run: cargo mutants --package tempro-core --file 'crates/core/src/**/*.rs' --no-shuffle
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutants-report
+          path: mutants.out/
 
   postgres-adapter:
     name: storage adapters (PostgreSQL 18 service)

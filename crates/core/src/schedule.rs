@@ -132,8 +132,10 @@ impl WeeklySchedule {
                 new: interval,
             });
         }
-        let position = day.partition_point(|i| i.start < interval.start);
-        day.insert(position, interval);
+        // No two intervals of a day share a start (that would overlap), so
+        // sorting by start alone keeps a single, well-defined order.
+        day.push(interval);
+        day.sort_unstable_by_key(|i| i.start);
         Ok(())
     }
 

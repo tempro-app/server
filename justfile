@@ -79,13 +79,14 @@ test: db-up panel-deps
     {{ if os_family() == "windows" { "$env:TEMPRO_REQUIRE_POSTGRES_TESTS='1'; cargo test --workspace --locked" } else { "TEMPRO_REQUIRE_POSTGRES_TESTS=1 cargo test --workspace --locked" } }}
     pnpm --dir web/panel test --run
 
-# Formatting, lints (warnings are errors) and dependency policy, like CI.
+# File length, formatting, lints (warnings are errors) and dependency policy, like CI.
 check: panel-deps lint deny
     pnpm --dir web/panel lint
     pnpm --dir web/panel typecheck
 
 [private]
 lint:
+    node scripts/file-length.mjs
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 

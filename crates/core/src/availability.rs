@@ -75,6 +75,11 @@ use crate::appointment::Appointment;
 use crate::schedule::{ScheduleError, WeeklySchedule, resolve};
 use crate::time_range::TimeRange;
 
+/// Upper bound on the starts of one day: working ranges lie within one civil
+/// date (at most 25 hours, on a DST day) and the step is at least one minute.
+/// It keeps the walk over starts finite whatever its stop condition does.
+const MAX_STARTS_PER_DAY: usize = 25 * 60;
+
 pub use any_professional::{AnyProfessionalError, Candidate, OpenSlot, any_professional_slots};
 pub use rules::{BookingPolicy, BufferPolicy, RuleError, ServiceTiming};
 
@@ -228,8 +233,15 @@ impl BookableDay {
             return Vec::new();
         };
         let (step, last_end) = (self.policy.step(), last.end());
+        // A start is only possible while the service still ends by the close
+        // of the last working range; past that, no later start fits either.
         core::iter::successors(Some(anchor), |start| start.checked_add(step).ok())
-            .take_while(|&start| start < last_end)
+            .take(MAX_STARTS_PER_DAY)
+            .take_while(|&start| {
+                start
+                    .checked_add(service.duration())
+                    .is_ok_and(|end| end <= last_end)
+            })
             .filter(|&start| self.check_start(service, now, start).is_ok())
             .collect()
     }
