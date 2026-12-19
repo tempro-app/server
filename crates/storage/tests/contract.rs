@@ -70,9 +70,9 @@ async fn overlapping_bookings_on_different_grids_store_one<S: Store>(store: S) {
         }
     }
     let stored = appointments(&store, &f, 0).await;
-    assert_eq!(stored.len(), 8, "exactly one of each pair: {stored:?}");
+    assert_eq!(stored.len(), 8, "exactly one of each pair");
     for pair in stored.windows(2) {
-        assert!(pair[0].2 <= pair[1].0, "overlap: {pair:?}");
+        assert!(pair[0].2 <= pair[1].0, "stored appointments overlap");
     }
 }
 
@@ -107,11 +107,14 @@ async fn concurrent_any_professional_bookings_never_overlap_per_professional<S: 
     }
     for member in 0..3 {
         let stored = appointments(&store, &f, member).await;
-        assert!(stored.len() >= 2, "{stored:?}");
+        assert!(
+            stored.len() >= 2,
+            "staff {member} took fewer than two bookings"
+        );
         for pair in stored.windows(2) {
             assert!(
                 pair[0].2 <= pair[1].0,
-                "overlap for staff {member}: {pair:?}"
+                "stored appointments of staff {member} overlap"
             );
         }
     }
