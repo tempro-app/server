@@ -2,11 +2,11 @@
 
 Short overview of the server.
 
-> **Status:** this describes the target design. Today only `TimeRange` and
-> `WeeklySchedule` exist in `tempro-core`; the ports (`BookingRepo`,
-> `Notifier`, `Clock`) and the `hub`, `hub-client`, `identity`, `jobs` and
-> `notify` crates are not implemented yet. See the crate status table in the
-> [README](../README.md).
+> **Status:** this describes the target design. Today `tempro-core` contains
+> `TimeRange`, `WeeklySchedule`, `Appointment` and the availability engine;
+> the ports (`BookingRepo`, `Notifier`, `Clock`), the storage adapters and
+> the `hub`, `hub-client`, `identity`, `jobs` and `notify` crates are not
+> implemented yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
 
@@ -41,11 +41,282 @@ replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
 - All time logic uses `jiff`: civil times in the business time zone are
   converted to absolute instants with explicit DST handling.
 
+## Availability engine (`tempro-core::availability`)
+
+Pure functions over three inputs: the `BusinessCalendar` (time zone, opening
+hours, `BookingPolicy`), one `ProfessionalAgenda` (weekly shifts, active
+appointments, blocks) and a `ServiceTiming` (duration and buffer). A
+`BookableDay` is prepared per professional and date and answers both
+`available_starts` (what customers see) and `check_start` (what the booking
+command validates) with the same predicates, so the listing is exactly the
+set of grid starts the validator accepts.
+
+### Rules
+
+A start is accepted iff all of these hold (details in the module docs):
+
+1. **Window:** `now + min_advance <= start <= now + max_advance`, inclusive.
+2. **Working time:** the service lies inside one working range:
+   business opening hours ∩ professional shifts − blocks, with touching
+   intervals joined.
+3. **Buffer** (`BufferPolicy`, business-wide): the blocked range is always
+   the full `[start, start + duration + buffer)`. `WithinWorkingHours`
+   requires it to end inside that working range; `MayExceedClosing` lets the
+   buffer run past the end of the range into time nobody works (closing,
+   end of shift, break). The service itself always ends inside working time.
+4. **Grid:** `start = anchor + k * step`, anchor = first opening instant of
+   the business that date, `k >= 0`, absolute time.
+5. **Free:** the new blocked range overlaps no block and no existing
+   appointment's blocked range.
+
+### Decisions
+
+| Decision | Reason |
+|---|---|
+| Appointments snapshot `start`, `service_end`, `blocked_until` (`Appointment`) | Changing a service's duration or buffer never changes existing bookings; the engine never re-derives an old booking's buffer. |
+| Blocks (breaks, vacations) are removed from working time | The service never overlaps a block, exactly like it never runs past the end of a shift. |
+| The persisted blocked range is always the full `[start, start + duration + buffer)`; `MayExceedClosing` never cuts it | A cut snapshot would lose the buffer forever: deleting the block or extending the shift that cut it would allow a back-to-back booking with no cleaning time. The snapshot never shrinks when schedules or blocks change. |
+| Under `MayExceedClosing` the buffer may pass a shift end or closing, but not a block (`Rejection::Taken`) | Intentional asymmetry: the end of a shift is free time, a block is occupied time stored in the guarded table, so an overlap would also violate the storage constraint. `WithinWorkingHours` treats both the same (`BufferOutsideWorkingHours`). |
+| Grid anchored to the business opening, absolute steps | Same grid for every professional; starts stay on the opening hours; no duplicated or missing starts on DST days. After a DST transition inside the opening hours wall-clock starts shift by the offset change modulo the step. |
+| The grid is presentation only | It moves when the opening hours or the step change and different services interleave on it, so it cannot prevent double booking. Only the overlap guard does. |
+| Off-grid starts are rejected (`Rejection::OffGrid`) | API clients cannot book arbitrary minutes; a client with a stale grid gets a clean rejection and fresh slots. |
+| Durations, buffers, steps, schedule bounds and `Appointment` bounds are whole minutes | Every offered and persisted instant is a whole minute, whatever the blocks; with a UTC offset that has seconds every grid point is `OffGrid`, so nothing is offered. |
+| `WeeklySchedule` has no time zone; the business provides it | A business and its professionals can never disagree on the time zone. |
+| "Any professional" ranks candidates by booked service time on the calendar day (business time zone, 23/25 h on DST days, including appointments outside the current working time), then id; repeated candidate ids are rejected | Spreads the load; deterministic order the booking command can retry in; a repeated id is a caller bug. |
+
+### Known limitations
+
+- Working intervals end at 23:59 at the latest (24:00 is not representable),
+  so the last minute of a day is never bookable and overnight shifts are not
+  supported.
+- Ambiguous wall-clock bounds in a fall-back fold resolve to the earlier
+  instant: an interval `[01:00, 02:30)` on the fall-back night ends at the
+  first 02:30. Bounds inside a spring-forward gap resolve to the transition.
+- With a split opening (09:00-14:00, 16:10-20:00) the afternoon follows the
+  morning grid (16:15, 16:30, ...).
+
+## Double-booking protection (storage contract)
+
+The core decides *whether a start is acceptable*; storage guarantees that
+two active appointments of one professional never overlap, **independently
+of any grid, step, service or schedule version**. The rule is
+`Appointment::conflicts_with`: half-open blocked ranges `[start,
+blocked_until)` overlap; adjacency is not a conflict. Every adapter must
+enforce exactly that inside the booking transaction.
+
+**Persisted per agenda entry** (one table, `agenda_entries`, for
+appointments and blocks): `id`, `tenant_id`, `staff_id`, `kind`
+(`appointment` | `block`), `booking_id` (appointments: the booking that owns
+them), `start_at`, `service_end` (appointments), `blocked_until` (snapshot
+from `Appointment::blocked_range()`; for blocks, their end), `status`
+(`active` | `cancelled`). SQL columns use the schema's `staff_id`; the core's
+"professional" is the same entity.
+
+Table constraints (both backends):
+
+- `tenant_id`, `staff_id`, `kind`, `start_at`, `blocked_until` and `status`
+  are `NOT NULL`; `service_end` is `NOT NULL` for appointments.
+- `FOREIGN KEY (tenant_id, staff_id) REFERENCES staff (tenant_id, id)`, so a
+  row can never land in another tenant's partition of the overlap guard.
+- `CHECK (kind IN ('appointment', 'block'))` and
+  `CHECK (status IN ('active', 'cancelled'))`: an unknown status would
+  escape the `status = 'active'` predicate.
+- `CHECK (blocked_until > start_at)`; for appointments
+  `CHECK (blocked_until >= service_end AND service_end > start_at)`.
+  `tstzrange(start_at, NULL)` would block the agenda forever.
+
+Because the engine never lets an appointment's blocked range overlap a
+block, blocks share the same guard: creating a block over an active
+appointment fails until the appointment is moved or cancelled. The block
+command merges overlapping blocks of the same professional before
+inserting; that read-then-write runs serialized per professional (lock the
+staff row with `SELECT ... FOR UPDATE`, or an advisory lock keyed by
+`(tenant_id, staff_id)`; SQLite is already serialized by `BEGIN
+IMMEDIATE`), or retries the merge on `23P01`.
+
+**PostgreSQL:**
+
+```sql
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+ALTER TABLE agenda_entries ADD CONSTRAINT agenda_entries_no_overlap
+  EXCLUDE USING gist (
+    tenant_id WITH =,
+    staff_id WITH =,
+    tstzrange(start_at, blocked_until, '[)') WITH &&
+  ) WHERE (status = 'active');
+```
+
+Row-level security scopes every row by `tenant_id`, and only holds when:
+
+- every tenant table has `ENABLE ROW LEVEL SECURITY` **and** `FORCE ROW
+  LEVEL SECURITY` (otherwise the table owner bypasses it);
+- each policy has both `USING (tenant_id = current_setting('app.tenant_id')::uuid)`
+  and the same `WITH CHECK`, so rows cannot be written into another tenant;
+- the application role is neither the table owner nor a superuser and has
+  no `BYPASSRLS`; the RLS tests run as that same role;
+- the tenant is set per transaction with `SET LOCAL app.tenant_id` (or
+  `set_config('app.tenant_id', ..., true)`), never per session, so a pooled
+  connection cannot carry another tenant's context.
+
+SQLSTATE `23P01` (exclusion violation) maps to the domain error "slot
+taken".
+
+**SQLite:** `BEGIN IMMEDIATE` (single writer) → reload the agenda and
+re-run `BookableDay::check_start` → `SELECT` any active entry of the same
+tenant and professional with `start_at < :blocked_until AND :start <
+blocked_until` → `INSERT` → `COMMIT`. Every query is scoped by `tenant_id`.
+
+**Booking command (both backends):** inside the transaction, re-validate
+with the current schedules, appointments and blocks (`check_start`), then
+insert the returned `Appointment`. For "any professional", try the
+candidates of the chosen `OpenSlot` in order; on a conflict move to the
+next one (PostgreSQL: one `SAVEPOINT` per attempt). If all fail, return
+"slot taken" with freshly computed slots. Availability queries may read
+stale data; that can only cause a rejection at commit, never an overlap,
+because the constraint (or the serialized check) is the source of truth.
+
+**Required adapter tests:** 100 concurrent bookings of the same interval
+store exactly one; concurrent overlapping bookings on different grids
+(e.g. 30 min at 09:15 and at 09:20) store exactly one; concurrent "any
+professional" bookings never overlap per professional; the same
+professional id in two tenants never conflicts, and no query reads across
+tenants.
+
+## Next phase: persistence decisions
+
+Decisions the storage and API phase must implement. The core above already
+provides `check_start`, `Appointment` and the overlap rule.
+
+### Cancellation
+
+- Soft status change `active` → `cancelled`; rows are never deleted (audit).
+  The `EXCLUDE` predicate (`WHERE status = 'active'`) and the SQLite overlap
+  query ignore cancelled rows, so the interval is freed in the same
+  transaction and is bookable immediately.
+- Who may cancel: the business (owner, admin, the staff member for their own
+  agenda) and the customer through the `manage_token` link sent by email
+  (only the hash is stored). The customer link respects the business's
+  cancellation policy (minimum notice); the business can always cancel.
+- Cancelling an already cancelled appointment succeeds without changes
+  (naturally idempotent); the update is guarded by `status = 'active'`.
+- Status transitions are one-way (`active` → `cancelled`). There is no
+  restore: rebooking creates a new entry through the guarded booking flow,
+  because on SQLite only the overlap `SELECT` protects a row turning active.
+
+### Atomic rescheduling
+
+One transaction: lock and re-read the appointment by `(tenant_id, id)`
+(`SELECT ... FOR UPDATE` / inside `BEGIN IMMEDIATE`) and require `status =
+'active'` (a cancelled appointment cannot be rescheduled), rebuild the agenda
+**without** that appointment, re-validate the new start with `check_start`,
+then update `start_at`, `service_end` and `blocked_until` in place, so the
+constraint checks the new range atomically against everything else. On
+SQLite the overlap `SELECT` excludes the appointment itself (`AND id <>
+:id`); the row is updated, never deleted and reinserted. On `23P01` or a
+failed check the transaction rolls back and the original appointment stays
+untouched. Rescheduling keeps the original duration and buffer snapshot
+(`service_end - start_at` and `blocked_until - service_end` of the stored
+row); only an explicit service change takes the service's current timing.
+
+### Idempotency
+
+Booking, reschedule and cancel commands accept an `Idempotency-Key` header
+(client-generated UUID). Keys are unique per `(tenant_id, scope, key)`, where
+`scope` is the caller (business user or customer manage link), and stored
+with a hash of the request payload, the resulting appointment id and
+response, and an expiry (24 h).
+
+- The key is claimed first, in the same transaction as the command:
+  `INSERT ... ON CONFLICT DO NOTHING`. If the insert claimed nothing, the
+  command does not run; the request waits for the other transaction and
+  reads its stored response. A `23505` on the key maps to "return the
+  stored response", never to an error.
+- A retry with the same key and payload returns the stored response; the
+  same key with a different payload returns `422`.
+- Failed outcomes are not stored: the transaction rolls back, releasing the
+  key, so a retry runs the command again.
+- The stored response never contains secrets: no plaintext `manage_token`
+  or manage link. Store only what the response needs (ids and times); the
+  token stays hashed, and a replay does not resend it.
+
+### Schedule, duration, buffer and step changes with existing bookings
+
+- Existing appointments keep their snapshot and stay valid: they are never
+  moved, shortened or cancelled automatically. New bookings use the new
+  rules.
+- Appointments that end up outside the new working time are surfaced to the
+  business as conflicts to resolve by hand (a list endpoint), never
+  auto-cancelled.
+- Creating a block over an active appointment is rejected by the guard and
+  reported with the conflicting appointments.
+- Clients holding stale slots get `OffGrid` or `Taken` and must refresh.
+
+### Acceptance criteria (mandatory)
+
+The persistence phase is not done until every item holds on both backends
+unless stated otherwise. They complete the contract above; they do not
+replace it.
+
+- [ ] **Agenda loading by interval intersection.** Appointments and blocks
+  for a `BookableDay` are loaded with `start_at < :window_end AND
+  blocked_until > :window_start` (window as documented on
+  `ProfessionalAgenda`), never by neighbouring days or by start date.
+  Indexed: PostgreSQL gist on `(tenant_id, staff_id, tstzrange(start_at,
+  blocked_until))` (the `EXCLUDE` index serves it), btree on `(tenant_id,
+  staff_id, start_at, blocked_until)` on SQLite.
+- [ ] **Bounded block-merge retries.** Retries of the block merge on
+  `23P01` are bounded. A race with a concurrent block is retried; an
+  overlap with an active appointment fails immediately with the domain
+  error listing the conflicting appointments.
+- [ ] **SQLite connection setup.** `PRAGMA foreign_keys = ON` on every
+  connection, a busy timeout, every write in `BEGIN IMMEDIATE`, and the
+  overlap `SELECT` runs on block inserts too, not only on bookings.
+- [ ] **Idempotency scoping and expiry.** Keys are scoped by tenant and
+  operation, plus the caller where there is one (anonymous bookings: tenant
+  plus manage context), and bound to the payload hash. The claim respects
+  expiry: an expired key is reclaimed atomically in the claiming statement
+  and never replays its stale response. Concurrent duplicates receive the
+  stored response.
+- [ ] **Atomicity under failures and concurrency.** Any failure inside a
+  command rolls back everything, including the idempotency claim.
+  Configuration changes (schedules, services, booking policy) race safely
+  with bookings: the booking transaction re-validates against a consistent
+  snapshot, or locks the staff/configuration row the change also locks.
+- [ ] **"Any professional" on PostgreSQL** uses one `SAVEPOINT` per
+  candidate and rolls back to it after `23P01` before trying the next one.
+- [ ] **Real-database tests** on PostgreSQL and SQLite cover concurrency,
+  cancellation, rescheduling, idempotency (including expiry and concurrent
+  duplicates) and multi-tenant isolation, with RLS exercised as the
+  non-owner application role.
+
+### Phase plan
+
+1. Schema and migrations for SQLite and PostgreSQL: `agenda_entries`
+   (`id`, `tenant_id`, `staff_id`, `kind`, `booking_id`, `start_at`,
+   `service_end`, `blocked_until`, `status`) with the constraints above,
+   plus the idempotency table.
+2. PostgreSQL: `btree_gist`, the `EXCLUDE` constraint above and forced RLS
+   by `tenant_id` under the preconditions above.
+3. SQLite: the `BEGIN IMMEDIATE` flow above.
+4. Map `23P01` and the SQLite overlap hit to `Rejection::Taken`.
+5. Storage port traits in `tempro-core` (the layout above: core defines
+   ports, `tempro-storage` implements them); no IO in core.
+6. Required adapter tests, on both backends: 100 concurrent bookings of the
+   same interval store 1; concurrent overlapping bookings on different grids
+   store 1; concurrent "any professional" assignments never overlap per
+   professional; reschedule atomicity (a failed reschedule leaves the
+   original intact); idempotent retries; tenant isolation (the same
+   `staff_id` in two tenants never conflicts, RLS denies cross-tenant reads
+   and writes).
+7. CI: today it runs the shared Rust workflow (four OSes, SQLite is
+   enough there) and core coverage, but no PostgreSQL. Add a Linux job with
+   a `postgres` service container for the PostgreSQL adapter tests.
+
 ## Quality gates
 
 | Layer | Gate |
 |---|---|
-| `tempro-core` | 100% line coverage (CI fails below), property tests, mutation tests planned |
+| `tempro-core` | 100% line coverage (CI fails below), property tests, mutation tests (`cargo-mutants`, run locally) |
 | Adapters | Integration tests against real SQLite and PostgreSQL |
 | Panel | Vitest + Testing Library, Playwright end-to-end tests planned |
 | Everything | `rustfmt`, `clippy -D warnings` (pedantic), `cargo-deny` |

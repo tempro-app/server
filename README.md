@@ -17,7 +17,7 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 | Path | Status | Contents |
 |---|---|---|
-| `crates/core` | working | Pure domain (no IO): time ranges and weekly schedules (DST aware). Availability and booking policies are planned. Strict TDD, 100% line coverage enforced in CI. |
+| `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments and the availability engine (slot listing, single-start validation, "any professional", booking policies). The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
 | `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, and a layer that adds the business site security headers. The rest of the `/v1` API and public pages are planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
 | `crates/storage` | started | Parses the database URL (SQLite or PostgreSQL). Adapters and migrations are planned. |
@@ -41,9 +41,19 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo nextest run --workspace --all-features --locked   # or: cargo test --workspace --locked
 
-# Domain coverage (requires cargo-llvm-cov)
-cargo llvm-cov --package tempro-core --locked --fail-under-lines 100
+# Domain coverage (requires cargo-llvm-cov); same gate as CI
+cargo llvm-cov --package tempro-core --locked --fail-under-lines 100 --summary-only
 
+# Domain mutation testing (requires cargo-mutants; run before merging core changes)
+cargo mutants --package tempro-core --file 'crates/core/src/**/*.rs'
+# On Windows add --gitignore true (node_modules symlinks under web/ break the copy)
+```
+
+Coverage is measured in lines and regions on the stable toolchain. Branch
+coverage (`--branch`) needs a nightly toolchain and is not part of the stable
+gate.
+
+```sh
 # Panel
 cd web/panel
 pnpm install
