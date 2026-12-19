@@ -102,8 +102,12 @@ impl BusinessCalendar {
 pub struct ProfessionalAgenda<'a> {
     /// When the professional works, interpreted in the business time zone.
     pub schedule: &'a WeeklySchedule,
-    /// The professional's active appointments (cancelled ones excluded).
-    /// Any order; appointments of other days are ignored.
+    /// The professional's active appointments (cancelled ones excluded), in
+    /// any order. Every appointment is treated as busy time, whatever its
+    /// date: a previous day's buffer can cross midnight. Callers must pass
+    /// every active appointment whose blocked range can intersect the date,
+    /// at least those of the previous, the same and the next day; filtering
+    /// by start date alone would offer starts the storage guard then rejects.
     pub appointments: &'a [Appointment],
     /// Blocks, breaks and vacations: time removed from the working time.
     /// Any order, may overlap.
@@ -233,10 +237,10 @@ impl BookableDay {
         now: Timestamp,
         start: Timestamp,
     ) -> Result<Appointment, Rejection> {
-        if start < saturating_add(now, self.policy.min_advance()) {
+        if start < add_or_max(now, self.policy.min_advance()) {
             return Err(Rejection::TooSoon);
         }
-        if start > saturating_add(now, self.policy.max_advance()) {
+        if start > add_or_max(now, self.policy.max_advance()) {
             return Err(Rejection::TooFarAhead);
         }
         let service_range = start
@@ -336,7 +340,7 @@ fn calendar_day(date: Date, time_zone: &TimeZone) -> Result<(Timestamp, Timestam
 }
 
 /// `instant + duration` for a non-negative `duration`, clamped to [`Timestamp::MAX`].
-fn saturating_add(instant: Timestamp, duration: SignedDuration) -> Timestamp {
+fn add_or_max(instant: Timestamp, duration: SignedDuration) -> Timestamp {
     instant.checked_add(duration).unwrap_or(Timestamp::MAX)
 }
 

@@ -105,15 +105,34 @@ blocked_until)` overlap; adjacency is not a conflict. Every adapter must
 enforce exactly that inside the booking transaction.
 
 **Persisted per agenda entry** (one table, `agenda_entries`, for
-appointments and blocks): `tenant_id`, `staff_id`, `kind` (`appointment` |
-`block`),
-`start_at`, `service_end` (appointments), `blocked_until` (snapshot from
-`Appointment::blocked_range()`; for blocks, their end), `status`. Because the
-engine never lets an appointment's blocked range overlap a block, blocks
-share the same guard: creating a block over an active appointment fails
-until the appointment is moved or cancelled, and the block command merges
-overlapping blocks of the same professional before inserting. SQL columns
-use the schema's `staff_id`; the core's "professional" is the same entity.
+appointments and blocks): `id`, `tenant_id`, `staff_id`, `kind`
+(`appointment` | `block`), `booking_id` (appointments: the booking that owns
+them), `start_at`, `service_end` (appointments), `blocked_until` (snapshot
+from `Appointment::blocked_range()`; for blocks, their end), `status`
+(`active` | `cancelled`). SQL columns use the schema's `staff_id`; the core's
+"professional" is the same entity.
+
+Table constraints (both backends):
+
+- `tenant_id`, `staff_id`, `kind`, `start_at`, `blocked_until` and `status`
+  are `NOT NULL`; `service_end` is `NOT NULL` for appointments.
+- `FOREIGN KEY (tenant_id, staff_id) REFERENCES staff (tenant_id, id)`, so a
+  row can never land in another tenant's partition of the overlap guard.
+- `CHECK (kind IN ('appointment', 'block'))` and
+  `CHECK (status IN ('active', 'cancelled'))`: an unknown status would
+  escape the `status = 'active'` predicate.
+- `CHECK (blocked_until > start_at)`; for appointments
+  `CHECK (blocked_until >= service_end AND service_end > start_at)`.
+  `tstzrange(start_at, NULL)` would block the agenda forever.
+
+Because the engine never lets an appointment's blocked range overlap a
+block, blocks share the same guard: creating a block over an active
+appointment fails until the appointment is moved or cancelled. The block
+command merges overlapping blocks of the same professional before
+inserting; that read-then-write runs serialized per professional (lock the
+staff row with `SELECT ... FOR UPDATE`, or an advisory lock keyed by
+`(tenant_id, staff_id)`; SQLite is already serialized by `BEGIN
+IMMEDIATE`), or retries the merge on `23P01`.
 
 **PostgreSQL:**
 
@@ -127,8 +146,20 @@ ALTER TABLE agenda_entries ADD CONSTRAINT agenda_entries_no_overlap
   ) WHERE (status = 'active');
 ```
 
-Row-level security scopes every row by `tenant_id`. SQLSTATE `23P01`
-(exclusion violation) maps to the domain error "slot taken".
+Row-level security scopes every row by `tenant_id`, and only holds when:
+
+- every tenant table has `ENABLE ROW LEVEL SECURITY` **and** `FORCE ROW
+  LEVEL SECURITY` (otherwise the table owner bypasses it);
+- each policy has both `USING (tenant_id = current_setting('app.tenant_id')::uuid)`
+  and the same `WITH CHECK`, so rows cannot be written into another tenant;
+- the application role is neither the table owner nor a superuser and has
+  no `BYPASSRLS`; the RLS tests run as that same role;
+- the tenant is set per transaction with `SET LOCAL app.tenant_id` (or
+  `set_config('app.tenant_id', ..., true)`), never per session, so a pooled
+  connection cannot carry another tenant's context.
+
+SQLSTATE `23P01` (exclusion violation) maps to the domain error "slot
+taken".
 
 **SQLite:** `BEGIN IMMEDIATE` (single writer) → reload the agenda and
 re-run `BookableDay::check_start` → `SELECT` any active entry of the same
@@ -167,28 +198,46 @@ provides `check_start`, `Appointment` and the overlap rule.
   (only the hash is stored). The customer link respects the business's
   cancellation policy (minimum notice); the business can always cancel.
 - Cancelling an already cancelled appointment succeeds without changes
-  (naturally idempotent).
+  (naturally idempotent); the update is guarded by `status = 'active'`.
+- Status transitions are one-way (`active` → `cancelled`). There is no
+  restore: rebooking creates a new entry through the guarded booking flow,
+  because on SQLite only the overlap `SELECT` protects a row turning active.
 
 ### Atomic rescheduling
 
 One transaction: lock and re-read the appointment by `(tenant_id, id)`
-(`SELECT ... FOR UPDATE` / inside `BEGIN IMMEDIATE`), rebuild the agenda
+(`SELECT ... FOR UPDATE` / inside `BEGIN IMMEDIATE`) and require `status =
+'active'` (a cancelled appointment cannot be rescheduled), rebuild the agenda
 **without** that appointment, re-validate the new start with `check_start`,
 then update `start_at`, `service_end` and `blocked_until` in place, so the
 constraint checks the new range atomically against everything else. On
-`23P01` or a failed check the transaction rolls back and the original
-appointment stays untouched. Rescheduling keeps the original duration and
-buffer snapshot (`service_snapshot_json`); only an explicit service change
-takes the service's current timing.
+SQLite the overlap `SELECT` excludes the appointment itself (`AND id <>
+:id`); the row is updated, never deleted and reinserted. On `23P01` or a
+failed check the transaction rolls back and the original appointment stays
+untouched. Rescheduling keeps the original duration and buffer snapshot
+(`service_end - start_at` and `blocked_until - service_end` of the stored
+row); only an explicit service change takes the service's current timing.
 
 ### Idempotency
 
 Booking, reschedule and cancel commands accept an `Idempotency-Key` header
-(client-generated UUID). It is stored with `UNIQUE (tenant_id, key)`, a hash
-of the request payload, the resulting appointment id and response, and an
-expiry (24 h). A retry with the same key and payload returns the stored
-response; the same key with a different payload returns `422`. The key is
-written in the same transaction as the booking.
+(client-generated UUID). Keys are unique per `(tenant_id, scope, key)`, where
+`scope` is the caller (business user or customer manage link), and stored
+with a hash of the request payload, the resulting appointment id and
+response, and an expiry (24 h).
+
+- The key is claimed first, in the same transaction as the command:
+  `INSERT ... ON CONFLICT DO NOTHING`. If the insert claimed nothing, the
+  command does not run; the request waits for the other transaction and
+  reads its stored response. A `23505` on the key maps to "return the
+  stored response", never to an error.
+- A retry with the same key and payload returns the stored response; the
+  same key with a different payload returns `422`.
+- Failed outcomes are not stored: the transaction rolls back, releasing the
+  key, so a retry runs the command again.
+- The stored response never contains secrets: no plaintext `manage_token`
+  or manage link. Store only what the response needs (ids and times); the
+  token stays hashed, and a replay does not resend it.
 
 ### Schedule, duration, buffer and step changes with existing bookings
 
@@ -205,10 +254,11 @@ written in the same transaction as the booking.
 ### Phase plan
 
 1. Schema and migrations for SQLite and PostgreSQL: `agenda_entries`
-   (`tenant_id`, `staff_id`, `kind`, `booking_id`, `start_at`,
-   `service_end`, `blocked_until`, `status`) plus the idempotency table.
-2. PostgreSQL: `btree_gist`, the `EXCLUDE` constraint above and RLS by
-   `tenant_id`.
+   (`id`, `tenant_id`, `staff_id`, `kind`, `booking_id`, `start_at`,
+   `service_end`, `blocked_until`, `status`) with the constraints above,
+   plus the idempotency table.
+2. PostgreSQL: `btree_gist`, the `EXCLUDE` constraint above and forced RLS
+   by `tenant_id` under the preconditions above.
 3. SQLite: the `BEGIN IMMEDIATE` flow above.
 4. Map `23P01` and the SQLite overlap hit to `Rejection::Taken`.
 5. Storage port traits in `tempro-core` (the layout above: core defines

@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp};
 
 use super::{BookableDay, BusinessCalendar, ProfessionalAgenda, ServiceTiming};
 use crate::schedule::ScheduleError;
@@ -72,16 +72,17 @@ pub fn any_professional_slots<Id: Ord + Clone>(
     let mut ranked = Vec::new();
     for candidate in candidates.iter().filter(|c| c.offers_service) {
         let day = BookableDay::new(calendar, &candidate.agenda, date)?;
-        ranked.push((
-            day.booked_time(),
-            &candidate.id,
-            day.available_starts(service, now),
-        ));
+        ranked.push(Ranked {
+            booked_time: day.booked_time(),
+            id: &candidate.id,
+            starts: day.available_starts(service, now),
+        });
     }
-    ranked.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    // Least booked first, then by id.
+    ranked.sort_by(|a, b| (a.booked_time, a.id).cmp(&(b.booked_time, b.id)));
 
     let mut slots: BTreeMap<Timestamp, Vec<Id>> = BTreeMap::new();
-    for (_, id, starts) in ranked {
+    for Ranked { id, starts, .. } in ranked {
         for start in starts {
             slots.entry(start).or_default().push(id.clone());
         }
@@ -93,4 +94,11 @@ pub fn any_professional_slots<Id: Ord + Clone>(
             professionals,
         })
         .collect())
+}
+
+/// One eligible professional's load and starts, as ranked for [`OpenSlot`].
+struct Ranked<'a, Id> {
+    booked_time: SignedDuration,
+    id: &'a Id,
+    starts: Vec<Timestamp>,
 }

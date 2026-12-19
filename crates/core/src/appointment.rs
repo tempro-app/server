@@ -3,9 +3,8 @@
 //! An appointment snapshots the values applied when it was booked: the
 //! service range `[start, service_end)` and the end of the time it blocks,
 //! `blocked_until` (service plus the service's buffer). All three are whole
-//! minutes. Later changes
-//! to the service duration, its buffer or the business policy never change
-//! existing appointments.
+//! minutes. Later changes to the service duration, its buffer or the business
+//! policy never change existing appointments.
 //!
 //! [`Appointment::conflicts_with`] is **the** double-booking rule: two active
 //! appointments of the same professional conflict when their blocked ranges
@@ -49,8 +48,9 @@ impl Appointment {
     /// # Errors
     /// - [`AppointmentError::BlockedUntilBeforeServiceEnd`] when
     ///   `blocked_until < service.end()`.
-    /// - [`AppointmentError::NotWholeMinute`] naming the first bound with
-    ///   seconds, like every instant the availability engine produces.
+    /// - [`AppointmentError::NotWholeMinute`] naming the first bound that is
+    ///   not a whole minute. Bounds must be whole minutes, as every instant
+    ///   the availability engine produces is.
     pub fn new(service: TimeRange, blocked_until: Timestamp) -> Result<Self, AppointmentError> {
         if blocked_until < service.end() {
             return Err(AppointmentError::BlockedUntilBeforeServiceEnd {
@@ -69,6 +69,11 @@ impl Appointment {
 
     /// Builds an appointment whose `blocked_until` is already known to be at
     /// or after the service end.
+    ///
+    /// Skips the whole-minute check of [`Appointment::new`]: the engine's
+    /// bounds are whole minutes because the grid anchor is a wall-clock
+    /// minute resolved with a whole-minute UTC offset (every current IANA
+    /// offset). A time zone with a seconds offset would break that.
     pub(crate) fn from_parts(service: TimeRange, blocked_until: Timestamp) -> Self {
         Self {
             service,

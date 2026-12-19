@@ -263,34 +263,50 @@ proptest! {
     }
 
     #[test]
-    fn engine_and_guard_never_double_book_across_changing_grids(
+    fn engine_never_offers_a_start_overlapping_stored_appointments_across_changing_grids(
         scenario in arb_scenario(),
-        changes in prop::collection::vec((1_i64..=90, 1_i64..=120, 0_i64..=30, any::<prop::sample::Index>()), 1..6),
+        changes in prop::collection::vec(
+            (1_i64..=90, 1_i64..=120, 0_i64..=30, any::<prop::sample::Index>(), any::<bool>()),
+            1..8,
+        ),
     ) {
-        // Every customer reads the same stale snapshot (the scenario's
-        // agenda) under a different step and service, then books through
-        // the persistence guard. Whatever the grids, the guard admits no
-        // overlapping pair.
+        // `stored` models the storage guard: an appointment is persisted only
+        // when it conflicts with no stored one. Between bookings the step and
+        // the service change, and some customers book from a stale snapshot
+        // (the scenario's original agenda). Whatever the grids, every start
+        // the engine offers from the CURRENT stored appointments must be free:
+        // the assertion is on the engine's output, before any guard runs.
+        let now = scenario.now();
         let mut stored: Vec<Appointment> = scenario.fixture().appointments.clone();
-        let existing = stored.len();
-        for (step, duration, buffer, pick) in changes {
-            let snapshot = scenario.fixture().step(step);
+        for (step, duration, buffer, pick, stale) in changes {
             let service = service(duration, buffer);
-            let offered = snapshot.starts_at(&service, scenario.now());
+            let mut current = scenario.fixture().step(step);
+            current.appointments.clone_from(&stored);
+            let current_day = current.bookable();
+            let offered = current_day.available_starts(&service, now);
+            for &start in &offered {
+                let candidate = current_day.check_start(&service, now, start).expect("offered");
+                for existing in &stored {
+                    prop_assert!(
+                        !candidate.conflicts_with(existing),
+                        "offered {start} overlaps stored {existing:?}"
+                    );
+                }
+            }
+            let snapshot = if stale { scenario.fixture().step(step) } else { current };
+            let offered = snapshot.starts_at(&service, now);
             if offered.is_empty() {
                 continue;
             }
             let booked = snapshot
                 .bookable()
-                .check_start(&service, scenario.now(), *pick.get(&offered))
+                .check_start(&service, now, *pick.get(&offered))
                 .expect("offered");
-            if stored.iter().all(|a| !a.conflicts_with(&booked)) {
+            let admitted = stored.iter().all(|a| !a.conflicts_with(&booked));
+            // A fresh read never loses the race in this sequential model.
+            prop_assert!(stale || admitted);
+            if admitted {
                 stored.push(booked);
-            }
-        }
-        for (i, a) in stored.iter().enumerate().skip(existing) {
-            for b in &stored[..i] {
-                prop_assert!(!a.blocked_range().overlaps(&b.blocked_range()));
             }
         }
     }
