@@ -2080,10 +2080,12 @@ dependencies = [
  "figment",
  "serde",
  "tempro-api",
+ "tempro-core",
  "tempro-storage",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

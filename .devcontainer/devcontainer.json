@@ -1,0 +1,43 @@
+{
+  "name": "tempro server",
+  "dockerComposeFile": "compose.yml",
+  "service": "workspace",
+  "runServices": ["workspace", "postgres"],
+  "workspaceFolder": "/workspaces/server",
+  "shutdownAction": "stopCompose",
+  "remoteUser": "vscode",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "24",
+      "pnpmVersion": "11.0.9"
+    }
+  },
+  // Heavy, cacheable work: Codespaces prebuilds run onCreate and
+  // updateContent and snapshot the result.
+  "onCreateCommand": "rustup toolchain install && rustup show active-toolchain",
+  "updateContentCommand": "cargo fetch --locked && cargo build --workspace --all-targets --locked && pnpm --dir web/panel install --frozen-lockfile",
+  // Cheap, every start: migrations and demo data (idempotent).
+  "postStartCommand": "cargo run --locked -- seed-demo",
+  "forwardPorts": [8080, 5173],
+  "portsAttributes": {
+    "8080": { "label": "tempro server", "onAutoForward": "silent" },
+    "5173": { "label": "panel (Vite)", "onAutoForward": "openBrowser" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "dbaeumer.vscode-eslint",
+        "nefrob.vscode-just-syntax"
+      ]
+    },
+    "codespaces": {
+      "openFiles": ["CONTRIBUTING.md"]
+    }
+  },
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "8gb"
+  }
+}

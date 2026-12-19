@@ -6,8 +6,33 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- `docker-compose.yml` (`postgres` profile): tempro now serves requests as
+  `tempro_server`, a non-owner member of `tempro_app` without superuser or
+  `BYPASSRLS`, so row-level tenant isolation holds; the owner `tempro` only
+  runs migrations (`TEMPRO_MIGRATION_DATABASE_URL`). The new one-shot
+  `postgres-roles` service creates or updates the roles from
+  `deploy/postgres/roles.sql` on every start, idempotently.
+  **Upgrade:** add `TEMPRO_APP_DB_PASSWORD` to `.env`; the `postgres` profile
+  refuses to start without it, or when it equals `POSTGRES_PASSWORD` or
+  contains characters that are not URL-safe.
+
 ### Added
 
+- `tempro serve` applies pending migrations on start
+  (`TEMPRO_MIGRATE_ON_START`, default `true`); `tempro migrate` runs the
+  embedded SQLite or PostgreSQL migrations. PostgreSQL migrations can run as
+  the schema owner (`TEMPRO_MIGRATION_DATABASE_URL`) while the server
+  connects as a member of `tempro_app`.
+- `tempro seed-demo` and `TEMPRO_SEED_DEMO=true`: idempotent demo business
+  with two professionals, for development and evaluation.
+- Contributor setup: `justfile` (`just dev`, `test`, `check`, `db-reset`,
+  `down`, `doctor`), `compose.dev.yml` (PostgreSQL 18 on 127.0.0.1:55432),
+  a dev container with a PostgreSQL sidecar (Codespaces ready),
+  `compose.try.yml` and `CONTRIBUTING.md`.
+- `image` workflow: publishes `ghcr.io/tempro-app/tempro:edge` and
+  `:sha-<short>` (linux/amd64) on every push to `main`.
 - Cargo workspace with `core`, `storage`, `api`, `identity`, `hub`,
   `hub-client`, `notify`, `jobs` crates and the `tempro` binary.
 - `tempro-core`: `TimeRange` (half-open, validated) and `WeeklySchedule`
@@ -45,6 +70,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   CSP, `nosniff`, referrer and framing policies), with a regression suite of
   known template validator bypasses.
 - `tempro-api`: `with_site_security_headers` layer for business site routes.
+- `tempro-core`: storage ports (`BookingStore`, `BlockStore`, `AgendaReader`,
+  `StaffRegistry`) with typed identifiers, request types, idempotency types
+  and `StorageError`; no IO and no async runtime dependency.
+- `tempro-storage`: SQLite and PostgreSQL adapters for the ports with embedded
+  migrations. Double-booking guard (PostgreSQL `EXCLUDE` constraint with
+  `btree_gist`, SQLite `BEGIN IMMEDIATE` plus the overlap `SELECT`), forced
+  row-level security for a non-owner application role, one-way cancellation,
+  atomic in-place rescheduling that keeps the snapshot, serialized block
+  merging with bounded retries and a conflict list, agenda loading by interval
+  intersection, "any professional" booking with one savepoint per candidate,
+  and idempotency keys (claim, replay, 422 on a different payload, 24 h expiry
+  reclaimed atomically, rolled back with the command).
+- CI: `postgres-adapter` job running the storage tests against a
+  `postgres:18` service container.
 
 ### Changed
 

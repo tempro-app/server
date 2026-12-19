@@ -1,0 +1,44 @@
+# Dev container services: the workspace and a PostgreSQL sidecar. Used by
+# devcontainer.json; not meant to be started by hand.
+
+services:
+  workspace:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: sleep infinity
+    volumes:
+      - ..:/workspaces/server:cached
+    environment:
+      # The justfile uses the sidecar instead of starting compose.dev.yml.
+      TEMPRO_DEV_DB: external
+      TEMPRO_DATABASE_URL: postgres://tempro_dev:tempro_dev@postgres:5432/tempro
+      TEMPRO_MIGRATION_DATABASE_URL: postgres://tempro:tempro@postgres:5432/tempro
+      TEMPRO_TEST_POSTGRES_URL: postgres://tempro:tempro@postgres:5432/postgres
+      # Build output stays inside the container filesystem: fast on every
+      # host (no bind mount), never mixed with a host `target/`, and part
+      # of the Codespaces prebuild snapshot.
+      CARGO_TARGET_DIR: /home/vscode/target
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tempro
+      POSTGRES_PASSWORD: tempro
+      POSTGRES_DB: tempro
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ../deploy/dev/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tempro -d tempro"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+volumes:
+  postgres-data:

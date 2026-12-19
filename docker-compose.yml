@@ -5,7 +5,8 @@
 #
 # Profiles (enable exactly one of sqlite / postgres):
 #   sqlite    one container, SQLite in the "tempro-data" volume (simplest)
-#   postgres  tempro + PostgreSQL (requires POSTGRES_PASSWORD in .env)
+#   postgres  tempro + PostgreSQL (requires POSTGRES_PASSWORD and
+#             TEMPRO_APP_DB_PASSWORD in .env; roles: deploy/postgres/roles.sql)
 #   proxy     + Caddy with automatic HTTPS for TEMPRO_DOMAIN
 #   updater   planned: automatic updates with backup and rollback
 #
@@ -62,7 +63,11 @@ services:
     <<: *tempro
     profiles: [postgres]
     environment:
-      TEMPRO_DATABASE_URL: "postgres://tempro:${POSTGRES_PASSWORD:-}@postgres:5432/tempro"
+      # Requests: `tempro_server`, a non-owner member of `tempro_app` without
+      # superuser or BYPASSRLS, so row-level security applies.
+      TEMPRO_DATABASE_URL: "postgres://tempro_server:${TEMPRO_APP_DB_PASSWORD:-}@postgres:5432/tempro"
+      # Migrations only: the schema owner. Never used for requests.
+      TEMPRO_MIGRATION_DATABASE_URL: "postgres://tempro:${POSTGRES_PASSWORD:-}@postgres:5432/tempro"
       TEMPRO_LOG__FILTER: ${TEMPRO_LOG__FILTER:-info}
       TEMPRO_LOG__FORMAT: ${TEMPRO_LOG__FORMAT:-json}
       TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS: ${TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS:-0}
@@ -70,10 +75,12 @@ services:
     volumes:
       - tempro-data:/data
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-roles:
+        condition: service_completed_successfully
 
-  # Fails fast with a clear message when POSTGRES_PASSWORD is missing.
+  # Fails fast with a clear message when POSTGRES_PASSWORD or
+  # TEMPRO_APP_DB_PASSWORD is missing, equal to the other, or not URL-safe
+  # (both are embedded in connection URLs).
   # (A required "${POSTGRES_PASSWORD:?}" variable would also break the sqlite
   # profile, because Compose interpolates every service, enabled or not.)
   postgres-preflight:
@@ -85,10 +92,43 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      TEMPRO_APP_DB_PASSWORD: ${TEMPRO_APP_DB_PASSWORD:-}
     entrypoint:
       - sh
       - -c
-      - '[ -n "$$POSTGRES_PASSWORD" ] || { echo "POSTGRES_PASSWORD is empty: set a long random value in .env" >&2; exit 1; }'
+      - |
+        fail() { echo "$$1" >&2; exit 1; }
+        for name in POSTGRES_PASSWORD TEMPRO_APP_DB_PASSWORD; do
+          eval "value=\$$$$name"
+          [ -n "$$value" ] || fail "$$name is empty: set a long random value in .env (openssl rand -hex 32)"
+          case "$$value" in
+            *[!A-Za-z0-9._~-]*) fail "$$name may only contain A-Z a-z 0-9 . _ ~ - (it is used in a connection URL)" ;;
+          esac
+        done
+        [ "$$POSTGRES_PASSWORD" != "$$TEMPRO_APP_DB_PASSWORD" ] || fail "TEMPRO_APP_DB_PASSWORD must differ from POSTGRES_PASSWORD"
+
+  # Creates or updates the `tempro_app` group and the `tempro_server` login
+  # (deploy/postgres/roles.sql) as the owner on every start. Idempotent, so it
+  # also covers volumes created before it existed and password changes.
+  postgres-roles:
+    image: postgres:18-alpine
+    profiles: [postgres]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: tempro
+      PGDATABASE: tempro
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+      TEMPRO_APP_DB_PASSWORD: ${TEMPRO_APP_DB_PASSWORD:-}
+    volumes:
+      - ./deploy/postgres/roles.sql:/roles.sql:ro
+    entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-q", "-f", "/roles.sql"]
 
   postgres:
     image: postgres:18-alpine
@@ -105,7 +145,9 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tempro -d tempro"]
+      # Over TCP: the first-start init phase runs a socket-only server that
+      # would otherwise report ready before the real server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tempro -d tempro"]
       interval: 5s
       timeout: 3s
       retries: 20

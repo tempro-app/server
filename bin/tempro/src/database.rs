@@ -1,0 +1,225 @@
+//! Opening the configured database: migrations and the storage adapter.
+//!
+//! - SQLite: the parent directory of the file is created if missing, and the
+//!   embedded migrations run on the same connection pool.
+//! - PostgreSQL: migrations run as the schema owner
+//!   (`migration_database_url`, falling back to `database_url`); the
+//!   application then connects with `database_url`, which should be a member
+//!   of the non-owner `tempro_app` role so row-level security holds.
+
+use std::path::PathBuf;
+
+use anyhow::Context as _;
+use tempro_storage::{Backend, PostgresStore, SqliteStore, migrate_postgres};
+
+use crate::config::Config;
+use crate::demo::{self, Seeded};
+
+/// Connections per pool. Small on purpose until the API uses the store.
+const MAX_CONNECTIONS: u32 = 5;
+
+/// An open storage adapter for the configured backend.
+#[derive(Debug)]
+pub(crate) enum Database {
+    /// Embedded SQLite file.
+    Sqlite(SqliteStore),
+    /// PostgreSQL server.
+    Postgres(PostgresStore),
+}
+
+/// Whether [`open`] applies pending migrations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Migrations {
+    Apply,
+    Skip,
+}
+
+/// Opens the database of `config`, applying migrations first when asked.
+///
+/// # Errors
+/// An unsupported URL, a failed connection or a failed migration. Messages
+/// never contain the connection URL.
+pub(crate) async fn open(config: &Config, migrations: Migrations) -> anyhow::Result<Database> {
+    let url = config.database_url.expose();
+    let backend: Backend = url.parse()?;
+    match backend {
+        Backend::Sqlite => {
+            if let Some(dir) = sqlite_parent_dir(url) {
+                std::fs::create_dir_all(&dir).with_context(|| {
+                    format!("creating the database directory {}", dir.display())
+                })?;
+            }
+            let store = SqliteStore::connect(url, MAX_CONNECTIONS)
+                .await
+                .context("opening the SQLite database")?;
+            if migrations == Migrations::Apply {
+                store.migrate().await.context("migrating SQLite")?;
+                tracing::info!(?backend, "database migrations applied");
+            }
+            Ok(Database::Sqlite(store))
+        }
+        Backend::Postgres => {
+            if migrations == Migrations::Apply {
+                let owner = config
+                    .migration_database_url
+                    .as_ref()
+                    .unwrap_or(&config.database_url);
+                migrate_postgres(owner.expose())
+                    .await
+                    .context("migrating PostgreSQL (as the schema owner)")?;
+                tracing::info!(?backend, "database migrations applied");
+            }
+            let store = PostgresStore::connect(url, MAX_CONNECTIONS)
+                .await
+                .context("connecting to PostgreSQL")?;
+            Ok(Database::Postgres(store))
+        }
+    }
+}
+
+impl Database {
+    /// Inserts the demo business if missing (see [`demo`]).
+    ///
+    /// # Errors
+    /// Any storage failure.
+    pub(crate) async fn seed_demo(&self) -> anyhow::Result<Seeded> {
+        let seeded = match self {
+            Self::Sqlite(store) => demo::seed(store).await,
+            Self::Postgres(store) => demo::seed(store).await,
+        }
+        .context("seeding demo data")?;
+        tracing::info!(
+            tenant = %demo::DEMO_TENANT.as_uuid(),
+            tenant_created = seeded.tenant_created,
+            staff_created = seeded.staff_created,
+            "demo data ready"
+        );
+        Ok(seeded)
+    }
+
+    /// Closes the connection pool.
+    pub(crate) async fn close(self) {
+        match self {
+            Self::Sqlite(store) => store.pool().close().await,
+            Self::Postgres(store) => store.pool().close().await,
+        }
+    }
+}
+
+/// The directory that must exist for a file-backed SQLite `url`, or `None`
+/// for in-memory databases and files in the working directory.
+fn sqlite_parent_dir(url: &str) -> Option<PathBuf> {
+    let (_, rest) = url.split_once(':')?;
+    let rest = rest.strip_prefix("//").unwrap_or(rest);
+    let path = rest.split(['?', '#']).next().unwrap_or_default();
+    if path.is_empty() || path == ":memory:" {
+        return None;
+    }
+    PathBuf::from(path)
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(PathBuf::from)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::path::Path;
+
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::config::DatabaseUrl;
+
+    /// A migrated SQLite database in its own temporary directory, removed on
+    /// drop.
+    pub(crate) struct TempSqlite {
+        pub(crate) store: SqliteStore,
+        dir: PathBuf,
+    }
+
+    impl TempSqlite {
+        pub(crate) async fn new() -> Self {
+            let dir = temp_dir();
+            let config = sqlite_config(&dir.join("tempro.db"));
+            let Database::Sqlite(store) = open(&config, Migrations::Apply).await.expect("open")
+            else {
+                panic!("expected SQLite");
+            };
+            Self { store, dir }
+        }
+    }
+
+    impl Drop for TempSqlite {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn temp_dir() -> PathBuf {
+        std::env::temp_dir().join(format!("tempro-bin-{}", Uuid::new_v4()))
+    }
+
+    fn sqlite_config(file: &Path) -> Config {
+        // Forward slashes keep Windows drive paths valid inside the URL.
+        let path = file.to_string_lossy().replace('\\', "/");
+        Config {
+            database_url: DatabaseUrl::from(format!("sqlite://{path}?mode=rwc").as_str()),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn sqlite_parent_dirs() {
+        let dir = |url: &str| sqlite_parent_dir(url).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(
+            dir("sqlite://data/tempro.db?mode=rwc").as_deref(),
+            Some("data")
+        );
+        assert_eq!(dir("sqlite:///data/tempro.db").as_deref(), Some("/data"));
+        assert_eq!(dir("sqlite:data/sub/t.db").as_deref(), Some("data/sub"));
+        assert_eq!(dir("sqlite://tempro.db"), None);
+        assert_eq!(dir("sqlite::memory:"), None);
+        assert_eq!(dir("sqlite://"), None);
+    }
+
+    #[tokio::test]
+    async fn open_creates_the_directory_and_migrates() {
+        let root = temp_dir();
+        let config = sqlite_config(&root.join("nested").join("tempro.db"));
+
+        let db = open(&config, Migrations::Apply).await.expect("open");
+        // Migrated: the demo data can be written.
+        let seeded = db.seed_demo().await.expect("seed");
+        assert!(seeded.tenant_created);
+        db.close().await;
+
+        assert!(root.join("nested").join("tempro.db").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn skipping_migrations_leaves_the_schema_alone() {
+        let root = temp_dir();
+        let config = sqlite_config(&root.join("tempro.db"));
+
+        let db = open(&config, Migrations::Skip).await.expect("open");
+        assert!(
+            db.seed_demo().await.is_err(),
+            "no tables without migrations"
+        );
+        db.close().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn unsupported_urls_are_rejected_without_echoing_them() {
+        let config = Config {
+            database_url: DatabaseUrl::from("mysql://user:s3cr3t-pass@db/tempro"),
+            ..Config::default()
+        };
+        let err = open(&config, Migrations::Apply)
+            .await
+            .expect_err("unsupported");
+        assert!(!format!("{err:#}").contains("s3cr3t-pass"), "{err:#}");
+    }
+}
