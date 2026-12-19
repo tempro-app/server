@@ -393,7 +393,7 @@ application as a member of `tempro_app` (created by the migration, no
 | `tempro-core` | 100% line coverage (CI fails below), property tests, mutation tests (`cargo-mutants`, CI fails if a mutant survives) |
 | Adapters | Integration tests against real SQLite and PostgreSQL |
 | Panel | Vitest + Testing Library, Playwright end-to-end tests planned |
-| Everything | `rustfmt`, `clippy -D warnings` (pedantic), `cargo-deny`, at most 600 lines per source file (`scripts/file-length.mjs`) |
+| Everything | `rustfmt`, `clippy -D warnings` (pedantic), `cargo-deny`, at most 600 lines per source file (shared `file-length` workflow, settings in `.file-length.json`) |
 
 ## API contract
 

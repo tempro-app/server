@@ -127,6 +127,9 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo nextest run --workspace --all-features --locked   # or: cargo test --workspace --locked
 
+# File length limit (needs tempro-app/.github checked out next to this repository)
+node ../.github/scripts/file-length.mjs .
+
 # Domain coverage (requires cargo-llvm-cov); same gate as CI
 cargo llvm-cov --package tempro-core --locked --fail-under-lines 100 --summary-only
 

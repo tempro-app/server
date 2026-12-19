@@ -1,0 +1,7 @@
+{
+  "frozen": {
+    "crates/core/src/availability/tests.rs": 1076,
+    "crates/storage/src/engine.rs": 763,
+    "crates/storage/tests/postgres.rs": 651
+  }
+}
