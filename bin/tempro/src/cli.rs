@@ -58,8 +58,8 @@ mod tests {
 
     #[test]
     fn roles_and_config_can_come_from_the_environment() {
+        // No `clear_env`: clap only reads these two variables, both set here.
         Jail::expect_with(|jail| {
-            jail.clear_env();
             jail.set_env("TEMPRO_ROLE", "worker");
             jail.set_env("TEMPRO_CONFIG", "from-env.toml");
             let cli = Cli::try_parse_from(["tempro", "serve"]).expect("valid args");

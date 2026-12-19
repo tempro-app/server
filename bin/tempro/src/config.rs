@@ -126,12 +126,27 @@ impl Default for Config {
     }
 }
 
+/// Prefix of the environment variables read by [`Config::load`].
+const ENV_PREFIX: &str = "TEMPRO_";
+
 impl Config {
     /// Loads configuration from defaults, the optional file and the environment.
     ///
     /// # Errors
     /// Returns an error when a source cannot be parsed or a value is invalid.
     pub(crate) fn load(file: Option<&Path>) -> Result<Self, Box<figment::Error>> {
+        Self::load_with_env_prefix(file, ENV_PREFIX)
+    }
+
+    /// [`Config::load`] reading the variables that start with `env_prefix`.
+    ///
+    /// Tests use their own prefix so that they are isolated from the
+    /// `TEMPRO_*` variables of the developer or CI without clearing the
+    /// environment of the whole test process.
+    fn load_with_env_prefix(
+        file: Option<&Path>,
+        env_prefix: &str,
+    ) -> Result<Self, Box<figment::Error>> {
         // `DatabaseUrl` serializes redacted, so its real default is supplied
         // on its own, on top of the other defaults.
         let mut figment = Figment::from(Serialized::defaults(Self::default()))
@@ -140,7 +155,7 @@ impl Config {
             figment = figment.merge(Toml::file_exact(path));
         }
         figment
-            .merge(Env::prefixed("TEMPRO_").split("__"))
+            .merge(Env::prefixed(env_prefix).split("__"))
             .extract()
             .map_err(Box::new)
     }
@@ -154,11 +169,24 @@ mod tests {
 
     use super::*;
 
+    /// Environment prefix of these tests: nobody sets it outside them, so
+    /// they ignore the `TEMPRO_*` variables of the developer or CI.
+    const TEST_PREFIX: &str = "TEMPRO_CONFIG_TEST_";
+
+    /// [`Config::load`] reading `TEST_PREFIX` variables.
+    fn load(file: Option<&Path>) -> Result<Config, Box<figment::Error>> {
+        Config::load_with_env_prefix(file, TEST_PREFIX)
+    }
+
+    /// `TEST_PREFIX` followed by `key`.
+    fn var(key: &str) -> String {
+        format!("{TEST_PREFIX}{key}")
+    }
+
     #[test]
     fn defaults_apply_without_file_or_env() {
-        Jail::expect_with(|jail| {
-            jail.clear_env();
-            assert_eq!(Config::load(None).expect("valid"), Config::default());
+        Jail::expect_with(|_jail| {
+            assert_eq!(load(None).expect("valid"), Config::default());
             Ok(())
         });
     }
@@ -171,12 +199,18 @@ mod tests {
     }
 
     #[test]
+    fn production_reads_tempro_variables() {
+        // Operators configure the server through `TEMPRO_*`: renaming the
+        // prefix would silently ignore their deployments.
+        assert_eq!(ENV_PREFIX, "TEMPRO_");
+    }
+
+    #[test]
     fn shutdown_settings_come_from_the_environment() {
         Jail::expect_with(|jail| {
-            jail.clear_env();
-            jail.set_env("TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS", "5");
-            jail.set_env("TEMPRO_SHUTDOWN__TIMEOUT_SECS", "15");
-            let shutdown = Config::load(None).expect("valid").shutdown;
+            jail.set_env(var("SHUTDOWN__DRAIN_DELAY_SECS"), "5");
+            jail.set_env(var("SHUTDOWN__TIMEOUT_SECS"), "15");
+            let shutdown = load(None).expect("valid").shutdown;
             assert_eq!(shutdown.drain_delay(), Duration::from_secs(5));
             assert_eq!(shutdown.timeout(), Duration::from_secs(15));
             Ok(())
@@ -222,7 +256,6 @@ mod tests {
     #[test]
     fn file_overrides_defaults_and_env_overrides_file() {
         Jail::expect_with(|jail| {
-            jail.clear_env();
             jail.create_file(
                 "tempro.toml",
                 r#"
@@ -232,10 +265,10 @@ mod tests {
                     format = "json"
                 "#,
             )?;
-            jail.set_env("TEMPRO_LISTEN", "127.0.0.1:9100");
-            jail.set_env("TEMPRO_LOG__FILTER", "debug");
+            jail.set_env(var("LISTEN"), "127.0.0.1:9100");
+            jail.set_env(var("LOG__FILTER"), "debug");
 
-            let config = Config::load(Some(Path::new("tempro.toml"))).expect("valid");
+            let config = load(Some(Path::new("tempro.toml"))).expect("valid");
             assert_eq!(config.listen, SocketAddr::from(([127, 0, 0, 1], 9100)));
             assert_eq!(config.database_url.expose(), "postgres://tempro@db/tempro");
             assert_eq!(config.log.format, LogFormat::Json);
@@ -248,11 +281,10 @@ mod tests {
     fn database_url_from_the_environment_overrides_default_and_file() {
         const SECRET_URL: &str = "postgres://tempro:s3cr3t-pass@db:5432/tempro";
         Jail::expect_with(|jail| {
-            jail.clear_env();
-            jail.set_env("TEMPRO_DATABASE_URL", SECRET_URL);
+            jail.set_env(var("DATABASE_URL"), SECRET_URL);
 
             // Over the default, and the real value (not the redacted form) is loaded.
-            let config = Config::load(None).expect("valid");
+            let config = load(None).expect("valid");
             assert_eq!(config.database_url.expose(), SECRET_URL);
 
             // Over a file value as well.
@@ -260,7 +292,7 @@ mod tests {
                 "tempro.toml",
                 r#"database_url = "sqlite://data/from-file.db?mode=rwc""#,
             )?;
-            let config = Config::load(Some(Path::new("tempro.toml"))).expect("valid");
+            let config = load(Some(Path::new("tempro.toml"))).expect("valid");
             assert_eq!(config.database_url.expose(), SECRET_URL);
             Ok(())
         });
@@ -268,9 +300,8 @@ mod tests {
 
     #[test]
     fn missing_explicit_file_is_an_error() {
-        Jail::expect_with(|jail| {
-            jail.clear_env();
-            assert!(Config::load(Some(Path::new("missing.toml"))).is_err());
+        Jail::expect_with(|_jail| {
+            assert!(load(Some(Path::new("missing.toml"))).is_err());
             Ok(())
         });
     }
@@ -278,9 +309,8 @@ mod tests {
     #[test]
     fn invalid_values_are_rejected() {
         Jail::expect_with(|jail| {
-            jail.clear_env();
-            jail.set_env("TEMPRO_LISTEN", "not-an-address");
-            assert!(Config::load(None).is_err());
+            jail.set_env(var("LISTEN"), "not-an-address");
+            assert!(load(None).is_err());
             Ok(())
         });
     }
