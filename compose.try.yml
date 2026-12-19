@@ -1,0 +1,29 @@
+# Try tempro in seconds: the latest build of main with SQLite and demo data.
+# Not for real use (see docker-compose.yml for self-hosting).
+#
+#   docker compose -f compose.try.yml up      # http://localhost:8080/healthz
+#   docker compose -f compose.try.yml down -v # remove it and its data
+#
+# TEMPRO_TRY_IMAGE overrides the image, e.g. one built locally with
+# `docker build -t tempro:local .`
+
+name: tempro-try
+
+services:
+  tempro:
+    image: ${TEMPRO_TRY_IMAGE:-ghcr.io/tempro-app/tempro:edge}
+    pull_policy: ${TEMPRO_TRY_PULL:-always}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp"]
+    environment:
+      TEMPRO_SEED_DEMO: "true"
+      TEMPRO_LOG__FORMAT: pretty
+    ports:
+      - "127.0.0.1:${TEMPRO_HTTP_PORT:-8080}:8080"
+    volumes:
+      - tempro-try-data:/data
+
+volumes:
+  tempro-try-data:

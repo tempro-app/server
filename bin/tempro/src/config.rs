@@ -16,8 +16,18 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Config {
     /// Address the HTTP server binds to.
     pub(crate) listen: SocketAddr,
-    /// Database connection URL (`sqlite://...` or `postgres://...`).
+    /// Database connection URL (`sqlite://...` or `postgres://...`). On
+    /// PostgreSQL it should be a member of the non-owner `tempro_app` role.
     pub(crate) database_url: DatabaseUrl,
+    /// PostgreSQL only: URL of the schema owner used to apply migrations
+    /// (the application role cannot). Defaults to `database_url`.
+    pub(crate) migration_database_url: Option<DatabaseUrl>,
+    /// Apply pending migrations when `serve` starts. Turn it off where a
+    /// separate `tempro migrate` step runs first (Kubernetes Job).
+    pub(crate) migrate_on_start: bool,
+    /// Insert the demo business (idempotent) when `serve` starts. For local
+    /// development and evaluation only.
+    pub(crate) seed_demo: bool,
     /// Logging options.
     pub(crate) log: LogConfig,
     /// Graceful shutdown options.
@@ -114,6 +124,9 @@ impl Default for Config {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 8080)),
             database_url: DatabaseUrl::from(DEFAULT_DATABASE_URL),
+            migration_database_url: None,
+            migrate_on_start: true,
+            seed_demo: false,
             log: LogConfig {
                 filter: "info".to_owned(),
                 format: LogFormat::Pretty,
@@ -294,6 +307,31 @@ mod tests {
             )?;
             let config = load(Some(Path::new("tempro.toml"))).expect("valid");
             assert_eq!(config.database_url.expose(), SECRET_URL);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn startup_defaults_migrate_without_demo_data() {
+        let config = Config::default();
+        assert!(config.migrate_on_start);
+        assert!(!config.seed_demo);
+        assert_eq!(config.migration_database_url, None);
+    }
+
+    #[test]
+    fn startup_settings_come_from_the_environment() {
+        const OWNER_URL: &str = "postgres://owner:s3cr3t-pass@db:5432/tempro";
+        Jail::expect_with(|jail| {
+            jail.set_env(var("MIGRATE_ON_START"), "false");
+            jail.set_env(var("SEED_DEMO"), "true");
+            jail.set_env(var("MIGRATION_DATABASE_URL"), OWNER_URL);
+            let config = load(None).expect("valid");
+            assert!(!config.migrate_on_start);
+            assert!(config.seed_demo);
+            let owner = config.migration_database_url.expect("set");
+            assert_eq!(owner.expose(), OWNER_URL);
+            assert!(!format!("{owner:?}").contains("s3cr3t-pass"));
             Ok(())
         });
     }

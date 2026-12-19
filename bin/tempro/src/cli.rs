@@ -28,6 +28,9 @@ pub(crate) enum Command {
     },
     /// Apply pending database migrations and exit.
     Migrate,
+    /// Apply pending migrations, insert the demo business if missing and
+    /// exit. For local development and evaluation only.
+    SeedDemo,
 }
 
 #[cfg(test)]
@@ -100,5 +103,11 @@ mod tests {
         let cli = parse(&["tempro", "migrate", "--config", "tempro.toml"]).expect("valid");
         assert!(matches!(cli.command, Command::Migrate));
         assert_eq!(cli.config, Some(PathBuf::from("tempro.toml")));
+    }
+
+    #[test]
+    fn seed_demo_parses() {
+        let cli = parse(&["tempro", "seed-demo"]).expect("valid");
+        assert!(matches!(cli.command, Command::SeedDemo));
     }
 }

@@ -20,11 +20,11 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments and the availability engine (slot listing, single-start validation, "any professional", booking policies). The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
 | `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, and a layer that adds the business site security headers. The rest of the `/v1` API and public pages are planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
-| `crates/storage` | started | Parses the database URL (SQLite or PostgreSQL). Adapters and migrations are planned. |
+| `crates/storage` | started | SQLite and PostgreSQL adapters for the core storage ports (bookings, cancellation, rescheduling, blocks, idempotency) with embedded migrations. Not yet wired into the HTTP API. |
 | `crates/identity` | planned | Token verification; OIDC issuance on the hub. |
 | `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
 | `crates/notify`, `crates/jobs` | planned | Notifications and the database-backed job queue. |
-| `bin/tempro` | working | CLI: `serve`, `migrate` (no migrations yet), `--version`. Only the HTTP probes and `/v1/meta` run today; the `realtime`, `worker` and `hub` roles are accepted but not implemented. |
+| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate`, `seed-demo`, `--version`. Only the HTTP probes and `/v1/meta` run today; the `realtime`, `worker` and `hub` roles are accepted but not implemented. |
 | `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
 | `api/openapi.yaml` | working | HTTP contract of the endpoints above. |
 
@@ -33,6 +33,92 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Rust (the exact toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it automatically)
 - Node.js 24+ and pnpm (only for `web/panel`)
 - Docker (optional)
+
+## Quick start
+
+Three ways in, from "just look at it" to "change the code":
+
+| I want to... | Do this | Needs |
+|---|---|---|
+| See it running | `docker compose -f compose.try.yml up` | Docker |
+| Work on it on my machine | `just dev` | Rust (rustup), Docker, Node 24 + pnpm, [just](https://just.systems) |
+| Work on it without installing anything | Open in a dev container or GitHub Codespaces | Docker + VS Code, or a browser |
+
+### Try it (no build)
+
+```sh
+docker compose -f compose.try.yml up
+curl http://localhost:8080/healthz
+docker compose -f compose.try.yml down -v   # remove it and its data
+```
+
+This pulls `ghcr.io/tempro-app/tempro:edge` (the latest build of `main`),
+stores its data in SQLite and inserts a demo business. Without Compose:
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 -e TEMPRO_SEED_DEMO=true ghcr.io/tempro-app/tempro:edge
+```
+
+### Develop natively: `just dev`
+
+```sh
+just doctor   # what is installed, and how to install what is missing
+just dev      # database + migrations + demo data, then server and panel
+```
+
+`just dev` starts PostgreSQL 18 (`compose.dev.yml`, `127.0.0.1:55432`),
+applies the migrations, inserts the demo business, then runs the server on
+http://localhost:8080 (rebuilt and restarted on every change with
+[cargo-watch](https://github.com/watchexec/cargo-watch); without it, plain
+`cargo run`) and the panel on http://localhost:5173 (Vite, proxies the API).
+Ctrl+C stops both; the database keeps running until `just down`.
+
+| Recipe | What it does |
+|---|---|
+| `just dev` | Everything above. |
+| `just test` | All Rust tests (PostgreSQL tests included, against the dev database) and the panel tests. |
+| `just check` | `cargo fmt --check`, clippy with warnings as errors, `cargo deny` (if installed), panel lint and typecheck. |
+| `just db-reset` | Delete the dev database and start again with fresh demo data. |
+| `just down` | Stop the dev database (data is kept). |
+| `just doctor` | Check the toolchain. |
+
+Install `just` with `cargo install --locked just` (or `winget install Casey.Just`,
+`brew install just`), and `cargo install --locked cargo-watch` for auto-reload.
+The justfile works in PowerShell on Windows and in `sh` elsewhere.
+
+**Without `just`**, the same steps by hand (Linux/macOS shell; on PowerShell
+set the variables with `$env:NAME = "value"`):
+
+```sh
+docker compose -f compose.dev.yml up -d --wait
+export TEMPRO_DATABASE_URL=postgres://tempro_dev:tempro_dev@127.0.0.1:55432/tempro
+export TEMPRO_MIGRATION_DATABASE_URL=postgres://tempro:tempro@127.0.0.1:55432/tempro
+export TEMPRO_SEED_DEMO=true
+cargo run -- serve                                # terminal 1 (migrates + seeds on start)
+pnpm --dir web/panel install && pnpm --dir web/panel dev   # terminal 2
+
+# Tests, PostgreSQL ones included
+TEMPRO_TEST_POSTGRES_URL=postgres://tempro:tempro@127.0.0.1:55432/postgres \
+TEMPRO_REQUIRE_POSTGRES_TESTS=1 cargo test --workspace --locked
+
+docker compose -f compose.dev.yml down -v         # stop and delete the dev database
+```
+
+**Database roles in development.** Like production, the server never
+connects as the owner of the schema: migrations run as `tempro` (the owner,
+`TEMPRO_MIGRATION_DATABASE_URL`) and the server connects as `tempro_dev`, a
+login member of the non-owner `tempro_app` role (`TEMPRO_DATABASE_URL`), so
+row-level security applies. Both roles and their development-only
+passwords are created by `deploy/dev/postgres-init/01-roles.sql`.
+
+### Dev container / Codespaces
+
+Open the repository in VS Code and choose **Reopen in Container**, or
+create a codespace on GitHub. `.devcontainer/` provides the pinned Rust
+toolchain, Node 24, pnpm, `just`, `cargo-watch`, `psql` and a PostgreSQL
+sidecar. The first creation builds everything (prebuilt codespaces skip
+it); every start applies the migrations and the demo data. Then run
+`just dev`; ports 8080 (server) and 5173 (panel) are forwarded.
 
 ## Running tests
 
@@ -63,7 +149,7 @@ pnpm lint && pnpm typecheck && pnpm test --run
 ## Running locally
 
 ```sh
-cargo run -- serve --role all          # http://localhost:8080/healthz
+cargo run -- serve --role all          # http://localhost:8080/healthz (SQLite in ./data)
 cargo run -- serve --role api,realtime # roles can be combined
 cargo run -- --help
 ```
@@ -71,6 +157,13 @@ cargo run -- --help
 Configuration comes from defaults, an optional TOML file (`--config tempro.toml`)
 and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 `TEMPRO_LOG__FORMAT=json`). See [.env.example](.env.example).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TEMPRO_DATABASE_URL` | `sqlite://data/tempro.db?mode=rwc` | Database. On PostgreSQL, a member of the non-owner `tempro_app` role. |
+| `TEMPRO_MIGRATION_DATABASE_URL` | `TEMPRO_DATABASE_URL` | PostgreSQL only: the schema owner, used to apply migrations. |
+| `TEMPRO_MIGRATE_ON_START` | `true` | Apply pending migrations when `serve` starts. Set `false` where `tempro migrate` runs as a separate step (Kubernetes Job). |
+| `TEMPRO_SEED_DEMO` | `false` | Insert the demo business on start (idempotent). Development and evaluation only. |
 
 ## Docker
 
@@ -81,7 +174,33 @@ docker compose up -d    # profile from COMPOSE_PROFILES: sqlite, postgres, proxy
 
 Choose exactly one of `sqlite` or `postgres` (they share the published port
 and the data volume); `proxy` adds Caddy with automatic HTTPS. The
-`postgres` profile refuses to start until `POSTGRES_PASSWORD` is set.
+`postgres` profile refuses to start until `POSTGRES_PASSWORD` and
+`TEMPRO_APP_DB_PASSWORD` are set, differ, and use only URL-safe characters
+(`openssl rand -hex 32` produces suitable values). tempro applies pending
+migrations when it starts.
+
+PostgreSQL roles in the `postgres` profile:
+
+- `tempro` (`POSTGRES_PASSWORD`) owns the schema and is a superuser in the
+  official image. tempro uses it only to run migrations
+  (`TEMPRO_MIGRATION_DATABASE_URL`).
+- `tempro_server` (`TEMPRO_APP_DB_PASSWORD`) is the login tempro serves
+  requests with (`TEMPRO_DATABASE_URL`): a member of `tempro_app`, not a
+  superuser, no `BYPASSRLS`, owns nothing, so row-level tenant isolation
+  holds.
+
+The one-shot `postgres-roles` service creates or updates both `tempro_app` and
+`tempro_server` from `deploy/postgres/roles.sql` on every `docker compose up`,
+so keep the `deploy/` directory next to `docker-compose.yml`. It is
+idempotent: it also works on a `postgres-data` volume created by an earlier
+version, and a changed `TEMPRO_APP_DB_PASSWORD` takes effect on the next
+`docker compose up -d`. Changing `POSTGRES_PASSWORD` in `.env` does not
+change it inside an existing volume; run `ALTER ROLE tempro PASSWORD ...` in
+`psql` as well.
+
+Upgrading an existing `postgres` install: add `TEMPRO_APP_DB_PASSWORD` to
+`.env` (see `.env.example`), update `docker-compose.yml` and `deploy/`, then
+`docker compose up -d`. No data migration is needed.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -137,7 +256,8 @@ property test with hostile business data.
 
 ## Contributing
 
-Read the organization [contributing guide](https://github.com/tempro-app/.github/blob/main/CONTRIBUTING.md).
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) (setup in two minutes, the
+checks to run) and the organization [contributing guide](https://github.com/tempro-app/.github/blob/main/CONTRIBUTING.md).
 Contributions require signing the [CLA](https://github.com/tempro-app/.github/blob/main/CLA.md).
 We work test-first: write the failing test, make it pass, then refactor.
 
