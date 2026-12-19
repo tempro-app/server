@@ -26,17 +26,7 @@ jobs:
       working-directory: web/panel
 
   file-length:
-    name: file length (max 600 lines)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - name: Test the check
-        run: node --test "scripts/*.test.mjs"
-      - name: Enforce the limit
-        run: node scripts/file-length.mjs
+    uses: tempro-app/.github/.github/workflows/file-length.yml@main
 
   core-coverage:
     name: tempro-core coverage (100% lines)
