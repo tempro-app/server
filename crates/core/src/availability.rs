@@ -109,7 +109,9 @@ pub struct ProfessionalAgenda<'a> {
     ///
     /// Callers must pass every active appointment **and** block whose stored
     /// interval intersects the query window `[window_start, window_end)`:
-    /// from the date's first working instant to its last working instant
+    /// the union of the date's calendar day in the business time zone (so
+    /// the load ranking sees appointments outside the working time) and the
+    /// span from its first working instant to its last working instant
     /// plus the longest service duration plus buffer the query can book.
     /// Load them by interval intersection (`start < window_end AND
     /// blocked_until > window_start`, which also catches long items started
