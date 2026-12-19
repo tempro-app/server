@@ -42,15 +42,18 @@ pub struct Appointment {
 }
 
 impl Appointment {
-    /// Rebuilds an appointment from its persisted snapshot: the service range
-    /// and the end of the blocked range.
+    /// Builds an appointment from its snapshot: the service range and the end
+    /// of the blocked range.
+    ///
+    /// This is the only constructor: appointments booked by the availability
+    /// engine and appointments reloaded from storage satisfy the same
+    /// invariants.
     ///
     /// # Errors
     /// - [`AppointmentError::BlockedUntilBeforeServiceEnd`] when
     ///   `blocked_until < service.end()`.
     /// - [`AppointmentError::NotWholeMinute`] naming the first bound that is
-    ///   not a whole minute. Bounds must be whole minutes, as every instant
-    ///   the availability engine produces is.
+    ///   not a whole minute.
     pub fn new(service: TimeRange, blocked_until: Timestamp) -> Result<Self, AppointmentError> {
         if blocked_until < service.end() {
             return Err(AppointmentError::BlockedUntilBeforeServiceEnd {
@@ -64,21 +67,10 @@ impl Appointment {
         {
             return Err(AppointmentError::NotWholeMinute(bound));
         }
-        Ok(Self::from_parts(service, blocked_until))
-    }
-
-    /// Builds an appointment whose `blocked_until` is already known to be at
-    /// or after the service end.
-    ///
-    /// Skips the whole-minute check of [`Appointment::new`]: the engine's
-    /// bounds are whole minutes because the grid anchor is a wall-clock
-    /// minute resolved with a whole-minute UTC offset (every current IANA
-    /// offset). A time zone with a seconds offset would break that.
-    pub(crate) fn from_parts(service: TimeRange, blocked_until: Timestamp) -> Self {
-        Self {
+        Ok(Self {
             service,
             blocked: service.extend_to(blocked_until),
-        }
+        })
     }
 
     /// Start of the service.

@@ -183,6 +183,24 @@ fn busy_items_do_not_move_the_grid() {
 }
 
 #[test]
+fn starts_that_are_not_whole_minutes_are_off_grid() {
+    // A fixed UTC+00:00:30 zone puts 09:00 local at 08:59:30Z: every grid
+    // point has seconds, so no appointment it could produce is storable.
+    let offset = jiff::tz::Offset::from_seconds(30).expect("valid offset");
+    let mut day = Day::monday(&[(hm(9, 0), hm(10, 0))]);
+    day.calendar.time_zone = TimeZone::fixed(offset);
+    assert_eq!(day.starts(&service(15, 0)), vec![]);
+    for start in [ts("2026-03-02T08:59:30Z"), ts("2026-03-02T09:14:30Z")] {
+        assert_eq!(day.check(&service(15, 0), start), Err(Rejection::OffGrid));
+    }
+    // Whole-minute starts inside the same working time are off the grid too.
+    assert_eq!(
+        day.check(&service(15, 0), ts("2026-03-02T09:00:00Z")),
+        Err(Rejection::OffGrid)
+    );
+}
+
+#[test]
 fn step_longer_than_the_service_leaves_gaps() {
     let day = Day::monday(&[(hm(9, 0), hm(11, 0))]).step(45);
     assert_eq!(
@@ -241,11 +259,67 @@ fn unsorted_overlapping_and_adjacent_busy_items_are_all_respected() {
 }
 
 #[test]
-fn busy_items_on_other_days_are_ignored() {
+fn previous_day_appointment_whose_buffer_crosses_midnight_blocks_early_starts() {
+    // Sunday 23:30 + 20m service + 30m buffer blocks until Monday 00:20.
+    let sunday = date(2026, 3, 1);
+    let day = Day::monday(&[(hm(0, 0), hm(1, 0))]).with_appointments(&[appointment(
+        local(sunday, 23, 30),
+        20,
+        30,
+    )]);
+    assert_eq!(day.starts(&service(15, 0)), mons(&[(0, 30), (0, 45)]));
+    assert_eq!(
+        day.check(&service(15, 0), mon(0, 15)),
+        Err(Rejection::Taken)
+    );
+}
+
+#[test]
+fn next_day_block_reached_by_the_buffer_rejects_late_starts() {
+    // The business closes at 23:59; a block starts Tuesday 00:00. A 15m
+    // service with a 15m buffer may exceed closing but never into the block.
     let tuesday = date(2026, 3, 3);
-    let day = Day::monday(&[(hm(9, 0), hm(10, 0))])
-        .with_blocks(&[block(local(tuesday, 9, 0), local(tuesday, 10, 0))]);
-    assert_eq!(day.starts(&service(60, 0)), mons(&[(9, 0)]));
+    let day = Day::monday(&[(hm(23, 0), hm(23, 59))])
+        .with_blocks(&[block(local(tuesday, 0, 0), local(tuesday, 1, 0))]);
+    assert_eq!(
+        day.starts(&service(15, 15)),
+        mons(&[(23, 0), (23, 15), (23, 30)])
+    );
+    assert_eq!(
+        day.check(&service(15, 15), mon(23, 30))
+            .map(|a| a.blocked_range()),
+        Ok(block(mon(23, 30), local(tuesday, 0, 0)))
+    );
+    // 23:45 still has room for the service, but its buffer reaches the block.
+    let late = Day::monday(&[(hm(23, 0), hm(23, 59))])
+        .step(1)
+        .with_blocks(&[block(local(tuesday, 0, 0), local(tuesday, 1, 0))]);
+    assert_eq!(
+        late.check(&service(10, 15), mon(23, 45)),
+        Err(Rejection::Taken)
+    );
+}
+
+#[test]
+fn neighbouring_day_items_that_do_not_reach_the_date_have_no_effect() {
+    let (sunday, tuesday) = (date(2026, 3, 1), date(2026, 3, 3));
+    let day = Day::monday(&[(hm(0, 0), hm(1, 0)), (hm(23, 0), hm(23, 59))])
+        .with_appointments(&[appointment(local(sunday, 23, 0), 30, 30)])
+        .with_blocks(&[block(local(tuesday, 0, 0), local(tuesday, 1, 0))]);
+    // The Sunday appointment ends its buffer exactly at Monday 00:00 and the
+    // Tuesday block starts after the last Monday blocked range ends.
+    assert_eq!(
+        day.starts(&service(15, 0)),
+        mons(&[
+            (0, 0),
+            (0, 15),
+            (0, 30),
+            (0, 45),
+            (23, 0),
+            (23, 15),
+            (23, 30)
+        ])
+    );
 }
 
 #[test]

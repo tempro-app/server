@@ -80,7 +80,7 @@ A start is accepted iff all of these hold (details in the module docs):
 | Grid anchored to the business opening, absolute steps | Same grid for every professional; starts stay on the opening hours; no duplicated or missing starts on DST days. After a DST transition inside the opening hours wall-clock starts shift by the offset change modulo the step. |
 | The grid is presentation only | It moves when the opening hours or the step change and different services interleave on it, so it cannot prevent double booking. Only the overlap guard does. |
 | Off-grid starts are rejected (`Rejection::OffGrid`) | API clients cannot book arbitrary minutes; a client with a stale grid gets a clean rejection and fresh slots. |
-| Durations, buffers, steps, schedule bounds and `Appointment` bounds are whole minutes | Every offered and persisted instant is a whole minute, whatever the blocks. |
+| Durations, buffers, steps, schedule bounds and `Appointment` bounds are whole minutes | Every offered and persisted instant is a whole minute, whatever the blocks; with a UTC offset that has seconds every grid point is `OffGrid`, so nothing is offered. |
 | `WeeklySchedule` has no time zone; the business provides it | A business and its professionals can never disagree on the time zone. |
 | "Any professional" ranks candidates by booked service time on the calendar day (business time zone, 23/25 h on DST days, including appointments outside the current working time), then id; repeated candidate ids are rejected | Spreads the load; deterministic order the booking command can retry in; a repeated id is a caller bug. |
 
@@ -250,6 +250,44 @@ response, and an expiry (24 h).
 - Creating a block over an active appointment is rejected by the guard and
   reported with the conflicting appointments.
 - Clients holding stale slots get `OffGrid` or `Taken` and must refresh.
+
+### Acceptance criteria (mandatory)
+
+The persistence phase is not done until every item holds on both backends
+unless stated otherwise. They complete the contract above; they do not
+replace it.
+
+- [ ] **Agenda loading by interval intersection.** Appointments and blocks
+  for a `BookableDay` are loaded with `start_at < :window_end AND
+  blocked_until > :window_start` (window as documented on
+  `ProfessionalAgenda`), never by neighbouring days or by start date.
+  Indexed: PostgreSQL gist on `(tenant_id, staff_id, tstzrange(start_at,
+  blocked_until))` (the `EXCLUDE` index serves it), btree on `(tenant_id,
+  staff_id, start_at, blocked_until)` on SQLite.
+- [ ] **Bounded block-merge retries.** Retries of the block merge on
+  `23P01` are bounded. A race with a concurrent block is retried; an
+  overlap with an active appointment fails immediately with the domain
+  error listing the conflicting appointments.
+- [ ] **SQLite connection setup.** `PRAGMA foreign_keys = ON` on every
+  connection, a busy timeout, every write in `BEGIN IMMEDIATE`, and the
+  overlap `SELECT` runs on block inserts too, not only on bookings.
+- [ ] **Idempotency scoping and expiry.** Keys are scoped by tenant and
+  operation, plus the caller where there is one (anonymous bookings: tenant
+  plus manage context), and bound to the payload hash. The claim respects
+  expiry: an expired key is reclaimed atomically in the claiming statement
+  and never replays its stale response. Concurrent duplicates receive the
+  stored response.
+- [ ] **Atomicity under failures and concurrency.** Any failure inside a
+  command rolls back everything, including the idempotency claim.
+  Configuration changes (schedules, services, booking policy) race safely
+  with bookings: the booking transaction re-validates against a consistent
+  snapshot, or locks the staff/configuration row the change also locks.
+- [ ] **"Any professional" on PostgreSQL** uses one `SAVEPOINT` per
+  candidate and rolls back to it after `23P01` before trying the next one.
+- [ ] **Real-database tests** on PostgreSQL and SQLite cover concurrency,
+  cancellation, rescheduling, idempotency (including expiry and concurrent
+  duplicates) and multi-tenant isolation, with RLS exercised as the
+  non-owner application role.
 
 ### Phase plan
 

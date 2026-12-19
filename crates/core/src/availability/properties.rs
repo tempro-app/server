@@ -247,6 +247,11 @@ proptest! {
             prop_assert_eq!(booked.start(), start);
             prop_assert_eq!(booked.service_range().duration(), service.duration());
             prop_assert_eq!(booked.buffer_after(), service.buffer_after());
+            // What the engine books is what storage can reload.
+            prop_assert_eq!(
+                Appointment::new(booked.service_range(), booked.blocked_range().end()),
+                Ok(booked)
+            );
             for existing in &fixture.appointments {
                 prop_assert!(!booked.conflicts_with(existing));
             }

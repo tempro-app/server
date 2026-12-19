@@ -18,7 +18,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - `tempro-core`: `BookableDay` lists the bookable starts of a service and
   validates a single start with the same rules: booking window, working time
   minus blocks, configurable buffer policy, business-wide grid and overlap
-  with existing appointments.
+  with existing appointments. `check_start` builds the appointment with the
+  validated `Appointment::new`, so a start that is not a whole minute (a
+  business time zone with a seconds UTC offset) is rejected as `OffGrid`
+  and never offered.
 - `tempro-core`: the persisted blocked range always holds the full buffer;
   with `MayExceedClosing` the buffer may pass closing time but never a block.
 - `tempro-core`: `any_professional_slots` ranks eligible professionals per

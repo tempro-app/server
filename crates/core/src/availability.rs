@@ -30,7 +30,9 @@
 //!    run past the end of the working range into time nobody works
 //!    (closing time, the end of a shift, a break), but never into a block
 //!    (rule 5).
-//! 4. **Grid:** `s = anchor + k * step` for some `k >= 0` (see below).
+//! 4. **Grid:** `s = anchor + k * step` for some `k >= 0` (see below), and
+//!    `s` is a whole minute (an anchor resolved with a UTC offset that has
+//!    seconds puts every grid point off whole minutes, so nothing is offered).
 //! 5. **Free:** the blocked range overlaps no block and the blocked range of
 //!    no existing appointment (each with its own snapshot, never the current
 //!    service settings).
@@ -103,14 +105,19 @@ pub struct ProfessionalAgenda<'a> {
     /// When the professional works, interpreted in the business time zone.
     pub schedule: &'a WeeklySchedule,
     /// The professional's active appointments (cancelled ones excluded), in
-    /// any order. Every appointment is treated as busy time, whatever its
-    /// date: a previous day's buffer can cross midnight. Callers must pass
-    /// every active appointment whose blocked range can intersect the date,
-    /// at least those of the previous, the same and the next day; filtering
-    /// by start date alone would offer starts the storage guard then rejects.
+    /// any order. Every appointment is busy time, whatever its date.
+    ///
+    /// Callers must pass every active appointment **and** block whose stored
+    /// interval intersects the query window `[window_start, window_end)`:
+    /// from the date's first working instant to its last working instant
+    /// plus the longest service duration plus buffer the query can book.
+    /// Load them by interval intersection (`start < window_end AND
+    /// blocked_until > window_start`, which also catches long items started
+    /// days earlier), never by a fixed set of neighbouring days: a missing
+    /// item would offer starts the storage guard then rejects.
     pub appointments: &'a [Appointment],
     /// Blocks, breaks and vacations: time removed from the working time.
-    /// Any order, may overlap.
+    /// Any order, may overlap. Loaded like `appointments`.
     pub blocks: &'a [TimeRange],
 }
 
@@ -132,7 +139,7 @@ pub enum Rejection {
     /// representable instant.
     #[error("the buffer after the service does not fit in working hours")]
     BufferOutsideWorkingHours,
-    /// The start is not on the day's grid.
+    /// The start is not on the day's grid, or is not a whole minute.
     #[error("the start is not on the booking grid")]
     OffGrid,
     /// The blocked range overlaps an existing appointment, or the buffer
@@ -263,7 +270,12 @@ impl BookableDay {
         if !self.is_on_grid(start) {
             return Err(Rejection::OffGrid);
         }
-        let appointment = Appointment::from_parts(service_range, blocked_until);
+        // Duration and buffer are whole minutes, so this only fails when the
+        // start has seconds: a grid anchored on an opening instant resolved
+        // with a seconds UTC offset. Such starts are not on the whole-minute
+        // grid, and no appointment that storage could reload exists for them.
+        let appointment =
+            Appointment::new(service_range, blocked_until).map_err(|_| Rejection::OffGrid)?;
         if !is_free(&self.busy, &appointment.blocked_range()) {
             return Err(Rejection::Taken);
         }
