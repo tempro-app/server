@@ -199,12 +199,18 @@ mod tests {
     }
 
     #[test]
+    fn production_reads_tempro_variables() {
+        // Operators configure the server through `TEMPRO_*`: renaming the
+        // prefix would silently ignore their deployments.
+        assert_eq!(ENV_PREFIX, "TEMPRO_");
+    }
+
+    #[test]
     fn shutdown_settings_come_from_the_environment() {
-        // Through the real `Config::load`: the production prefix is `TEMPRO_`.
         Jail::expect_with(|jail| {
-            jail.set_env("TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS", "5");
-            jail.set_env("TEMPRO_SHUTDOWN__TIMEOUT_SECS", "15");
-            let shutdown = Config::load(None).expect("valid").shutdown;
+            jail.set_env(var("SHUTDOWN__DRAIN_DELAY_SECS"), "5");
+            jail.set_env(var("SHUTDOWN__TIMEOUT_SECS"), "15");
+            let shutdown = load(None).expect("valid").shutdown;
             assert_eq!(shutdown.drain_delay(), Duration::from_secs(5));
             assert_eq!(shutdown.timeout(), Duration::from_secs(15));
             Ok(())
