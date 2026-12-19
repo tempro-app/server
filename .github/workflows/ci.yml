@@ -42,6 +42,36 @@ jobs:
         if: always()
         run: cargo llvm-cov report --package tempro-core --summary-only
 
+  postgres-adapter:
+    name: storage adapters (PostgreSQL 18 service)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # A superuser URL: every test creates (and drops) its own database and
+      # connects as the non-owner `tempro_app` role.
+      TEMPRO_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
+      # The shared four-OS job has no PostgreSQL and skips these tests; here a
+      # missing server must fail the job instead of passing silently.
+      TEMPRO_REQUIRE_POSTGRES_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Test the SQLite and PostgreSQL adapters
+        run: cargo test --package tempro-storage --locked
+
   docker:
     name: docker build (no push)
     runs-on: ubuntu-latest

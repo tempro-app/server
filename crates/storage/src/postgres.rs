@@ -1,0 +1,406 @@
+//! The PostgreSQL adapter.
+//!
+//! The overlap guard is the `EXCLUDE` constraint `agenda_entries_no_overlap`;
+//! SQLSTATE `23P01` maps to [`tempro_core::Rejection::Taken`] in the flows.
+//! Every transaction sets its tenant with `set_config('app.tenant_id', ...,
+//! true)`, so row-level security scopes it, and the connection must use the
+//! non-owner application role (a member of `tempro_app`).
+
+use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::{Postgres, Row, Transaction};
+use tempro_core::StorageError;
+use uuid::Uuid;
+
+use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
+use crate::error::{
+    DEADLOCK_DETECTED, EXCLUSION_VIOLATION, FOREIGN_KEY_VIOLATION, SERIALIZATION_FAILURE, backend,
+    db, sqlstate,
+};
+use crate::session::{Backend, Claim, EntryRow, KeyClaim, Kind, Session, Write, parse_status};
+
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations/postgres");
+
+/// Applies the PostgreSQL migrations. Run it as the owner of the schema (not
+/// as the application role): it creates the extension, the tables, the
+/// `tempro_app` role if missing, the grants and the row-level security.
+///
+/// # Errors
+/// [`StorageError::Backend`] when connecting or migrating fails.
+pub async fn migrate_postgres(owner_url: &str) -> Result<(), StorageError> {
+    let pool = db(PgPoolOptions::new()
+        .max_connections(1)
+        .connect(owner_url)
+        .await)?;
+    let result = MIGRATOR
+        .run(&pool)
+        .await
+        .map_err(|e| StorageError::Backend(format!("migration failed: {e}")));
+    pool.close().await;
+    result
+}
+
+/// Columns of [`EntryRow`], with instants as epoch seconds.
+macro_rules! entry_columns {
+    () => {
+        "id, staff_id, kind, booking_id, \
+         EXTRACT(EPOCH FROM start_at)::bigint, \
+         EXTRACT(EPOCH FROM service_end)::bigint, \
+         EXTRACT(EPOCH FROM blocked_until)::bigint, status"
+    };
+}
+
+/// PostgreSQL storage. Implements the core storage ports.
+#[derive(Debug, Clone)]
+pub struct PostgresStore {
+    engine: Engine<PgBackend>,
+}
+
+impl PostgresStore {
+    /// Connects as the application role. The role must not own the tables, be
+    /// a superuser or have `BYPASSRLS`, or row-level security would not hold.
+    ///
+    /// # Errors
+    /// [`StorageError::Backend`] when the connection fails.
+    pub async fn connect(url: &str, max_connections: u32) -> Result<Self, StorageError> {
+        let pool = db(PgPoolOptions::new()
+            .max_connections(max_connections)
+            .connect(url)
+            .await)?;
+        Ok(Self::from_pool(pool))
+    }
+
+    /// Wraps an existing pool of application-role connections.
+    #[must_use]
+    pub const fn from_pool(pool: PgPool) -> Self {
+        Self {
+            engine: Engine {
+                backend: PgBackend { pool },
+                block_attempts: DEFAULT_BLOCK_ATTEMPTS,
+            },
+        }
+    }
+
+    /// Sets how many times a block merge is attempted when it keeps losing
+    /// races (`23P01`).
+    #[must_use]
+    pub const fn with_block_attempts(mut self, attempts: u32) -> Self {
+        self.engine.block_attempts = attempts;
+        self
+    }
+
+    /// The underlying pool.
+    #[must_use]
+    pub const fn pool(&self) -> &PgPool {
+        &self.engine.backend.pool
+    }
+}
+
+impl_ports!(PostgresStore);
+
+#[derive(Debug, Clone)]
+pub(crate) struct PgBackend {
+    pool: PgPool,
+}
+
+impl Backend for PgBackend {
+    type Session = PgSession;
+
+    async fn begin(&self, tenant: Uuid, _write: bool) -> Result<PgSession, StorageError> {
+        let mut tx = db(self.pool.begin().await)?;
+        // Transaction-local: a pooled connection never carries a tenant over.
+        db(sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+            .bind(tenant.to_string())
+            .execute(&mut *tx)
+            .await)?;
+        Ok(PgSession { tx, tenant })
+    }
+}
+
+pub(crate) struct PgSession {
+    tx: Transaction<'static, Postgres>,
+    tenant: Uuid,
+}
+
+fn entry_of(row: &sqlx::postgres::PgRow) -> Result<EntryRow, StorageError> {
+    let kind: String = db(row.try_get(2))?;
+    let status: String = db(row.try_get(7))?;
+    Ok(EntryRow {
+        id: db(row.try_get(0))?,
+        staff: db(row.try_get(1))?,
+        kind: Kind::parse(&kind)?,
+        booking: db(row.try_get(3))?,
+        start: db(row.try_get(4))?,
+        service_end: db(row.try_get(5))?,
+        blocked_until: db(row.try_get(6))?,
+        status: parse_status(&status)?,
+    })
+}
+
+/// Maps the result of a guarded write: `23P01` is the overlap guard firing.
+fn guarded(
+    result: Result<sqlx::postgres::PgQueryResult, sqlx::Error>,
+) -> Result<Write, StorageError> {
+    match result {
+        Ok(_) => Ok(Write::Done),
+        Err(error) => match sqlstate(&error).as_deref() {
+            Some(EXCLUSION_VIOLATION) => Ok(Write::Overlap),
+            Some(DEADLOCK_DETECTED | SERIALIZATION_FAILURE) => Ok(Write::Contended),
+            _ => Err(backend(&error)),
+        },
+    }
+}
+
+impl Session for PgSession {
+    async fn lock_staff(&mut self, staff: Uuid) -> Result<Option<i64>, StorageError> {
+        let row = db(sqlx::query(
+            "SELECT config_version FROM staff WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(self.tenant)
+        .bind(staff)
+        .fetch_optional(&mut *self.tx)
+        .await)?;
+        row.map(|r| db(r.try_get(0))).transpose()
+    }
+
+    async fn load_active(
+        &mut self,
+        staff: Uuid,
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<EntryRow>, StorageError> {
+        // `start_at < end AND blocked_until > start` written as a range
+        // overlap, so the gist index behind the EXCLUDE constraint serves it.
+        let rows = db(sqlx::query(concat!(
+            "SELECT ",
+            entry_columns!(),
+            " FROM agenda_entries \
+             WHERE tenant_id = $1 AND staff_id = $2 AND status = 'active' \
+               AND tstzrange(start_at, blocked_until, '[)') \
+                   && tstzrange(to_timestamp($3::bigint), to_timestamp($4::bigint), '[)') \
+             ORDER BY start_at"
+        ))
+        .bind(self.tenant)
+        .bind(staff)
+        .bind(start)
+        .bind(end)
+        .fetch_all(&mut *self.tx)
+        .await)?;
+        rows.iter().map(entry_of).collect()
+    }
+
+    async fn find_entry(&mut self, id: Uuid, lock: bool) -> Result<Option<EntryRow>, StorageError> {
+        let sql = if lock {
+            concat!(
+                "SELECT ",
+                entry_columns!(),
+                " FROM agenda_entries WHERE tenant_id = $1 AND id = $2 FOR UPDATE"
+            )
+        } else {
+            concat!(
+                "SELECT ",
+                entry_columns!(),
+                " FROM agenda_entries WHERE tenant_id = $1 AND id = $2"
+            )
+        };
+        let row = db(sqlx::query(sql)
+            .bind(self.tenant)
+            .bind(id)
+            .fetch_optional(&mut *self.tx)
+            .await)?;
+        row.as_ref().map(entry_of).transpose()
+    }
+
+    async fn insert_entry(&mut self, row: &EntryRow) -> Result<Write, StorageError> {
+        guarded(
+            sqlx::query(
+                "INSERT INTO agenda_entries \
+                 (id, tenant_id, staff_id, kind, booking_id, start_at, service_end, blocked_until, status) \
+                 VALUES ($1, $2, $3, $4, $5, to_timestamp($6::bigint), to_timestamp($7::bigint), \
+                         to_timestamp($8::bigint), 'active')",
+            )
+            .bind(row.id)
+            .bind(self.tenant)
+            .bind(row.staff)
+            .bind(row.kind.as_str())
+            .bind(row.booking)
+            .bind(row.start)
+            .bind(row.service_end)
+            .bind(row.blocked_until)
+            .execute(&mut *self.tx)
+            .await,
+        )
+    }
+
+    async fn move_entry(
+        &mut self,
+        id: Uuid,
+        staff: Uuid,
+        start: i64,
+        service_end: i64,
+        blocked_until: i64,
+    ) -> Result<Write, StorageError> {
+        // Updated in place: the EXCLUDE constraint checks the new range
+        // against every other active entry atomically.
+        let result = sqlx::query(
+            "UPDATE agenda_entries \
+             SET start_at = to_timestamp($4::bigint), service_end = to_timestamp($5::bigint), \
+                 blocked_until = to_timestamp($6::bigint) \
+             WHERE tenant_id = $1 AND id = $2 AND staff_id = $3 \
+               AND kind = 'appointment' AND status = 'active'",
+        )
+        .bind(self.tenant)
+        .bind(id)
+        .bind(staff)
+        .bind(start)
+        .bind(service_end)
+        .bind(blocked_until)
+        .execute(&mut *self.tx)
+        .await;
+        match result {
+            Ok(done) if done.rows_affected() == 0 => Err(StorageError::NotActive),
+            other => guarded(other),
+        }
+    }
+
+    async fn cancel_entry(&mut self, id: Uuid, kind: Kind) -> Result<bool, StorageError> {
+        let done = db(sqlx::query(
+            "UPDATE agenda_entries SET status = 'cancelled' \
+             WHERE tenant_id = $1 AND id = $2 AND kind = $3 AND status = 'active'",
+        )
+        .bind(self.tenant)
+        .bind(id)
+        .bind(kind.as_str())
+        .execute(&mut *self.tx)
+        .await)?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn savepoint(&mut self) -> Result<(), StorageError> {
+        db(sqlx::query("SAVEPOINT tempro_candidate")
+            .execute(&mut *self.tx)
+            .await)?;
+        Ok(())
+    }
+
+    async fn rollback_to_savepoint(&mut self) -> Result<(), StorageError> {
+        db(sqlx::query("ROLLBACK TO SAVEPOINT tempro_candidate")
+            .execute(&mut *self.tx)
+            .await)?;
+        Ok(())
+    }
+
+    async fn release_savepoint(&mut self) -> Result<(), StorageError> {
+        db(sqlx::query("RELEASE SAVEPOINT tempro_candidate")
+            .execute(&mut *self.tx)
+            .await)?;
+        Ok(())
+    }
+
+    async fn claim_key(&mut self, claim: &KeyClaim) -> Result<Claim, StorageError> {
+        // One statement claims a free key, or reclaims an expired one; a
+        // concurrent live claim makes it wait for that transaction and then
+        // claim nothing.
+        let claimed = db(sqlx::query(
+            "INSERT INTO idempotency_keys \
+             (tenant_id, operation, caller, idempotency_key, payload_hash, created_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5, to_timestamp($6::bigint), to_timestamp($7::bigint)) \
+             ON CONFLICT (tenant_id, operation, caller, idempotency_key) DO UPDATE \
+             SET payload_hash = EXCLUDED.payload_hash, appointment_id = NULL, response = NULL, \
+                 created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at \
+             WHERE idempotency_keys.expires_at <= EXCLUDED.created_at \
+             RETURNING 1",
+        )
+        .bind(self.tenant)
+        .bind(claim.operation)
+        .bind(&claim.caller)
+        .bind(claim.key)
+        .bind(&claim.payload_hash[..])
+        .bind(claim.now)
+        .bind(claim.expires_at)
+        .fetch_optional(&mut *self.tx)
+        .await)?;
+        if claimed.is_some() {
+            return Ok(Claim::Claimed);
+        }
+        let row = db(sqlx::query(
+            "SELECT payload_hash, response FROM idempotency_keys \
+             WHERE tenant_id = $1 AND operation = $2 AND caller = $3 AND idempotency_key = $4",
+        )
+        .bind(self.tenant)
+        .bind(claim.operation)
+        .bind(&claim.caller)
+        .bind(claim.key)
+        .fetch_one(&mut *self.tx)
+        .await)?;
+        Ok(Claim::Existing {
+            payload_hash: db(row.try_get(0))?,
+            response: db(row.try_get(1))?,
+        })
+    }
+
+    async fn complete_key(
+        &mut self,
+        claim: &KeyClaim,
+        appointment: Uuid,
+        response: &str,
+    ) -> Result<(), StorageError> {
+        db(sqlx::query(
+            "UPDATE idempotency_keys SET appointment_id = $5, response = $6 \
+             WHERE tenant_id = $1 AND operation = $2 AND caller = $3 AND idempotency_key = $4",
+        )
+        .bind(self.tenant)
+        .bind(claim.operation)
+        .bind(&claim.caller)
+        .bind(claim.key)
+        .bind(appointment)
+        .bind(response)
+        .execute(&mut *self.tx)
+        .await)?;
+        Ok(())
+    }
+
+    async fn create_tenant(&mut self) -> Result<(), StorageError> {
+        db(sqlx::query("INSERT INTO tenants (id) VALUES ($1)")
+            .bind(self.tenant)
+            .execute(&mut *self.tx)
+            .await)?;
+        Ok(())
+    }
+
+    async fn create_staff(&mut self, staff: Uuid) -> Result<(), StorageError> {
+        match sqlx::query("INSERT INTO staff (tenant_id, id) VALUES ($1, $2)")
+            .bind(self.tenant)
+            .bind(staff)
+            .execute(&mut *self.tx)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(e) if sqlstate(&e).as_deref() == Some(FOREIGN_KEY_VIOLATION) => {
+                Err(StorageError::NotFound)
+            }
+            Err(e) => Err(backend(&e)),
+        }
+    }
+
+    async fn bump_config(&mut self, staff: Uuid) -> Result<Option<i64>, StorageError> {
+        let row = db(sqlx::query(
+            "UPDATE staff SET config_version = config_version + 1 \
+             WHERE tenant_id = $1 AND id = $2 RETURNING config_version",
+        )
+        .bind(self.tenant)
+        .bind(staff)
+        .fetch_optional(&mut *self.tx)
+        .await)?;
+        row.map(|r| db(r.try_get(0))).transpose()
+    }
+
+    async fn commit(self) -> Result<(), StorageError> {
+        db(self.tx.commit().await)
+    }
+
+    async fn rollback(self) -> Result<(), StorageError> {
+        db(self.tx.rollback().await)
+    }
+}
+
+// `EntryStatus` is part of the row type returned above.

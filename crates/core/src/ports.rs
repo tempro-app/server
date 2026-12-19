@@ -1,0 +1,576 @@
+//! Storage ports: what the domain needs from persistence.
+//!
+//! The traits here are implemented by the adapters of `tempro-storage`
+//! (SQLite and PostgreSQL). They carry **data in, data out** only: the core
+//! stays free of IO and of any async runtime (the trait methods return
+//! `impl Future + Send`, which needs no runtime crate).
+//!
+//! # Contract every adapter honours
+//!
+//! - Two *active* agenda entries (appointments and blocks) of one
+//!   professional of one tenant never have overlapping blocked ranges
+//!   ([`crate::Appointment::conflicts_with`]), independently of any grid,
+//!   step, service or schedule version.
+//! - Commands re-validate with [`crate::BookableDay::check_start`] inside the
+//!   transaction, against the current appointments and blocks. A start that
+//!   lost a race is reported as [`Rejection::Taken`], never as an overlap.
+//! - Any failure rolls back the whole command, including its idempotency
+//!   claim: failed outcomes are never stored.
+//! - Nothing secret is ever stored through these ports: the stored command
+//!   response holds identifiers and times only (see [`AppointmentView`]).
+//!
+//! # Configuration versions
+//!
+//! Schedules, services and booking policy live outside the storage ports. A
+//! caller reads them together with the staff member's
+//! [`StaffConfig::config_version`]; the adapter locks the staff row inside the
+//! command transaction and rejects a stale version with
+//! [`StorageError::StaleConfiguration`]. A configuration change bumps the
+//! version through [`StaffRegistry::bump_config_version`], which takes the
+//! same lock, so changes and bookings race safely.
+
+use core::future::Future;
+
+use jiff::{SignedDuration, Timestamp};
+
+use crate::appointment::Appointment;
+use crate::availability::{BusinessCalendar, ProfessionalAgenda, Rejection, ServiceTiming};
+use crate::ids::{AppointmentId, BlockId, BookingId, IdempotencyKey, StaffId, TenantId, UserId};
+use crate::schedule::WeeklySchedule;
+use crate::time_range::TimeRange;
+
+/// How long a claimed idempotency key stays valid (24 hours).
+pub const IDEMPOTENCY_TTL: SignedDuration = SignedDuration::from_hours(24);
+
+/// The commands that accept an `Idempotency-Key`. Keys are scoped by
+/// operation, so one key may be used once per operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Operation {
+    /// Creating a booking.
+    Book,
+    /// Moving an appointment.
+    Reschedule,
+    /// Cancelling an appointment.
+    Cancel,
+}
+
+impl Operation {
+    /// The stable name stored with the key.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Book => "book",
+            Self::Reschedule => "reschedule",
+            Self::Cancel => "cancel",
+        }
+    }
+}
+
+/// Who issues a command, the second part of the idempotency scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Caller {
+    /// A business user (owner, admin, staff member).
+    Business(UserId),
+    /// A customer acting through the manage link of a booking.
+    Customer(BookingId),
+    /// An anonymous customer making a new booking: scoped by tenant only.
+    Anonymous,
+}
+
+impl Caller {
+    /// The stable scope string stored with the key.
+    #[must_use]
+    pub fn scope(&self) -> String {
+        match self {
+            Self::Business(user) => format!("business:{}", user.as_uuid()),
+            Self::Customer(booking) => format!("customer:{}", booking.as_uuid()),
+            Self::Anonymous => "anonymous".to_owned(),
+        }
+    }
+}
+
+/// A SHA-256 (or any 32-byte) digest of the request payload, computed by the
+/// caller. The same key with a different digest is a client error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PayloadHash([u8; 32]);
+
+impl PayloadHash {
+    /// Wraps a digest.
+    #[must_use]
+    pub const fn new(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// The digest bytes.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+/// The `Idempotency-Key` of one command and what it is bound to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdempotencyRequest {
+    /// The client-generated key.
+    pub key: IdempotencyKey,
+    /// Who issues the command.
+    pub caller: Caller,
+    /// Digest of the request payload.
+    pub payload_hash: PayloadHash,
+}
+
+/// Lifecycle of an agenda entry. The only transition is
+/// `Active` to `Cancelled`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EntryStatus {
+    /// Occupies the agenda.
+    Active,
+    /// Freed; kept for audit, never restored.
+    Cancelled,
+}
+
+impl EntryStatus {
+    /// The stable name stored in the `status` column.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// A stored appointment as returned by commands. This is also the stored
+/// idempotent response: identifiers and times only, never a manage token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppointmentView {
+    /// The appointment.
+    pub id: AppointmentId,
+    /// The booking that owns it.
+    pub booking: BookingId,
+    /// The professional.
+    pub staff: StaffId,
+    /// The snapshot of the service and blocked ranges.
+    pub appointment: Appointment,
+    /// Active or cancelled.
+    pub status: EntryStatus,
+}
+
+/// The result of a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandOutcome {
+    /// The appointment after the command (or as first stored, on a replay).
+    pub appointment: AppointmentView,
+    /// `true` when the stored response of an earlier identical request was
+    /// returned and the command did not run again.
+    pub replayed: bool,
+}
+
+/// A professional's configuration as the caller read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaffConfig {
+    /// The professional.
+    pub staff: StaffId,
+    /// Weekly shifts, interpreted in the business time zone.
+    pub schedule: WeeklySchedule,
+    /// The version read together with `schedule`.
+    pub config_version: u64,
+}
+
+/// Books `service` at `start` with the first of `candidates` that can take it.
+#[derive(Debug, Clone)]
+pub struct BookRequest {
+    /// The tenant.
+    pub tenant: TenantId,
+    /// Time zone, opening hours and booking policy of the business.
+    pub calendar: BusinessCalendar,
+    /// Duration and buffer to snapshot.
+    pub service: ServiceTiming,
+    /// The current instant (the booking window is relative to it).
+    pub now: Timestamp,
+    /// The requested start.
+    pub start: Timestamp,
+    /// The booking that owns the new appointment.
+    pub booking: BookingId,
+    /// The identifier of the new appointment.
+    pub appointment: AppointmentId,
+    /// Professionals to try in order. One entry books that professional; the
+    /// ordered `professionals` of an [`crate::OpenSlot`] are the "any
+    /// professional" case. Must not be empty.
+    pub candidates: Vec<StaffConfig>,
+    /// Idempotency key of the command, if the client sent one.
+    pub idempotency: Option<IdempotencyRequest>,
+}
+
+/// Moves an active appointment to a new start, keeping its duration and
+/// buffer snapshot unless `service` replaces them.
+#[derive(Debug, Clone)]
+pub struct RescheduleRequest {
+    /// The tenant.
+    pub tenant: TenantId,
+    /// The appointment to move.
+    pub appointment: AppointmentId,
+    /// Time zone, opening hours and booking policy of the business.
+    pub calendar: BusinessCalendar,
+    /// The appointment's professional as read by the caller.
+    pub staff: StaffConfig,
+    /// The explicit service change; `None` keeps the stored duration/buffer.
+    pub service: Option<ServiceTiming>,
+    /// The current instant.
+    pub now: Timestamp,
+    /// The new start.
+    pub start: Timestamp,
+    /// Idempotency key of the command, if the client sent one.
+    pub idempotency: Option<IdempotencyRequest>,
+}
+
+/// Cancels an appointment (`Active` to `Cancelled`); cancelling twice is not
+/// an error.
+#[derive(Debug, Clone, Copy)]
+pub struct CancelRequest {
+    /// The tenant.
+    pub tenant: TenantId,
+    /// The appointment to cancel.
+    pub appointment: AppointmentId,
+    /// The current instant (idempotency expiry).
+    pub now: Timestamp,
+    /// Idempotency key of the command, if the client sent one.
+    pub idempotency: Option<IdempotencyRequest>,
+}
+
+/// Blocks `range` of a professional, merging overlapping blocks.
+#[derive(Debug, Clone, Copy)]
+pub struct BlockRequest {
+    /// The tenant.
+    pub tenant: TenantId,
+    /// The professional.
+    pub staff: StaffId,
+    /// The identifier of the resulting (merged) block.
+    pub block: BlockId,
+    /// The time to block.
+    pub range: TimeRange,
+}
+
+/// The result of [`BlockStore::create_block`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockOutcome {
+    /// The stored block: the union of the request and the merged blocks.
+    pub block: BlockId,
+    /// Its range.
+    pub range: TimeRange,
+    /// The earlier blocks absorbed (and cancelled) by the merge.
+    pub merged: Vec<BlockId>,
+}
+
+/// An active appointment that prevents blocking a range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConflictingAppointment {
+    /// The appointment.
+    pub id: AppointmentId,
+    /// Its snapshot.
+    pub appointment: Appointment,
+}
+
+/// Active appointments and blocks of one professional loaded for a window.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoadedAgenda {
+    /// Active appointments whose blocked range intersects the window.
+    pub appointments: Vec<Appointment>,
+    /// Active blocks intersecting the window.
+    pub blocks: Vec<TimeRange>,
+}
+
+impl LoadedAgenda {
+    /// The availability input for `schedule`.
+    #[must_use]
+    pub fn agenda<'a>(&'a self, schedule: &'a WeeklySchedule) -> ProfessionalAgenda<'a> {
+        ProfessionalAgenda {
+            schedule,
+            appointments: &self.appointments,
+            blocks: &self.blocks,
+        }
+    }
+}
+
+/// Why a storage command failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StorageError {
+    /// The start cannot be booked. [`Rejection::Taken`] covers both the
+    /// engine's overlap check and the storage guard (`23P01` / overlap hit).
+    #[error("booking rejected: {0}")]
+    Rejected(#[from] Rejection),
+    /// The idempotency key was used with a different payload (HTTP 422).
+    #[error("the idempotency key was already used with a different payload")]
+    PayloadMismatch,
+    /// The caller's configuration is older than the stored one; reload it
+    /// and retry.
+    #[error("stale configuration of the professional (version {expected}, current {current})")]
+    StaleConfiguration {
+        /// The version the caller read.
+        expected: u64,
+        /// The stored version.
+        current: u64,
+    },
+    /// The tenant, professional or appointment does not exist.
+    #[error("not found")]
+    NotFound,
+    /// The appointment is cancelled and cannot be rescheduled.
+    #[error("the appointment is not active")]
+    NotActive,
+    /// The range to block overlaps active appointments; move or cancel them.
+    #[error("the range overlaps {} active appointment(s)", .0.len())]
+    BlockConflict(Vec<ConflictingAppointment>),
+    /// Concurrent writers kept changing the agenda: the block merge gave up
+    /// after `attempts` attempts.
+    #[error("block merge gave up after {attempts} attempts")]
+    Contention {
+        /// How many attempts were made.
+        attempts: u32,
+    },
+    /// The request is malformed (for example no candidates).
+    #[error("invalid request: {0}")]
+    InvalidRequest(String),
+    /// A stored row violates a domain invariant.
+    #[error("corrupt stored data: {0}")]
+    Corrupt(String),
+    /// The database failed. The message never includes connection details.
+    #[error("storage backend failure: {0}")]
+    Backend(String),
+}
+
+/// Appointment commands. Every command runs in one transaction.
+pub trait BookingStore: Send + Sync {
+    /// Books the first candidate that accepts the start.
+    ///
+    /// # Errors
+    /// [`StorageError::Rejected`] (including [`Rejection::Taken`]),
+    /// [`StorageError::PayloadMismatch`], [`StorageError::StaleConfiguration`],
+    /// [`StorageError::NotFound`] or a backend failure; nothing is stored then.
+    fn book(
+        &self,
+        request: BookRequest,
+    ) -> impl Future<Output = Result<CommandOutcome, StorageError>> + Send;
+
+    /// Moves an appointment atomically; on any failure the original stays.
+    ///
+    /// # Errors
+    /// As [`BookingStore::book`], plus [`StorageError::NotActive`].
+    fn reschedule(
+        &self,
+        request: RescheduleRequest,
+    ) -> impl Future<Output = Result<CommandOutcome, StorageError>> + Send;
+
+    /// Cancels an appointment; an already cancelled one succeeds unchanged.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`], [`StorageError::PayloadMismatch`] or a
+    /// backend failure.
+    fn cancel(
+        &self,
+        request: CancelRequest,
+    ) -> impl Future<Output = Result<CommandOutcome, StorageError>> + Send;
+}
+
+/// Block commands.
+pub trait BlockStore: Send + Sync {
+    /// Creates a block, merging it with overlapping blocks of the same
+    /// professional. Serialized per professional; bounded retries on a lost
+    /// race.
+    ///
+    /// # Errors
+    /// [`StorageError::BlockConflict`] immediately when an active appointment
+    /// overlaps, [`StorageError::Contention`] when the retries are exhausted,
+    /// [`StorageError::NotFound`] or a backend failure.
+    fn create_block(
+        &self,
+        request: BlockRequest,
+    ) -> impl Future<Output = Result<BlockOutcome, StorageError>> + Send;
+}
+
+/// Reads of the agenda.
+pub trait AgendaReader: Send + Sync {
+    /// Loads the active appointments and blocks of a professional whose
+    /// blocked range intersects `window` (`start < window.end AND
+    /// blocked_until > window.start`). Build `window` as documented on
+    /// [`ProfessionalAgenda`]. May read slightly stale data.
+    ///
+    /// # Errors
+    /// [`StorageError::Corrupt`] or a backend failure.
+    fn load_agenda(
+        &self,
+        tenant: TenantId,
+        staff: StaffId,
+        window: TimeRange,
+    ) -> impl Future<Output = Result<LoadedAgenda, StorageError>> + Send;
+}
+
+/// The minimum tenant and staff records the agenda needs for its foreign
+/// keys and for configuration versioning.
+pub trait StaffRegistry: Send + Sync {
+    /// Registers a tenant.
+    ///
+    /// # Errors
+    /// A backend failure (for example the tenant already exists).
+    fn create_tenant(
+        &self,
+        tenant: TenantId,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Registers a professional with configuration version `0`.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`] for an unknown tenant, or a backend failure.
+    fn create_staff(
+        &self,
+        tenant: TenantId,
+        staff: StaffId,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// The stored configuration version of a professional.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`] or a backend failure.
+    fn config_version(
+        &self,
+        tenant: TenantId,
+        staff: StaffId,
+    ) -> impl Future<Output = Result<u64, StorageError>> + Send;
+
+    /// Records a configuration change (schedule, service, policy) and returns
+    /// the new version. Takes the lock the booking transactions share.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`] or a backend failure.
+    fn bump_config_version(
+        &self,
+        tenant: TenantId,
+        staff: StaffId,
+    ) -> impl Future<Output = Result<u64, StorageError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::civil::time;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::schedule::DailyInterval;
+
+    fn ts(s: &str) -> Timestamp {
+        s.parse().expect("valid timestamp literal")
+    }
+
+    fn range(start: &str, end: &str) -> TimeRange {
+        TimeRange::new(ts(start), ts(end)).expect("valid range literal")
+    }
+
+    #[test]
+    fn operations_and_statuses_have_stable_names() {
+        assert_eq!(Operation::Book.as_str(), "book");
+        assert_eq!(Operation::Reschedule.as_str(), "reschedule");
+        assert_eq!(Operation::Cancel.as_str(), "cancel");
+        assert_eq!(EntryStatus::Active.as_str(), "active");
+        assert_eq!(EntryStatus::Cancelled.as_str(), "cancelled");
+    }
+
+    #[test]
+    fn callers_have_distinct_scopes() {
+        let id = Uuid::from_u128(5);
+        let user = Caller::Business(UserId::new(id)).scope();
+        let customer = Caller::Customer(BookingId::new(id)).scope();
+        assert_eq!(user, format!("business:{id}"));
+        assert_eq!(customer, format!("customer:{id}"));
+        assert_eq!(Caller::Anonymous.scope(), "anonymous");
+        assert_ne!(user, customer);
+    }
+
+    #[test]
+    fn payload_hash_exposes_its_bytes() {
+        assert_eq!(PayloadHash::new([9; 32]).as_bytes(), &[9; 32]);
+    }
+
+    #[test]
+    fn the_idempotency_ttl_is_a_day() {
+        assert_eq!(IDEMPOTENCY_TTL, SignedDuration::from_hours(24));
+    }
+
+    #[test]
+    fn a_loaded_agenda_feeds_the_availability_engine() {
+        let mut schedule = WeeklySchedule::new();
+        schedule
+            .add_interval(
+                jiff::civil::Weekday::Monday,
+                DailyInterval::new(time(9, 0, 0, 0), time(17, 0, 0, 0)).expect("interval"),
+            )
+            .expect("added");
+        let block = range("2026-03-02T12:00:00Z", "2026-03-02T13:00:00Z");
+        let appointment = Appointment::new(
+            range("2026-03-02T09:00:00Z", "2026-03-02T09:30:00Z"),
+            ts("2026-03-02T09:40:00Z"),
+        )
+        .expect("appointment");
+        let loaded = LoadedAgenda {
+            appointments: vec![appointment],
+            blocks: vec![block],
+        };
+        let agenda = loaded.agenda(&schedule);
+        assert_eq!(agenda.appointments, &[appointment]);
+        assert_eq!(agenda.blocks, &[block]);
+        assert_eq!(agenda.schedule, &schedule);
+        assert_eq!(LoadedAgenda::default().appointments.len(), 0);
+    }
+
+    #[test]
+    fn errors_describe_themselves() {
+        let conflict = ConflictingAppointment {
+            id: AppointmentId::new(Uuid::nil()),
+            appointment: Appointment::new(
+                range("2026-03-02T09:00:00Z", "2026-03-02T09:30:00Z"),
+                ts("2026-03-02T09:30:00Z"),
+            )
+            .expect("appointment"),
+        };
+        let cases = [
+            (
+                StorageError::from(Rejection::Taken),
+                "booking rejected: the time is already taken",
+            ),
+            (
+                StorageError::PayloadMismatch,
+                "the idempotency key was already used with a different payload",
+            ),
+            (
+                StorageError::StaleConfiguration {
+                    expected: 1,
+                    current: 2,
+                },
+                "stale configuration of the professional (version 1, current 2)",
+            ),
+            (StorageError::NotFound, "not found"),
+            (StorageError::NotActive, "the appointment is not active"),
+            (
+                StorageError::BlockConflict(vec![conflict]),
+                "the range overlaps 1 active appointment(s)",
+            ),
+            (
+                StorageError::Contention { attempts: 3 },
+                "block merge gave up after 3 attempts",
+            ),
+            (
+                StorageError::InvalidRequest("no candidates".into()),
+                "invalid request: no candidates",
+            ),
+            (
+                StorageError::Corrupt("bad row".into()),
+                "corrupt stored data: bad row",
+            ),
+            (
+                StorageError::Backend("down".into()),
+                "storage backend failure: down",
+            ),
+        ];
+        for (error, message) in cases {
+            assert_eq!(error.to_string(), message);
+        }
+    }
+}

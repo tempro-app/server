@@ -3,9 +3,12 @@
 Short overview of the server.
 
 > **Status:** this describes the target design. Today `tempro-core` contains
-> `TimeRange`, `WeeklySchedule`, `Appointment` and the availability engine;
-> the ports (`BookingRepo`, `Notifier`, `Clock`), the storage adapters and
-> the `hub`, `hub-client`, `identity`, `jobs` and `notify` crates are not
+> `TimeRange`, `WeeklySchedule`, `Appointment`, the availability engine and
+> the storage ports (`BookingStore`, `BlockStore`, `AgendaReader`,
+> `StaffRegistry`); `tempro-storage` implements them for SQLite and
+> PostgreSQL (see [Persistence implementation notes](#persistence-implementation-notes)).
+> The `Notifier` and `Clock` ports, the HTTP wiring of the storage adapters
+> and the `hub`, `hub-client`, `identity`, `jobs` and `notify` crates are not
 > implemented yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
@@ -35,7 +38,7 @@ replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
 
 - `tempro-core` has **no** IO, async runtime, HTTP or database dependency.
   It defines value objects (`TimeRange`, `WeeklySchedule`, ...), domain
-  services (availability) and **ports** (traits) such as `BookingRepo`,
+  services (availability) and **ports** (traits) such as `BookingStore`,
   `Notifier`, `Clock`.
 - Adapters implement ports and depend on core, never the other way around.
 - All time logic uses `jiff`: civil times in the business time zone are
@@ -257,39 +260,41 @@ The persistence phase is not done until every item holds on both backends
 unless stated otherwise. They complete the contract above; they do not
 replace it.
 
-- [ ] **Agenda loading by interval intersection.** Appointments and blocks
+- [x] **Agenda loading by interval intersection.** Appointments and blocks
   for a `BookableDay` are loaded with `start_at < :window_end AND
   blocked_until > :window_start` (window as documented on
   `ProfessionalAgenda`), never by neighbouring days or by start date.
   Indexed: PostgreSQL gist on `(tenant_id, staff_id, tstzrange(start_at,
   blocked_until))` (the `EXCLUDE` index serves it), btree on `(tenant_id,
   staff_id, start_at, blocked_until)` on SQLite.
-- [ ] **Bounded block-merge retries.** Retries of the block merge on
+- [x] **Bounded block-merge retries.** Retries of the block merge on
   `23P01` are bounded. A race with a concurrent block is retried; an
   overlap with an active appointment fails immediately with the domain
   error listing the conflicting appointments.
-- [ ] **SQLite connection setup.** `PRAGMA foreign_keys = ON` on every
+- [x] **SQLite connection setup.** `PRAGMA foreign_keys = ON` on every
   connection, a busy timeout, every write in `BEGIN IMMEDIATE`, and the
   overlap `SELECT` runs on block inserts too, not only on bookings.
-- [ ] **Idempotency scoping and expiry.** Keys are scoped by tenant and
+- [x] **Idempotency scoping and expiry.** Keys are scoped by tenant and
   operation, plus the caller where there is one (anonymous bookings: tenant
   plus manage context), and bound to the payload hash. The claim respects
   expiry: an expired key is reclaimed atomically in the claiming statement
   and never replays its stale response. Concurrent duplicates receive the
   stored response.
-- [ ] **Atomicity under failures and concurrency.** Any failure inside a
+- [x] **Atomicity under failures and concurrency.** Any failure inside a
   command rolls back everything, including the idempotency claim.
   Configuration changes (schedules, services, booking policy) race safely
   with bookings: the booking transaction re-validates against a consistent
   snapshot, or locks the staff/configuration row the change also locks.
-- [ ] **"Any professional" on PostgreSQL** uses one `SAVEPOINT` per
+- [x] **"Any professional" on PostgreSQL** uses one `SAVEPOINT` per
   candidate and rolls back to it after `23P01` before trying the next one.
-- [ ] **Real-database tests** on PostgreSQL and SQLite cover concurrency,
+- [x] **Real-database tests** on PostgreSQL and SQLite cover concurrency,
   cancellation, rescheduling, idempotency (including expiry and concurrent
   duplicates) and multi-tenant isolation, with RLS exercised as the
   non-owner application role.
 
 ### Phase plan
+
+Steps 1 to 7 are implemented; see the notes below for deviations.
 
 1. Schema and migrations for SQLite and PostgreSQL: `agenda_entries`
    (`id`, `tenant_id`, `staff_id`, `kind`, `booking_id`, `start_at`,
@@ -311,6 +316,75 @@ replace it.
 7. CI: today it runs the shared Rust workflow (four OSes, SQLite is
    enough there) and core coverage, but no PostgreSQL. Add a Linux job with
    a `postgres` service container for the PostgreSQL adapter tests.
+
+### Persistence implementation notes
+
+What shipped for the phase plan above, and where it differs from the text.
+
+**Layout.** `tempro-core::ports` defines the traits (no IO, no async runtime:
+methods return `impl Future + Send`) and the request/response types.
+`tempro-storage` has one migration directory per backend
+(`migrations/sqlite`, `migrations/postgres`, embedded with `sqlx::migrate!`)
+and one command engine shared by both adapters (`SqliteStore`,
+`PostgresStore`); only the SQL of each backend differs. Run the PostgreSQL
+migrations as the schema owner (`migrate_postgres`), and connect the
+application as a member of `tempro_app` (created by the migration, no
+`BYPASSRLS`, owns nothing).
+
+**Deviations and additions.**
+
+- *Serialization per professional on PostgreSQL.* Bookings, reschedules and
+  block merges lock the staff row (`SELECT ... FOR UPDATE`), and so does a
+  configuration change. The `EXCLUDE` constraint remains the guard, but two
+  concurrent inserts of overlapping ranges deadlock on each other's
+  uncommitted index entries and PostgreSQL resolves that only after
+  `deadlock_timeout` (1 s), which starved the pool in the concurrency tests.
+  Candidates of an "any professional" booking are locked up front in
+  ascending id order to avoid lock cycles. A deadlock victim (`40P01`) of a
+  writer that bypasses the lock is rolled back to the savepoint and
+  re-validated; a rescheduling victim is reported as `Taken`.
+- *Configuration versions.* Schedules, services and policy are not stored
+  yet, so `staff.config_version` implements the "lock the staff/configuration
+  row the change also locks" option: callers pass the version they read, a
+  stale one fails with `StaleConfiguration`, and `bump_config_version` takes
+  the same lock.
+- *RLS policy expression.* `tenant_id = NULLIF(current_setting('app.tenant_id',
+  true), '')::uuid`: the same predicate, but a missing or empty setting
+  matches no row instead of raising a cast error.
+- *Agenda loading on PostgreSQL* is written as the equivalent range overlap
+  `tstzrange(start_at, blocked_until, '[)') && tstzrange(:window_start,
+  :window_end, '[)')` so the `EXCLUDE` gist index serves it (verified with
+  `EXPLAIN`); SQLite uses `start_at < :window_end AND blocked_until >
+  :window_start` on `(tenant_id, staff_id, start_at, blocked_until)`.
+- *Time representation.* `sqlx` has no `jiff` support: instants cross the
+  adapter boundary as whole epoch seconds (`timestamptz` through
+  `to_timestamp`/`EXTRACT(EPOCH ...)` on PostgreSQL, `INTEGER` on SQLite).
+- *Schema.* `staff` has `PRIMARY KEY (tenant_id, id)` (plus the named
+  `UNIQUE`), because a staff id is only unique inside its tenant. Appointments
+  require `booking_id`; blocks forbid `service_end` and `booking_id`. A
+  trigger on both backends forbids restoring a cancelled entry. The
+  idempotency table is `(tenant_id, operation, caller, idempotency_key)`;
+  its response column holds a typed record of identifiers and times, and the
+  manage token never reaches storage (the bookings and token tables are a
+  later phase).
+- *Block merge* joins overlapping blocks only; touching blocks stay separate.
+  Merged blocks are cancelled (never deleted) and a new block holds the union.
+- *"Any professional" exhaustion* returns `Rejection::Taken`; the caller
+  recomputes slots with `AgendaReader`. The customer cancellation notice
+  policy and the manage-token check belong to the API phase.
+- *Tests.* The PostgreSQL tests read `TEMPRO_TEST_POSTGRES_URL` (a superuser
+  URL; each test creates and drops its own database and connects as
+  `tempro_app`). When it is unset they are skipped, unless
+  `TEMPRO_REQUIRE_POSTGRES_TESTS` is set, which the dedicated CI job does:
+  the shared four-OS workflow has no PostgreSQL, so `CI=true` alone cannot
+  be the trigger. Locally:
+  `docker run -d --name tempro-pg-test -e POSTGRES_PASSWORD=test -p
+  55432:5432 postgres:18-alpine`, then
+  `TEMPRO_TEST_POSTGRES_URL=postgres://postgres:test@localhost:55432/postgres
+  cargo test -p tempro-storage`.
+- *TLS.* `sqlx` uses `tls-rustls-ring-native-roots`: the bundled
+  `webpki-roots` are licensed CDLA-Permissive-2.0, which `deny.toml` does not
+  allow.
 
 ## Quality gates
 

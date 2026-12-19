@@ -9,7 +9,21 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tempro-core.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+jiff.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+uuid = { workspace = true, features = ["v4"] }
+serde_json.workspace = true
+sqlx.workspace = true
 
 [lints]
 workspace = true
