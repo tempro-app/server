@@ -48,6 +48,10 @@
   "verifying": "Checking that you are a person…",
   "verify_first": "Complete the security check to continue.",
   "verify_failed": "The security check did not work. Check your connection and try again.",
+  "unsure": "You may already have a booking for {when}: its answer never arrived.",
+  "unsure_check": "Confirm that booking",
+  "unsure_anyway": "Book this one anyway",
+  "unsure_not": "That booking was not made. You can confirm this one.",
   "see_booking": "See my booking",
   "reload": "Reload the page",
   "errors": {

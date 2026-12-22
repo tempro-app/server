@@ -12,7 +12,8 @@ use crate::config::Config;
 ///
 /// # Errors
 /// Returns an error for a limit, a proxy, a hostname or a site key that cannot
-/// be used, for one Turnstile key without the other, or when verification is on and the system has no root certificates.
+/// be used, for one Turnstile key without the other, or when verification is on
+/// and the system has no root certificates.
 pub(crate) fn build(config: &Config) -> anyhow::Result<Protection> {
     let limits = &config.rate_limit;
     let reads = RateLimit::new(limits.read_burst, limits.read_per_minute)

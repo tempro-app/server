@@ -27,6 +27,7 @@
  *   sending: string, can_retry: string, copied: string, copy_this: string,
  *   share_title: string, active: string, cancelled: string, past: string, moved: string,
  *   service_gone: string, verifying: string, verify_first: string, verify_failed: string,
+ *   unsure: string, unsure_check: string, unsure_anyway: string, unsure_not: string,
  *   see_booking: string, reload: string, errors: Record<string, string>,
  * }} Text
  */

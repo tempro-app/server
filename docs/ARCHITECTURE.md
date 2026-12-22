@@ -327,7 +327,7 @@ device is in another.
 
 **Scripts.** Plain ES modules in `crates/api/assets`, without a framework or a
 build, typed with JSDoc and checked by `web/booking`. They only call the public
-API. The server drops comment lines, and a test keeps all of them together
+API. The server drops comment lines and indentation, and a test keeps all of them together
 under 15 KB with gzip. Text from the business or the customer is never parsed
 as HTML.
 
@@ -340,13 +340,17 @@ it.
 
 **Manage token.** It is only in the fragment of the link
 (`/b/{slug}/booking#<token>`), which browsers do not send, and goes to the API
-in the `Authorization` header. The device also keeps it in `localStorage`, with
-the customer's details, until the link expires, the booking is cancelled or the customer
-asks to forget them.
+in the `Authorization` header. The device also keeps it in `localStorage` until
+the link expires or the booking is cancelled. The customer's name, phone and
+email are kept there without expiry. "Forget my details" removes everything.
 
 **Writes.** Each has an `Idempotency-Key` that is kept, across reloads too,
-while the content is the same and the result is unknown. When the answer with
-the token was lost, the page says that the booking exists but has no link.
+while the content is the same; `sessionStorage` holds it with the content, so
+with the customer's details, until it succeeds or is forgotten. If the result is
+unknown and the customer confirms something else, the page first offers to
+check the earlier booking, by repeating it with its key, or to book anyway. When
+the answer with the token was lost, the page says that the booking exists but
+has no link.
 
 **Moving.** Availability counts the booking being moved as busy, so times that
 overlap it are not offered.

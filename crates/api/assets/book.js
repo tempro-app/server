@@ -45,13 +45,18 @@ const steps = createSteps(
     (step === 'done' ? booked !== null : service !== null && (step !== 'details' || start !== null)),
   (step) => {
     if (step === 'service') showUpcoming();
-    if (step === 'time' && service) void picker.open(service.id, staff?.id ?? null, start);
+    if (step !== 'time') picker.stop();
+    else openPicker();
     if (step === 'details') void verifier?.start();
     $('upcoming').hidden = step !== 'service' || !$('upcoming-list').childElementCount;
     showStored();
     summarize();
   },
 );
+
+function openPicker() {
+  if (service) void picker.open(service.id, staff?.id ?? null, start);
+}
 
 function summarize() {
   const step = steps.current;
@@ -62,7 +67,7 @@ function summarize() {
     service && format.money(service.price),
   ].filter(Boolean).join(' · ');
   tell($('chosen-when'), start && step !== 'staff' ? format.moment(start) : null);
-  $('next').hidden = step !== 'time' || !start;
+  $('next').hidden = step !== 'time' || !start || !picker.sure;
   confirm.hidden = step !== 'details';
 }
 
@@ -157,7 +162,7 @@ function hold(seconds) {
   }, seconds * 1000);
 }
 
-$('form').addEventListener('submit', async (event) => {
+$('form').addEventListener('submit', (event) => {
   event.preventDefault();
   // The history can bring back the form without a start.
   if (sending || isDisabled(confirm) || !service || !start) return;
@@ -169,34 +174,69 @@ $('form').addEventListener('submit', async (event) => {
     start,
     customer: { ...customer, email: customer.email || null },
   };
+  const earlier = attempt.unsure();
+  if (!earlier || JSON.stringify(earlier) === JSON.stringify(what)) return void send(what);
+  alertUser(
+    fill(text.unsure, { when: format.moment(earlier.start) }),
+    button(text.unsure_check, 'button', () => void send(earlier, true)),
+    button(text.unsure_anyway, 'button', () => {
+      attempt.done();
+      confirm.click();
+    }),
+  );
+});
+
+/**
+ * @typedef {{ service_id: string, staff_id: string | null, start: string, customer: { name: string, phone: string, email: string | null } }} Wanted
+ * @param {Wanted} what
+ * @param {boolean} checking whether it is an earlier one, not what the form says
+ */
+async function send(what, checking = false) {
+  if (sending || isDisabled(confirm)) return;
   alertUser(null);
   busy(true);
+  const key = attempt.key(what);
+  const unsure = attempt.unsure() !== null;
   try {
     const turnstile_token = verifier ? await verifier.take() : null;
-    if (verifier && !turnstile_token) throw new ApiError('verification_failed');
-    const { booking, manage_token } = await api.book({ ...what, turnstile_token }, attempt.key(what));
+    // The server repeats the answer to an earlier try before it verifies.
+    if (verifier && !turnstile_token && !unsure) throw new ApiError('verification_failed');
+    // Also if the page is closed before the answer.
+    attempt.doubt(true);
+    const { booking, manage_token } = await api.book({ ...what, turnstile_token }, key);
     attempt.done();
-    store.keepCustomer(customer);
+    store.keepCustomer({ ...what.customer, email: what.customer.email ?? '' });
     finish(booking, manage_token);
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
+    attempt.doubt(error.saved ?? unsure);
     // The token may be spent, whatever went wrong.
     verifier?.reset();
-    failed(error);
+    if (checking && error.saved === false) alertUser(text.unsure_not);
+    else failed(error, what);
   } finally {
     busy(false);
+    showStored();
   }
   if (held) hold(held);
   held = 0;
-});
+}
 
 /** Seconds to wait before the next try. */
 let held = 0;
 
-/** @param {ApiError} error */
-function failed(error) {
+/** @param {ApiError} error @param {Wanted} what */
+function failed(error, what) {
   const problem = explain(error, text);
-  const toTime = () => steps.back('time', () => alertUser(problem));
+  // The customer may have gone back meanwhile, and chosen something else.
+  const same = service?.id === what.service_id && (staff?.id ?? null) === what.staff_id;
+  const toTime = () => {
+    if (error.openings && same) picker.patch(error.openings);
+    else picker.clear();
+    if (steps.current === 'details') return steps.back('time', () => alertUser(problem));
+    if (steps.current === 'time') openPicker();
+    alertUser(problem);
+  };
   held = error.wait;
   switch (error.code) {
     case 'invalid_name':
@@ -204,17 +244,10 @@ function failed(error) {
     case 'invalid_email': {
       const field = error.code.slice('invalid_'.length);
       mark(field, problem);
-      return input(field).focus();
+      return steps.current === 'details' ? input(field).focus() : alertUser(problem);
     }
     case 'slot_unavailable':
-      if (error.openings) picker.patch(error.openings);
-      else picker.clear();
-      if (steps.current === 'time' && service) {
-        void picker.open(service.id, staff?.id ?? null, start);
-      }
-      return toTime();
     case 'outside_booking_window':
-      picker.clear();
       return toTime();
     case 'business_not_found':
     case 'service_not_found':
@@ -284,14 +317,17 @@ function showUpcoming() {
 function showStored() {
   const { bookings, customer } = store.read();
   $('stored').hidden =
-    !(bookings.length || customer) || !['service', 'details'].includes(steps.current);
+    !(bookings.length || customer || attempt.exists()) || !['service', 'details'].includes(steps.current);
 }
 
 /** Bookings may have changed elsewhere since this device saw them. */
 async function checkUpcoming() {
-  for (const { token } of store.upcoming()) {
+  for (const { id, token } of store.upcoming()) {
     try {
-      store.keep(await api.view(token), token);
+      const booking = await api.view(token);
+      // Forgotten while it was asked for.
+      if (!store.tokenOf(id)) return;
+      store.keep(booking, token);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'invalid_manage_token') store.drop(token);
       else return; // Not now: what is remembered stays.
@@ -306,6 +342,11 @@ async function checkUpcoming() {
 $('forget').addEventListener('click', () => {
   store.forget();
   attempt.done();
+  booked = null;
+  $('booking').replaceChildren();
+  $('view').removeAttribute('href');
+  $('share').onclick = $('calendar').onclick = null;
+  for (const node of [$('link'), $('alert')]) tell(node, null);
   for (const field of FIELDS) input(field).value = '';
   showPhoneHint();
   $('upcoming').hidden = true;
@@ -315,7 +356,7 @@ $('forget').addEventListener('click', () => {
 });
 
 const { customer } = store.read();
-if (customer) for (const field of ['name', 'phone', 'email']) {
+if (customer) for (const field of FIELDS) {
   input(field).value = customer[/** @type {'name'} */ (field)];
 }
 showPhoneHint();

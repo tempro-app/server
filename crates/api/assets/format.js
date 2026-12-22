@@ -104,6 +104,8 @@ export function phoneNumber(typed, callingCode, dropsZero) {
   let digits = typed.replace(/[\s().\-/\u2010-\u2015]/g, '').replace(/^00/, '+');
   if (!digits.startsWith('+')) {
     if (!callingCode) return null;
+    // In North America the code is also what is dialled before the number.
+    if (callingCode === '1') digits = digits.replace(/^1(?=\d{10}$)/, '');
     digits = `+${callingCode}${digits}`;
   }
   // Also in "+44 (0)20 ...": the zero is only for calls inside the country.

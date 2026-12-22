@@ -96,5 +96,3 @@ export function openStore(slug, now = Date.now) {
     forget: () => update((memory) => Object.assign(memory, { bookings: [], customer: null })),
   };
 }
-
-/** @typedef {ReturnType<typeof openStore>} Store */

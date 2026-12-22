@@ -188,8 +188,9 @@ pub(super) struct ErrorPage {
 impl ErrorPage {
     pub(super) fn new(status: StatusCode, language: Language) -> Self {
         let t = language.text();
+        let missing = [StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED].contains(&status);
         let (title, hint) = match status {
-            StatusCode::NOT_FOUND => (t.missing_title, t.missing_hint),
+            _ if missing => (t.missing_title, t.missing_hint),
             StatusCode::TOO_MANY_REQUESTS => (t.busy_title, t.busy_hint),
             _ => (t.failed_title, t.failed_hint),
         };
@@ -198,7 +199,7 @@ impl ErrorPage {
             t,
             title,
             hint,
-            retry: status != StatusCode::NOT_FOUND,
+            retry: !missing,
         }
     }
 }

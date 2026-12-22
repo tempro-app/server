@@ -3,19 +3,23 @@
 import { fill } from './dom.js';
 
 const TIMEOUT_MS = 20_000;
+/** Refusals that say nothing about an earlier try with the same key. */
+const BUSY = ['rate_limited', 'temporarily_unavailable'];
 
 /** A refused or lost request. `code` is one of the contract, or `network`. */
 export class ApiError extends Error {
   /**
    * @param {string} code
-   * @param {{ openings?: import('./dom.js').Day, wait?: number }} more
+   * @param {{ openings?: import('./dom.js').Day, wait?: number, saved?: boolean | null }} more
    */
-  constructor(code, { openings, wait } = {}) {
+  constructor(code, { openings, wait, saved = null } = {}) {
     super(code);
     this.code = code;
     this.openings = openings;
     /** Seconds until trying again can help. */
     this.wait = wait ?? 0;
+    /** Whether the server may have done it; `null` when this says nothing. */
+    this.saved = saved;
   }
 }
 
@@ -64,10 +68,13 @@ export function createApi(slug) {
       }
       if (response.ok && answer) return answer;
       const { code, openings } = answer?.error ?? { code: 'internal_error' };
-      throw new ApiError(code, { openings, wait });
+      const saved = BUSY.includes(code)
+        ? null
+        : code === 'internal_error' || (response.status >= 500 && code !== 'verification_unavailable');
+      throw new ApiError(code, { openings, wait, saved });
     } catch (error) {
       if (error instanceof ApiError) throw error;
-      throw new ApiError(signal?.aborted ? 'aborted' : 'network');
+      throw new ApiError(signal?.aborted ? 'aborted' : 'network', { saved: true });
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
@@ -92,22 +99,21 @@ export function createApi(slug) {
 /** @typedef {ReturnType<typeof createApi>} Api */
 
 /** Not `crypto.randomUUID`: it is missing on plain HTTP, as inside a shop. */
-export function uuid() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
-}
+export const uuid = () =>
+  '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (digit) => {
+    const [random = 0] = crypto.getRandomValues(new Uint8Array(1));
+    // Two bits of the 8 are fixed, and the 4 is not replaced.
+    return (Number(digit) ^ (random & (15 >> (Number(digit) / 4)))).toString(16);
+  });
 
 /**
  * The `Idempotency-Key` of a write: the same one while its content is the
  * same and it has not succeeded, so repeating it never acts twice. It
- * survives a reload of the page.
+ * survives a reload of the page, and so does the doubt about its result.
  * @param {string} name
  */
 export function createAttempt(name) {
-  /** @type {{ content: string, key: string } | null} */
+  /** @type {{ what: any, key: string, unsure: boolean } | null} */
   let last = null;
   /** @param {(storage: Storage) => string | null | void} use */
   const stored = (use) => {
@@ -117,21 +123,29 @@ export function createAttempt(name) {
       return null; // Blocked: the key lives as long as the page.
     }
   };
+  try {
+    last = JSON.parse(stored((s) => s.getItem(name)) || 'null');
+  } catch {
+    // Edited by hand.
+  }
+  /** @param {NonNullable<typeof last>} next */
+  function save(next) {
+    last = next;
+    stored((s) => s.setItem(name, JSON.stringify(next)));
+    return next.key;
+  }
   return {
     /** @param {unknown} what */
-    key(what) {
-      const content = JSON.stringify(what);
-      try {
-        last ??= JSON.parse(stored((s) => s.getItem(name)) || 'null');
-      } catch {
-        last = null;
-      }
-      if (last?.content !== content || !last.key) {
-        last = { content, key: uuid() };
-        const text = JSON.stringify(last);
-        stored((s) => s.setItem(name, text));
-      }
-      return last.key;
+    key: (what) =>
+      last?.key && JSON.stringify(last.what) === JSON.stringify(what)
+        ? last.key
+        : save({ what, key: uuid(), unsure: false }),
+    exists: () => last !== null,
+    /** The content that may have been carried out, if any. */
+    unsure: () => (last?.unsure ? last.what : null),
+    /** @param {boolean} unsure */
+    doubt(unsure) {
+      if (last) save({ ...last, unsure });
     },
     done() {
       last = null;

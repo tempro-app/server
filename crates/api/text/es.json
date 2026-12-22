@@ -48,6 +48,10 @@
   "verifying": "Comprobando que eres una persona…",
   "verify_first": "Completa la comprobación de seguridad para continuar.",
   "verify_failed": "La comprobación de seguridad no ha funcionado. Revisa la conexión y vuelve a intentarlo.",
+  "unsure": "Puede que ya tengas una cita reservada: {when}. No nos llegó la respuesta.",
+  "unsure_check": "Confirmar esa cita",
+  "unsure_anyway": "Reservar esta de todos modos",
+  "unsure_not": "Esa cita no se hizo. Puedes confirmar esta.",
   "see_booking": "Ver mi cita",
   "reload": "Recargar la página",
   "errors": {

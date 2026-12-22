@@ -29,6 +29,9 @@ just test     # every test, PostgreSQL included (uses the dev database)
 just test-pages  # the booking page in Chromium, if you touched it or its API
 ```
 
+The browser tests use ports 4180 and 4181; set `E2E_PORT` to use another one and
+the port after it, for example to run two at once.
+
 - Work test-first: a failing test, the change, then the refactor.
 - `tempro-core` keeps 100% line coverage (see the README, "Running tests").
 - New migrations go in both `crates/storage/migrations/sqlite` and
@@ -43,11 +46,15 @@ just test-pages  # the booking page in Chromium, if you touched it or its API
   row-level security policy in the PostgreSQL migration; if you change the
   roles, update both `deploy/dev/postgres-init/01-roles.sql` and
   `deploy/postgres/roles.sql`.
-- The scripts of the booking page (`crates/api/assets`) are served as they are,
-  without a build: keep them small (a test enforces 15 KB with gzip) and never
-  put data into the page as HTML. `web/booking` lints, type-checks and tests
-  them.
-- Documentation, code comments and UI text are in English.
+- The scripts of the booking page (`crates/api/assets`) have no build: the server
+  only drops comment lines and indentation and adds versions to the imports. So
+  no line starts with a `/* */` comment followed by code, and a new module goes
+  into `SOURCES` (`crates/api/src/pages/assets.rs`) after those it imports. Keep
+  them small (a test enforces 15 KB with gzip) and never put data into the page
+  as HTML. `web/booking` lints, type-checks and tests them.
+- Documentation and code comments are in English. The booking page speaks
+  English and Spanish, so a new text needs both: those of the templates are in
+  `crates/api/src/pages/text.rs`, those of the scripts in `crates/api/text`.
 - Use [Conventional Commits](https://www.conventionalcommits.org) for commit
   messages.
 

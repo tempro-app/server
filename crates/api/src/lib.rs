@@ -1,9 +1,9 @@
 //! HTTP adapter of tempro built on axum.
 //!
 //! Every process role exposes the operational probes (`/healthz`, `/readyz`);
-//! the versioned API lives under `/v1`. The public booking endpoints
-//! and the HTML pages over them ([`router_with_business`]) are mounted only by
-//! the `api` role. Every error is JSON in one shape (see `api/openapi.yaml`),
+//! the versioned API lives under `/v1`. The public booking endpoints and the
+//! HTML pages over them ([`router_with_business`]) are mounted only by the
+//! `api` role. Every error is JSON in one shape (see `api/openapi.yaml`),
 //! except under `/b/`, where it is a page.
 
 mod business;
@@ -36,8 +36,8 @@ pub fn router(state: AppState) -> Router {
         .method_not_allowed_fallback(async || error::ApiError::METHOD_NOT_ALLOWED)
 }
 
-/// Like [`router`], plus the public booking endpoints and pages when the process runs
-/// the `api` role. `/readyz` also checks the database of `api`.
+/// Like [`router`], plus the public booking endpoints and pages when the
+/// process runs the `api` role. `/readyz` also checks the database of `api`.
 pub fn router_with_business<S: BusinessStore>(state: AppState, api: BusinessApi<S>) -> Router {
     let mount = state.roles.contains(Role::Api);
     let mut router = common(state.with_database(api.store().clone()));

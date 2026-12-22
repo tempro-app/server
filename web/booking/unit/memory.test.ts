@@ -105,6 +105,22 @@ test('a key is kept for the same content until it succeeds', () => {
   expect(attempt.key({ start: 2 })).not.toBe(second);
 });
 
+test('content that may have been carried out is known until that is settled', () => {
+  const attempt = createAttempt('x');
+  expect(attempt.exists()).toBe(false);
+  const key = attempt.key({ start: 1 });
+  expect(attempt.exists()).toBe(true);
+  expect(attempt.unsure()).toBeNull();
+  attempt.doubt(true);
+  expect(createAttempt('x').unsure()).toEqual({ start: 1 });
+  expect(attempt.key({ start: 1 })).toBe(key);
+  expect(attempt.unsure()).toEqual({ start: 1 });
+  attempt.doubt(false);
+  expect(createAttempt('x').unsure()).toBeNull();
+  attempt.done();
+  expect(createAttempt('x').exists()).toBe(false);
+});
+
 test('identifiers are random UUIDs', () => {
   const ids = Array.from({ length: 100 }, uuid);
   expect(new Set(ids).size).toBe(100);

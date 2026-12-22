@@ -1,7 +1,9 @@
 // Runs the real binary with the demo business, each on a new database.
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -35,7 +37,20 @@ function environment(url: string, dir: string, more: Record<string, string>) {
   };
 }
 
+/** Otherwise the tests would talk to whatever listens there. */
+export async function expectFree(url: string) {
+  const probe = createServer().listen(Number(new URL(url).port), '127.0.0.1');
+  try {
+    await once(probe, 'listening');
+  } catch (cause) {
+    throw new Error(`${url} is in use: stop what listens there or set E2E_PORT`, { cause });
+  }
+  probe.close();
+  await once(probe, 'close');
+}
+
 async function serve(url: string, dir: string, more: Record<string, string> = {}) {
+  await expectFree(url);
   const env = environment(url, dir, more);
   const logs = join(dir, 'logs');
   const output = openSync(logs, 'w');
@@ -50,8 +65,8 @@ async function serve(url: string, dir: string, more: Record<string, string> = {}
   throw new Error(`the server did not start:\n${readFileSync(logs, 'utf8')}`);
 }
 
-async function stop(server: ChildProcess) {
-  if (server.exitCode !== null) return;
+export async function stop(server: ChildProcess) {
+  if (server.exitCode !== null || server.signalCode !== null) return;
   const stopped = new Promise((resolve) => server.once('exit', resolve));
   server.kill();
   await stopped;

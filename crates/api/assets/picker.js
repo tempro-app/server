@@ -33,6 +33,7 @@ export function createPicker(data, api, format, chosen) {
   let query = null;
   /** @type {string | null} */
   let start = null;
+  let sure = false;
   /** The first of the seven dates shown. */
   let first = 0;
   let controller = new AbortController();
@@ -161,6 +162,7 @@ export function createPicker(data, api, format, chosen) {
     const week = days.slice(first, first + WEEK);
     const last = week[week.length - 1];
     if (!week[0] || !last) return;
+    sure = true;
     $('week').textContent = format.range(week[0].date, last.date);
     strip.replaceChildren(
       ...week.map((day, i) => {
@@ -185,8 +187,10 @@ export function createPicker(data, api, format, chosen) {
   }
 
   /** Shows the wanted start if it is still open, or else the first opening. */
-  const showFirst = () =>
-    run(async (signal) => {
+  function showFirst() {
+    sure = false;
+    choose(start);
+    return run(async (signal) => {
       const wanted = start;
       let index = await nextOpen(0, signal);
       if (wanted) {
@@ -206,7 +210,9 @@ export function createPicker(data, api, format, chosen) {
       $('weeks').hidden = $('dates').hidden = index < 0;
       if (index < 0) times.replaceChildren();
       else showWeek(index);
+      choose(start);
     });
+  }
 
   later.addEventListener('click', () => {
     if (isDisabled(later)) return;
@@ -251,6 +257,10 @@ export function createPicker(data, api, format, chosen) {
   });
 
   return {
+    /** Whether the openings shown, and so the chosen start, are known now. */
+    get sure() {
+      return sure;
+    },
     /**
      * @param {string} service
      * @param {string | null} staff anyone when `null`
@@ -264,6 +274,8 @@ export function createPicker(data, api, format, chosen) {
       start = wanted;
       return showFirst();
     },
+    /** Nobody looks any more: a late answer must not change the choice. */
+    stop: () => controller.abort(),
     /** Replaces what is known of a date. @param {import('./dom.js').Day} day */
     patch(day) {
       const { days } = openings();

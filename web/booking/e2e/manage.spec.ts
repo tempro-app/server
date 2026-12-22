@@ -100,6 +100,34 @@ test('another link in the same tab opens another booking', async ({ page }) => {
   await expect(page.locator('#booking')).toContainText(clock(second.start));
 });
 
+test('a late answer belongs to the link that asked for it', async ({ page }) => {
+  const first = await booked(page);
+  const second = await booked(page, 4);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`${VIEW}/cancel`, async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto(first.link);
+  await page.locator('#cancel').click();
+  await page.locator('#cancel-yes').click();
+  await page.evaluate((link) => (location.hash = link.split('#')[1] ?? ''), second.link);
+  await expect(page.locator('#booking')).toContainText(clock(second.start));
+  const answered = page.waitForResponse(`${VIEW}/cancel`);
+  release();
+  await answered;
+  await page.waitForTimeout(200);
+  await expect(title(page)).toHaveText('Tu cita está confirmada');
+  await expect(page.locator('#booking')).toContainText(clock(second.start));
+  const saved = await page.evaluate(
+    () => (JSON.parse(localStorage.getItem('tempro:demo') ?? '') as { bookings: object[] }).bookings,
+  );
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ start: second.start, token: second.link.split('#')[1] });
+});
+
 test('late changes are explained', async ({ page }) => {
   const { link } = await booked(page);
   await page.goto(link);

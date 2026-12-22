@@ -107,6 +107,28 @@ test('a widget that does not load can be tried again', async ({ page }) => {
   expect(sent).toBe(1);
 });
 
+test('a try that may have booked is repeated even without a token', async ({ page }) => {
+  await page.route(SCRIPT, (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: WIDGET.replace('reset: pass', "reset: () => options['error-callback']()"),
+    }),
+  );
+  const sent: unknown[] = [];
+  await page.route(BOOKINGS, (route) => {
+    sent.push((route.request().postDataJSON() as { turnstile_token: unknown }).turnstile_token);
+    // The server repeats its answer before it looks at the token.
+    return sent.length === 1 ? route.abort() : route.fulfill({ status: 201, json: created });
+  });
+  await reachForm(page);
+  await confirm(page);
+  await expect(page.getByRole('alert')).toContainText('No connection');
+  await expect(page.locator('#widget-note')).toContainText('did not work');
+  await confirm(page);
+  await expect(page.getByRole('heading', { name: 'You are booked' })).toBeVisible();
+  expect(sent).toEqual(['token-1', null]);
+});
+
 test('an error or an expired token of the widget is not the end', async ({ page }) => {
   await page.route(SCRIPT, (route) =>
     route.fulfill({ contentType: 'text/javascript', body: WIDGET }),

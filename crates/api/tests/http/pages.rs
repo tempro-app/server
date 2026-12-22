@@ -292,6 +292,19 @@ async fn unknown_businesses_and_addresses_get_a_page_in_the_language_of_the_visi
 }
 
 #[tokio::test]
+async fn a_wrong_method_gets_a_page_too() {
+    let (api, _env) = shop().await;
+    for path in [book_path(&api), manage_path(&api)] {
+        let request = Request::post(&path).header("accept-language", "es");
+        let page = fetch(&api.router, request.body(Body::empty()).expect("request")).await;
+        assert_eq!(page.status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
+        assert_eq!(page.header("content-type"), "text/html; charset=utf-8");
+        assert_eq!(page.header("allow"), "GET,HEAD");
+        page.has(r#"<html lang="es">"#);
+    }
+}
+
+#[tokio::test]
 async fn a_failure_reveals_nothing() {
     let (api, env) = shop().await;
     env.store.close().await;

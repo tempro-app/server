@@ -36,7 +36,8 @@ const steps = createSteps(
   (step) => {
     if (step === 'view') show();
     if (step === 'cancel' && booking) $('cancel-what').textContent = format.moment(booking.start);
-    if (step === 'move' && booking) void picker.open(booking.service.id, booking.staff.id, start);
+    if (step !== 'move') picker.stop();
+    else if (booking) void picker.open(booking.service.id, booking.staff.id, start);
     summarize();
   },
 );
@@ -52,7 +53,7 @@ const offered = () =>
   );
 
 function summarize() {
-  $('summary').hidden = steps.current !== 'move' || !start;
+  $('summary').hidden = steps.current !== 'move' || !start || !picker.sure;
   $('chosen-what').textContent = booking?.service.name ?? '';
   tell($('chosen-when'), start && format.moment(start));
 }
@@ -132,12 +133,16 @@ async function change(pressed, what, send, done) {
   alertUser(null);
   announce(text.sending);
   let wait = 0;
+  const mine = token;
   try {
-    booking = await send(attempt.key([booking?.id, what]));
+    const changed = await send(attempt.key([booking?.id, what]));
     attempt.done();
+    store.keep(changed, mine);
+    // Another link was opened meanwhile.
+    if (token !== mine) return;
+    booking = changed;
     start = null;
     picker.clear();
-    store.keep(booking, token);
     steps.back('view', () => {
       show();
       announce(done);
@@ -145,11 +150,13 @@ async function change(pressed, what, send, done) {
     });
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
+    if (token !== mine) return;
     wait = error.wait;
     failed(error);
+  } finally {
+    sending = false;
+    setTimeout(() => disable(pressed, sending), wait * 1000);
   }
-  sending = false;
-  setTimeout(() => disable(pressed, sending), wait * 1000);
 }
 
 /** @param {ApiError} error */

@@ -35,6 +35,7 @@ pub(crate) fn routes<S: BusinessStore>(api: BusinessApi<S>) -> Router {
         .route("/{slug}", get(book::<S>))
         .route("/{slug}/booking", get(manage::<S>))
         .fallback(missing)
+        .method_not_allowed_fallback(wrong_method)
         .with_state(api)
         // They read the database like the API does.
         .layer(from_fn_with_state(protection, limit));
@@ -68,6 +69,10 @@ async fn manage<S: BusinessStore>(
 
 async fn missing(headers: HeaderMap) -> Response {
     error_page(StatusCode::NOT_FOUND, &headers)
+}
+
+async fn wrong_method(headers: HeaderMap) -> Response {
+    error_page(StatusCode::METHOD_NOT_ALLOWED, &headers)
 }
 
 async fn shop<S: BusinessStore>(api: &BusinessApi<S>, slug: Slug) -> Result<Shop, ApiError> {
