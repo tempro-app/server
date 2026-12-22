@@ -1,0 +1,28 @@
+{
+  "name": "@tempro/booking",
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@11.0.9",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "vitest",
+    "e2e": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "lint": "cd ../.. && eslint -c web/booking/eslint.config.js web/booking crates/api/assets --max-warnings 0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

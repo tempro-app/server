@@ -109,7 +109,7 @@ impl<S: BusinessStore> BusinessApi<S> {
             .ok_or(ApiError::BUSINESS_NOT_FOUND)
     }
 
-    pub(super) async fn business(&self, slug: &str) -> Result<Business, ApiError> {
+    pub(crate) async fn business(&self, slug: &str) -> Result<Business, ApiError> {
         self.load(self.tenant(slug).await?).await
     }
 

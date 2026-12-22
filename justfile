@@ -57,6 +57,10 @@ panel:
 panel-deps:
     pnpm --dir web/panel install --frozen-lockfile --prefer-offline
 
+# Install the dependencies of the booking page tests.
+booking-deps:
+    pnpm --dir web/booking install --frozen-lockfile --prefer-offline
+
 # Start the development PostgreSQL (127.0.0.1:55432) and wait until healthy.
 db-up:
     {{ if dev_db == "docker" { compose_dev + " up -d --wait" } else { "echo 'TEMPRO_DEV_DB=" + dev_db + ": using the running database'" } }}
@@ -74,15 +78,24 @@ db-reset:
 down:
     {{ if dev_db == "docker" { compose_dev + " down" } else { "echo 'TEMPRO_DEV_DB=" + dev_db + ": nothing to stop'" } }}
 
-# All tests: Rust (PostgreSQL ones against the dev database) and the panel.
-test: db-up panel-deps
+# All tests but those in a browser: Rust (PostgreSQL ones against the dev database) and the web packages.
+test: db-up panel-deps booking-deps
     {{ if os_family() == "windows" { "$env:TEMPRO_REQUIRE_POSTGRES_TESTS='1'; cargo test --workspace --locked" } else { "TEMPRO_REQUIRE_POSTGRES_TESTS=1 cargo test --workspace --locked" } }}
     pnpm --dir web/panel test --run
+    pnpm --dir web/booking test --run
+
+# The booking pages in Chromium, on the real server with its own SQLite (BROWSERS=chromium,firefox,webkit for more).
+test-pages: booking-deps
+    cargo build --locked --bin tempro
+    pnpm --dir web/booking exec playwright install chromium
+    pnpm --dir web/booking e2e
 
 # Formatting, lints (warnings are errors) and dependency policy, like CI.
-check: panel-deps lint deny
+check: panel-deps booking-deps lint deny
     pnpm --dir web/panel lint
     pnpm --dir web/panel typecheck
+    pnpm --dir web/booking lint
+    pnpm --dir web/booking typecheck
 
 [private]
 lint:
@@ -99,11 +112,12 @@ deny:
 deny:
     if (Get-Command cargo-deny -ErrorAction SilentlyContinue) { cargo deny check } else { Write-Output '{{ no_deny }}' }
 
-# Fetch every dependency (Rust and panel) without starting anything.
+# Fetch every dependency (Rust, panel and booking pages) without starting anything.
 setup:
     rustup toolchain install
     cargo fetch --locked
     pnpm --dir web/panel install --frozen-lockfile
+    pnpm --dir web/booking install --frozen-lockfile
 
 [doc("Check which tools are installed and print how to get the missing ones.")]
 [unix]

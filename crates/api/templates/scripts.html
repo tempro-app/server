@@ -1,0 +1,3 @@
+{% for name in ["dom.js", "format.js", "api.js", "store.js", "steps.js", "booked.js", "picker.js"] -%}
+<link rel="modulepreload" href="{{ assets::url(name) }}">
+{% endfor -%}

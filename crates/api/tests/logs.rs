@@ -14,7 +14,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::Request;
 use common::support::{Store, postgres, sqlite};
-use common::{Api, FakeVerifier, OTHER_PHONE, PHONE, router_protected, send, unlimited};
+use common::{Api, FakeVerifier, OTHER_PHONE, PHONE, router_protected, send, site_key, unlimited};
 use serde_json::json;
 use tempro_api::{BusinessStore, Protection, RateLimit, TrustedProxies};
 use tracing_subscriber::filter::LevelFilter;
@@ -83,7 +83,8 @@ async fn exercise<S: Store + BusinessStore>(store: S) -> Vec<String> {
 
     let verifier = Arc::new(FakeVerifier::default());
     let mut guarded = api.clone();
-    (guarded.router, _) = router_protected(store, unlimited().with_verifier(verifier));
+    let protection = unlimited().with_verifier(verifier, site_key());
+    (guarded.router, _) = router_protected(store, protection);
     let mut body = api.booking("+34600777999", "2030-03-04T13:00:00Z");
     for (proof, expected) in [("bad-pr00f", 403), ("good-pr00f", 201)] {
         body["turnstile_token"] = json!(proof);

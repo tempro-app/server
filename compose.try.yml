@@ -1,7 +1,7 @@
 # Try tempro in seconds: the latest build of main with SQLite and demo data.
 # Not for real use (see docker-compose.yml for self-hosting).
 #
-#   docker compose -f compose.try.yml up      # http://localhost:8080/healthz
+#   docker compose -f compose.try.yml up      # http://localhost:8080/b/demo
 #   docker compose -f compose.try.yml down -v # remove it and its data
 #
 # TEMPRO_TRY_IMAGE overrides the image, e.g. one built locally with
@@ -26,6 +26,7 @@ services:
       TEMPRO_RATE_LIMIT__WRITE_BURST: ${TEMPRO_RATE_LIMIT__WRITE_BURST:-10}
       TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE: ${TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE:-10}
       TEMPRO_TURNSTILE__SECRET_KEY: ${TEMPRO_TURNSTILE__SECRET_KEY:-}
+      TEMPRO_TURNSTILE__SITE_KEY: ${TEMPRO_TURNSTILE__SITE_KEY:-}
       TEMPRO_TURNSTILE__HOSTNAMES: ${TEMPRO_TURNSTILE__HOSTNAMES:-}
     ports:
       - "127.0.0.1:${TEMPRO_HTTP_PORT:-8080}:8080"

@@ -6,7 +6,8 @@ Short overview of the server.
 > the availability engine, the configuration and customer value objects and
 > the ports; `tempro-storage` implements the storage ports for SQLite and
 > PostgreSQL (see [Persistence implementation notes](#persistence-implementation-notes));
-> `tempro-api` serves the [public booking API](#public-booking-api) over them;
+> `tempro-api` serves the [public booking API](#public-booking-api) and the
+> [booking page](#booking-page) over them;
 > `tempro-turnstile` verifies new bookings with Cloudflare.
 > The panel API, sign-in, the `Notifier` port, realtime, jobs and the `hub`,
 > `hub-client`, `identity`, `jobs` and `notify` crates are not implemented
@@ -29,7 +30,7 @@ Every role exposes `/healthz` (liveness) and `/readyz` (readiness: it also
 fails while the database does not answer a ping within 2 seconds; the ping has
 a connection of its own, so a busy pool is not an outage; on SQLite it reads
 the file). Only the
-`api` role serves the business endpoints.
+`api` role serves the business endpoints and the booking page.
 Pods are stateless: tokens for sessions, PostgreSQL `LISTEN/NOTIFY` between
 replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
 
@@ -221,7 +222,7 @@ leftmost: the client writes it. A range that trusts every address is refused.
 When the peer is unknown (a wiring mistake) all requests share one counter and
 an error is logged once; the limit never turns itself off.
 
-**Rate limit.** A middleware of the `/v1/businesses/` routes, before the body
+**Rate limit.** A middleware of the `/v1/businesses/` and `/b/` routes, before the body
 is read and before the store is used. Reads and writes have a GCRA counter
 each (`governor`) per IPv4 address or IPv6 /64. Counters that are full again
 are dropped every 10 seconds; while 100,000 clients are remembered, every
@@ -234,8 +235,8 @@ store would be needed to change that. Defaults allow for shared addresses
 per minute.
 
 **Human verification.** `HumanVerifier` is a port of `tempro-core`;
-`tempro-turnstile` implements it with Cloudflare Turnstile, and without a
-secret key there is no verifier. Only creating a booking asks for it, in this
+`tempro-turnstile` implements it with Cloudflare Turnstile, and without its
+keys there is no verifier. Only creating a booking asks for it, in this
 order: validate the request, resolve the slug, look for a replay, verify,
 book. Tokens are good for one use, so:
 
@@ -255,8 +256,8 @@ most once a minute, because it may be a mistake of the operator. When
 Cloudflare does not answer, or complains about our secret or request, bookings
 fail closed with `503`; the latter is logged as an error. Limits: 3 s to connect, 5 s in total, one repetition, no
 redirects, replies up to 16 KiB. The adapter uses `hyper` with `rustls`, `ring`
-and the root certificates of the system, like `sqlx`. The booking page, the
-site key and the Content-Security-Policy of the widget do not exist yet.
+and the root certificates of the system, like `sqlx`. The server
+refuses to start with a secret key and no site key, or the other way round.
 
 **From slug to tenant.** `business_slugs` holds only a public slug and a
 tenant id. It is the one table without row-level security, because it is read
@@ -309,6 +310,51 @@ messages never echo the request and `5xx` never say what failed. A test runs
 every endpoint at the `TRACE` level and searches the logs, those of the
 database drivers included, for tokens, names, phones and emails. Every
 response of these endpoints is `Cache-Control: no-store`.
+
+## Booking page
+
+`/b/{slug}` books and `/b/{slug}/booking` shows, moves or cancels a booking.
+They are part of `tempro-api` (`pages.rs`) and of the `api` role.
+
+**Rendering.** Askama templates, checked at compile time and escaped by
+default, render the name, the services and the professionals, so the first
+response is useful before any script. What the scripts need travels in a
+`<script type="application/json">` block with `<`, `>`, `&`, U+2028 and U+2029
+escaped. The language is Spanish or English, from the locale of the business;
+error pages of an unknown business follow `Accept-Language`. Dates and times
+are always in the time zone of the business, and the page says so when the
+device is in another.
+
+**Scripts.** Plain ES modules in `crates/api/assets`, without a framework or a
+build, typed with JSDoc and checked by `web/booking`. They only call the public
+API. The server drops comment lines, and a test keeps all of them together
+under 15 KB with gzip. Text from the business or the customer is never parsed
+as HTML.
+
+**Assets and blue/green.** An asset has a fixed path and the hash of its
+content in the query (`/assets/book.js?v=...`), also in the imports between
+modules. Any version of the server answers with the content it has: `immutable`
+for a year if the hash is that of its content, `no-cache` otherwise. During a
+switch a page may therefore load a script of the other version, but never keeps
+it.
+
+**Manage token.** It is only in the fragment of the link
+(`/b/{slug}/booking#<token>`), which browsers do not send, and goes to the API
+in the `Authorization` header. The device also keeps it in `localStorage`, with
+the customer's details, until the link expires, the booking is cancelled or the customer
+asks to forget them.
+
+**Writes.** Each has an `Idempotency-Key` that is kept, across reloads too,
+while the content is the same and the result is unknown. When the answer with
+the token was lost, the page says that the booking exists but has no link.
+
+**Moving.** Availability counts the booking being moved as busy, so times that
+overlap it are not offered.
+
+**Headers.** `default-src 'none'` and only this server for the rest, nothing
+inline, no framing. `challenges.cloudflare.com` is allowed for scripts and
+frames only with the Turnstile keys. Pages are `no-store`; those that manage a
+booking are also `noindex`.
 
 ## Persistence decisions
 
@@ -531,6 +577,7 @@ closed).
 |---|---|
 | `tempro-core` | 100% line coverage (CI fails below), property tests, mutation tests (`cargo-mutants`, CI fails if a mutant survives) |
 | Adapters | Integration tests against real SQLite and PostgreSQL; every response in the API tests is checked against `api/openapi.yaml`; the real binary runs a whole booking on both databases |
+| Booking page | Rust tests of the HTML, headers and caching; Vitest for phones, dates and calendar files; Playwright and axe on the real binary (Chromium in CI) |
 | Panel | Vitest + Testing Library, Playwright end-to-end tests planned |
 | Everything | `rustfmt`, `clippy -D warnings` (pedantic), `cargo-deny`, at most 600 lines per source file (shared `file-length` workflow, settings in `.file-length.json`) |
 

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block meta %}<meta name="robots" content="noindex">
+{% endblock %}
+{% block body -%}
+<main class="problem">
+<h1>{{ title }}</h1>
+<p>{{ hint }}</p>
+{% if retry %}<p><a class="button" href="">{{ t.retry }}</a></p>{% endif %}
+</main>
+{%- endblock %}

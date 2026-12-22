@@ -18,14 +18,15 @@ Pick one (details in the [README Quick start](README.md#quick-start)):
   just dev      # PostgreSQL + migrations + demo data, server (auto-reload) and panel
   ```
 
-  The server answers on http://localhost:8080/healthz and the panel on
+  The booking page is on http://localhost:8080/b/demo and the panel on
   http://localhost:5173. No `just`? The README lists the plain commands.
 
 ## Before you open a pull request
 
 ```sh
-just check    # fmt, clippy -D warnings, cargo deny, panel lint + typecheck
+just check    # fmt, clippy -D warnings, cargo deny, lint + typecheck of the web packages
 just test     # every test, PostgreSQL included (uses the dev database)
+just test-pages  # the booking page in Chromium, if you touched it or its API
 ```
 
 - Work test-first: a failing test, the change, then the refactor.
@@ -42,6 +43,10 @@ just test     # every test, PostgreSQL included (uses the dev database)
   row-level security policy in the PostgreSQL migration; if you change the
   roles, update both `deploy/dev/postgres-init/01-roles.sql` and
   `deploy/postgres/roles.sql`.
+- The scripts of the booking page (`crates/api/assets`) are served as they are,
+  without a build: keep them small (a test enforces 15 KB with gzip) and never
+  put data into the page as HTML. `web/booking` lints, type-checks and tests
+  them.
 - Documentation, code comments and UI text are in English.
 - Use [Conventional Commits](https://www.conventionalcommits.org) for commit
   messages.
@@ -77,6 +82,7 @@ just test     # every test, PostgreSQL included (uses the dev database)
 |---|---|
 | `just dev` | Run everything for development. |
 | `just server` / `just panel` | Run only one of them. |
+| `just test-pages` | Test the booking page in a browser. |
 | `just seed` | Apply migrations and insert the demo data. |
 | `just db-reset` | Start again from an empty database. |
 | `just down` | Stop the development database. |

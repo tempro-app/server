@@ -12,6 +12,7 @@ mod catalogue;
 mod contract;
 mod failures;
 mod manage;
+mod pages;
 mod rate_limit;
 mod requests;
 mod verification;

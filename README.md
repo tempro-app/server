@@ -18,7 +18,7 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Path | Status | Contents |
 |---|---|---|
 | `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments, the availability engine (slot listing, single-start validation, "any professional", booking policies), business configuration, customer details and manage tokens. The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
-| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The panel API and public pages are planned. |
+| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The same role serves the booking page (`/b/{slug}`) that uses it. The panel API is planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
 | `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency) with embedded, reversible migrations. |
 | `crates/turnstile` | working | Cloudflare Turnstile adapter of the human verification port. |
@@ -26,13 +26,14 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
 | `crates/notify`, `crates/jobs` | planned | Notifications and the database-backed job queue. |
 | `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `--version`. The `api` role serves the public booking API; the `realtime`, `worker` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
+| `web/booking` | working | Browser and unit tests of the booking page. Its templates, scripts and styles are in `crates/api`, embedded in the binary without a build step. |
 | `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
 | `api/openapi.yaml` | working | HTTP contract of the endpoints above. |
 
 ## Requirements
 
 - Rust (the exact toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it automatically)
-- Node.js 24+ and pnpm (only for `web/panel`)
+- Node.js 24+ and pnpm (only for `web/panel` and `web/booking`)
 - Docker (optional)
 
 ## Quick start
@@ -48,8 +49,7 @@ Three ways in, from "just look at it" to "change the code":
 ### Try it (no build)
 
 ```sh
-docker compose -f compose.try.yml up
-curl http://localhost:8080/healthz
+docker compose -f compose.try.yml up          # then open http://localhost:8080/b/demo
 docker compose -f compose.try.yml down -v   # remove it and its data
 ```
 
@@ -60,7 +60,8 @@ stores its data in SQLite and inserts a demo business. Without Compose:
 docker run --rm -p 127.0.0.1:8080:8080 -e TEMPRO_SEED_DEMO=true ghcr.io/tempro-app/tempro:edge
 ```
 
-Then book with the demo business (use one of the returned starts):
+Then open <http://localhost:8080/b/demo> and book. The page uses a public JSON
+API that you can also call yourself (use one of the returned starts):
 
 ```sh
 api=http://localhost:8080/v1/businesses/demo
@@ -91,8 +92,9 @@ Ctrl+C stops both; the database keeps running until `just down`.
 | Recipe | What it does |
 |---|---|
 | `just dev` | Everything above. |
-| `just test` | All Rust tests (PostgreSQL tests included, against the dev database) and the panel tests. |
-| `just check` | `cargo fmt --check`, clippy with warnings as errors, `cargo deny` (if installed), panel lint and typecheck. |
+| `just test` | All Rust tests (PostgreSQL tests included, against the dev database) and the unit tests of the web packages. |
+| `just test-pages` | The booking page in Chromium, against the real server on SQLite. |
+| `just check` | `cargo fmt --check`, clippy with warnings as errors, `cargo deny` (if installed), lint and typecheck of the web packages. |
 | `just db-reset` | Delete the dev database and start again with fresh demo data. |
 | `just down` | Stop the dev database (data is kept). |
 | `just doctor` | Check the toolchain. |
@@ -164,10 +166,20 @@ pnpm install
 pnpm lint && pnpm typecheck && pnpm test --run
 ```
 
+```sh
+# Booking page, in a browser and against the real binary
+cargo build --bin tempro
+cd web/booking
+pnpm install && pnpm exec playwright install chromium
+pnpm lint && pnpm typecheck && pnpm test --run && pnpm e2e
+BROWSERS=chromium,firefox,webkit pnpm e2e   # after installing the other two
+```
+
 ## Running locally
 
 ```sh
 cargo run -- serve --role all          # http://localhost:8080/healthz (SQLite in ./data)
+TEMPRO_SEED_DEMO=true cargo run -- serve  # with the demo business: http://localhost:8080/b/demo
 cargo run -- serve --role api,realtime # roles can be combined
 cargo run -- --help
 ```
@@ -183,9 +195,10 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 | `TEMPRO_MIGRATE_ON_START` | `true` | Apply pending migrations when `serve` starts. Set `false` where `tempro migrate` runs as a separate step (Kubernetes Job). |
 | `TEMPRO_SEED_DEMO` | `false` | Insert the demo business on start (idempotent). Development and evaluation only. |
 | `TEMPRO_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` is believed: IP addresses or CIDR ranges, separated by commas. See [Behind a proxy](#behind-a-proxy). |
-| `TEMPRO_RATE_LIMIT__READ_BURST`, `TEMPRO_RATE_LIMIT__READ_PER_MINUTE` | `60`, `120` | `GET` requests under `/v1/businesses/` one client may make at once, and regains per minute. |
+| `TEMPRO_RATE_LIMIT__READ_BURST`, `TEMPRO_RATE_LIMIT__READ_PER_MINUTE` | `60`, `120` | `GET` requests under `/v1/businesses/` and `/b/` one client may make at once, and regains per minute. |
 | `TEMPRO_RATE_LIMIT__WRITE_BURST`, `TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE` | `10`, `10` | The same for bookings, cancellations and changes. |
-| `TEMPRO_TURNSTILE__SECRET_KEY` | none | Secret key of a Cloudflare Turnstile widget. Unset: bookings are not verified. A blank variable counts as unset, so it does not turn off a key set in the file. |
+| `TEMPRO_TURNSTILE__SECRET_KEY` | none | Secret key of a Cloudflare Turnstile widget. Unset: bookings are not verified. Set it together with the site key. A blank variable counts as unset, so it does not turn off a key set in the file. |
+| `TEMPRO_TURNSTILE__SITE_KEY` | none | Public site key of the same widget, for the booking page. The server does not start with only one of the two keys. |
 | `TEMPRO_TURNSTILE__HOSTNAMES` | any | Sites whose tokens are accepted, separated by commas: bare host names such as `book.example`, without scheme, port, path or wildcard. |
 
 ### Protection against abuse
@@ -198,15 +211,15 @@ counts as unset. Refusals are logged at most once a minute, as a count
 without addresses. Customers share addresses (the Wi-Fi of the shop, the CGNAT of a mobile operator), so think twice before
 lowering the limit for writes. The counters live in memory: a restart forgets
 them, and each replica or blue/green slot counts on its own, so N replicas
-allow up to N times as much. Health, readiness and `/v1/meta` are not limited.
+allow up to N times as much. Health, readiness, `/v1/meta` and `/assets/` are not limited.
 
-**Turnstile.** With a secret key, creating a booking needs a `turnstile_token`
+**Turnstile.** With both keys, creating a booking needs a `turnstile_token`
 from a widget rendered with `action: "booking"`; nothing else does. The server
 must reach `challenges.cloudflare.com` over HTTPS. If it cannot, bookings are
 refused with `503`: it fails closed. The start-up log says whether
-verification is on. tempro has no booking page yet, so delivering the site key
-and the widget (with its Content-Security-Policy) is up to the client that
-calls the API. For development use the
+verification is on. The booking page shows the widget, and only then does its
+Content-Security-Policy allow Cloudflare; any other client of the API has to
+show its own. For development use the
 [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
 of Cloudflare (their hostname is `example.com`), never in production.
 

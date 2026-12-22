@@ -21,7 +21,34 @@ use crate::rate_limit::{Limiter, RateLimit};
 pub struct Protection {
     proxies: TrustedProxies,
     limiters: Arc<Limiters>,
-    verifier: Option<Arc<dyn HumanVerifier>>,
+    verification: Option<(Arc<dyn HumanVerifier>, SiteKey)>,
+}
+
+/// The public key of a Turnstile widget. It is part of every booking page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteKey(String);
+
+/// A text that cannot be a site key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a site key has 10 to 100 letters, digits, hyphens and underscores")]
+pub struct InvalidSiteKey;
+
+impl SiteKey {
+    /// Checks the shape only: Cloudflare does not document one.
+    ///
+    /// # Errors
+    /// [`InvalidSiteKey`].
+    pub fn parse(raw: &str) -> Result<Self, InvalidSiteKey> {
+        let valid = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+        if !(10..=100).contains(&raw.len()) || !raw.bytes().all(valid) {
+            return Err(InvalidSiteKey);
+        }
+        Ok(Self(raw.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 struct Limiters {
@@ -50,19 +77,57 @@ impl Protection {
                 writes: Limiter::new(writes),
                 refusals: Throttle::new(REPORT_EVERY),
             }),
-            verifier: None,
+            verification: None,
         }
     }
 
-    /// Also requires a new booking to be verified.
+    /// Also requires a new booking to be verified, with the proof of the
+    /// widget of `site_key`.
     #[must_use]
-    pub fn with_verifier(mut self, verifier: Arc<dyn HumanVerifier>) -> Self {
-        self.verifier = Some(verifier);
+    pub fn with_verifier(mut self, verifier: Arc<dyn HumanVerifier>, site_key: SiteKey) -> Self {
+        self.verification = Some((verifier, site_key));
         self
     }
 
     pub(crate) fn verifier(&self) -> Option<&dyn HumanVerifier> {
-        self.verifier.as_deref()
+        self.verification.as_ref().map(|(verifier, _)| &**verifier)
+    }
+
+    pub(crate) fn site_key(&self) -> Option<&SiteKey> {
+        self.verification.as_ref().map(|(_, key)| key)
+    }
+
+    /// Counts `request`, or says how many seconds its client has to wait.
+    pub(crate) fn admit(&self, request: &Request) -> Result<Client, u64> {
+        let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
+        let client =
+            peer.map(|ConnectInfo(peer)| self.proxies.client(peer.ip(), request.headers()));
+        if client.is_none() {
+            static WARNED: Once = Once::new();
+            WARNED.call_once(|| {
+                tracing::error!("the address of the clients is unknown: they share one rate limit");
+            });
+        }
+        let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+        let limiters = &self.limiters;
+        let limiter = if reads {
+            &limiters.reads
+        } else {
+            &limiters.writes
+        };
+        limiter.admit(client).inspect_err(|_| {
+            let refused = [u64::from(reads), u64::from(!reads)];
+            if let Some([reads, writes]) = limiters.refusals.record(refused, Instant::now()) {
+                // Without addresses: they are personal data.
+                tracing::warn!(
+                    reads,
+                    writes,
+                    "requests refused by the rate limit since the last warning (if all clients \
+                     are affected, check TEMPRO_TRUSTED_PROXIES)"
+                );
+            }
+        })?;
+        Ok(Client(client))
     }
 }
 
@@ -70,7 +135,7 @@ impl fmt::Debug for Protection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Protection")
             .field("proxies", &self.proxies)
-            .field("verifies", &self.verifier.is_some())
+            .field("verifies", &self.verification.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -82,35 +147,34 @@ pub(crate) async fn limit(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
-    let client =
-        peer.map(|ConnectInfo(peer)| protection.proxies.client(peer.ip(), request.headers()));
-    if client.is_none() {
-        static WARNED: Once = Once::new();
-        WARNED.call_once(|| {
-            tracing::error!("the address of the clients is unknown: they share one rate limit");
-        });
-    }
-    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
-    let limiters = &protection.limiters;
-    let limiter = if reads {
-        &limiters.reads
-    } else {
-        &limiters.writes
+    match protection.admit(&request) {
+        Ok(client) => request.extensions_mut().insert(client),
+        Err(seconds) => return ApiError::RATE_LIMITED.retry_after(seconds).into_response(),
     };
-    if let Err(seconds) = limiter.admit(client) {
-        let refused = [u64::from(reads), u64::from(!reads)];
-        if let Some([reads, writes]) = limiters.refusals.record(refused, Instant::now()) {
-            // Without addresses: they are personal data.
-            tracing::warn!(
-                reads,
-                writes,
-                "requests refused by the rate limit since the last warning (if all clients are \
-                 affected, check TEMPRO_TRUSTED_PROXIES)"
-            );
-        }
-        return ApiError::RATE_LIMITED.retry_after(seconds).into_response();
-    }
-    request.extensions_mut().insert(Client(client));
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn site_keys_are_safe_to_put_in_a_page() {
+        for key in [
+            "1x00000000000000000000AA",
+            "0x4AAAAAAA-b_C",
+            &"a".repeat(100),
+        ] {
+            assert_eq!(SiteKey::parse(key).expect(key).as_str(), key);
+        }
+        for key in [
+            "",
+            "short",
+            "0x4AAAA AAAAA",
+            "0x4AAAAA\"><b>",
+            &"a".repeat(101),
+        ] {
+            assert_eq!(SiteKey::parse(key), Err(InvalidSiteKey), "{key}");
+        }
+    }
 }

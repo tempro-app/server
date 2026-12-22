@@ -25,6 +25,40 @@ jobs:
     with:
       working-directory: web/panel
 
+  booking-pages:
+    name: booking pages (Chromium)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/booking
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/booking/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: web/booking/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test --run
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the server
+        run: cargo build --locked --bin tempro
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm e2e
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: booking-pages-report
+          path: web/booking/playwright-report/
+
   file-length:
     uses: tempro-app/.github/.github/workflows/file-length.yml@main
 

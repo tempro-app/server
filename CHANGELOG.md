@@ -16,6 +16,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   (`TEMPRO_TURNSTILE__SECRET_KEY`, `TEMPRO_TURNSTILE__HOSTNAMES`; off by
   default). `POST .../bookings` accepts `turnstile_token` and may answer
   `403 verification_failed` or `503 verification_unavailable`.
+- **Upgrade:** Turnstile now needs `TEMPRO_TURNSTILE__SITE_KEY` beside the
+  secret key. The server does not start with only one of them.
 - `docker-compose.yml` (`postgres` profile): tempro now serves requests as
   `tempro_server`, a non-owner member of `tempro_app` without superuser or
   `BYPASSRLS`, so row-level tenant isolation holds; the owner `tempro` only
@@ -28,6 +30,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Booking page at `/b/{slug}`, in the `api` role: a customer books from a phone
+  with a name and a phone number, and views, moves or cancels the booking with
+  a private link (`/b/{slug}/booking#<token>`). Spanish and English, light and
+  dark, with a strict Content-Security-Policy, and the Turnstile widget when it
+  is configured. Try it at `/b/demo`.
 - Public booking API under `/v1/businesses/{slug}`, in the `api` role: public
   profile, availability, booking with a name and a phone, and viewing,
   cancelling and rescheduling with a secret manage token shown once. Accepts
@@ -37,7 +44,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   hours, services, staff shifts and bookings. They only add, so the previous
   version keeps working on the new schema. Reverting them deletes that data,
   customer details of the bookings included.
-- The demo business is bookable at `/v1/businesses/demo`. Seeding again
+- The demo business is bookable at `/b/demo` and `/v1/businesses/demo`. Seeding again
   completes a database seeded by an earlier version and never overwrites
   edits.
 - Every migration has a down (`NNNN_name.up.sql` + `NNNN_name.down.sql`).

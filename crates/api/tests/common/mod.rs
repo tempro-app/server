@@ -17,7 +17,7 @@ use http_body_util::BodyExt as _;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use tempro_api::{
-    AppState, BusinessApi, BusinessStore, Protection, RateLimit, RoleSet, TrustedProxies,
+    AppState, BusinessApi, BusinessStore, Protection, RateLimit, RoleSet, SiteKey, TrustedProxies,
     router_with_business,
 };
 use tempro_core::{
@@ -51,7 +51,7 @@ impl Clock for TestClock {
 
 /// Distinct, repeatable "random" bytes.
 #[derive(Debug, Default)]
-struct Counter(AtomicU64);
+pub struct Counter(AtomicU64);
 
 impl Entropy for Counter {
     fn random(&self) -> Result<[u8; 32], EntropyError> {
@@ -153,6 +153,11 @@ pub fn router_with<S: BusinessStore>(
 pub fn unlimited() -> Protection {
     let plenty = RateLimit::new(1_000_000, 1_000_000).expect("limit");
     Protection::new(plenty, plenty, TrustedProxies::default())
+}
+
+/// The published site key of Cloudflare that always passes.
+pub fn site_key() -> SiteKey {
+    SiteKey::parse("1x00000000000000000000AA").expect("site key")
 }
 
 pub fn router_protected<S: BusinessStore>(store: S, protection: Protection) -> (Router, TestClock) {
