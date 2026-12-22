@@ -6,9 +6,12 @@ use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use tempro_core::{CustomerError, StorageError};
+use tempro_core::{CustomerError, StorageError, VerificationError};
 
 use crate::business::dto::DayDto;
+
+/// How long to wait when the verification service does not answer.
+const VERIFICATION_RETRY_SECS: u64 = 5;
 
 /// An error response.
 #[derive(Debug)]
@@ -18,6 +21,8 @@ pub(crate) struct ApiError {
     message: &'static str,
     /// Fresh starts of the requested day, when the requested one is gone.
     openings: Option<DayDto>,
+    /// Seconds until repeating the request can help.
+    retry_after: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -42,6 +47,7 @@ macro_rules! errors {
                 code: $code,
                 message: $message,
                 openings: None,
+                retry_after: None,
             };
         )+}
 
@@ -64,6 +70,9 @@ errors! {
     /// same.
     INVALID_MANAGE_TOKEN = UNAUTHORIZED, "invalid_manage_token",
         "The manage token is missing, invalid or expired.";
+    /// Missing, invalid, expired, spent and foreign proofs all look the same.
+    VERIFICATION_FAILED = FORBIDDEN, "verification_failed",
+        "The verification is missing, invalid or expired. Complete it again.";
     MALFORMED_JSON = BAD_REQUEST, "malformed_json", "The body is not valid JSON.";
     INVALID_IDEMPOTENCY_KEY = BAD_REQUEST, "invalid_idempotency_key",
         "The Idempotency-Key header must be one UUID.";
@@ -88,6 +97,10 @@ errors! {
         "It is too late to change the booking online. Contact the business.";
     BOOKING_CANCELLED = CONFLICT, "booking_cancelled",
         "The booking is cancelled and cannot be moved.";
+    RATE_LIMITED = TOO_MANY_REQUESTS, "rate_limited",
+        "Too many requests from this address. Wait before trying again.";
+    VERIFICATION_UNAVAILABLE = SERVICE_UNAVAILABLE, "verification_unavailable",
+        "The verification service does not answer. Nothing was booked. Try again.";
     TEMPORARILY_UNAVAILABLE = SERVICE_UNAVAILABLE, "temporarily_unavailable",
         "The server is busy. Try again.";
     /// A `500` because generic clients and proxies repeat a `502`, `503` or
@@ -106,6 +119,14 @@ impl ApiError {
         }
     }
 
+    /// Tells the client to wait `seconds` before it tries again.
+    pub(crate) fn retry_after(self, seconds: u64) -> Self {
+        Self {
+            retry_after: Some(seconds),
+            ..self
+        }
+    }
+
     /// Logs `error` and hides it behind a generic response.
     pub(crate) fn internal(error: &dyn std::fmt::Display) -> Self {
         tracing::error!(%error, "request failed");
@@ -119,6 +140,17 @@ impl From<CustomerError> for ApiError {
             CustomerError::InvalidName => Self::INVALID_NAME,
             CustomerError::InvalidPhone => Self::INVALID_PHONE,
             CustomerError::InvalidEmail => Self::INVALID_EMAIL,
+        }
+    }
+}
+
+impl From<VerificationError> for ApiError {
+    fn from(error: VerificationError) -> Self {
+        match error {
+            VerificationError::Rejected => Self::VERIFICATION_FAILED,
+            VerificationError::Unavailable => {
+                Self::VERIFICATION_UNAVAILABLE.retry_after(VERIFICATION_RETRY_SECS)
+            }
         }
     }
 }
@@ -159,6 +191,11 @@ impl IntoResponse for ApiError {
             response
                 .headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if let Some(seconds) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, seconds.into());
         }
         response
     }

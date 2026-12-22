@@ -23,6 +23,7 @@ serde.workspace = true
 tempro-api.workspace = true
 tempro-core.workspace = true
 tempro-storage.workspace = true
+tempro-turnstile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

@@ -1,5 +1,8 @@
 //! Extractors whose rejections have the shape of every other error.
 
+use std::convert::Infallible;
+use std::net::IpAddr;
+
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
@@ -11,6 +14,7 @@ use tempro_core::{IdempotencyKey, ManageToken};
 use uuid::Uuid;
 
 use crate::error::ApiError;
+use crate::protection::Client;
 
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
 
@@ -61,6 +65,18 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
             }
             Err(_) => Err(ApiError::MALFORMED_JSON),
         }
+    }
+}
+
+/// The address of the client, when it is known.
+pub(super) struct ClientAddress(pub(super) Option<IpAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientAddress {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Infallible> {
+        let client = parts.extensions.get::<Client>();
+        Ok(Self(client.and_then(|Client(address)| *address)))
     }
 }
 

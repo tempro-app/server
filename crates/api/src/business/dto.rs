@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use tempro_core::{
     BookedService, BookingDetails, Business, BusinessTimeZone, Customer, CustomerName, DayOpenings,
-    EmailAddress, EntryStatus, PhoneNumber, ServiceId, StaffId,
+    EmailAddress, EntryStatus, PhoneNumber, ServiceId, StaffId, VerificationToken,
 };
 use uuid::Uuid;
 
@@ -16,6 +16,8 @@ use crate::error::ApiError;
 
 const DEFAULT_DAYS: u8 = 7;
 const MAX_DAYS: u8 = 31;
+/// The longest token Turnstile issues.
+const MAX_TURNSTILE_TOKEN: usize = 2048;
 
 /// `instant` in RFC 3339 with the offset the business has at that moment.
 fn local(instant: Timestamp, zone: &TimeZone) -> String {
@@ -68,6 +70,7 @@ pub(super) struct BookBody {
     staff_id: Option<Uuid>,
     start: String,
     customer: CustomerBody,
+    turnstile_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -80,7 +83,13 @@ struct CustomerBody {
 
 impl BookBody {
     pub(super) fn into_command(self) -> Result<BookCommand, ApiError> {
+        let token = self.turnstile_token.unwrap_or_default();
+        if token.chars().count() > MAX_TURNSTILE_TOKEN {
+            return Err(ApiError::INVALID_REQUEST);
+        }
+        let token = Some(token).filter(|token| !token.trim().is_empty());
         Ok(BookCommand {
+            verification: token.map(VerificationToken::new),
             service: ServiceId::new(self.service_id),
             staff: self.staff_id.map(StaffId::new),
             start: instant(&self.start)?,

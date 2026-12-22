@@ -6,7 +6,8 @@ pub mod openapi;
 #[path = "../../../storage/tests/support/mod.rs"]
 pub mod support;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -15,8 +16,14 @@ use axum::http::{HeaderMap, Request, StatusCode, header};
 use http_body_util::BodyExt as _;
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use tempro_api::{AppState, BusinessApi, BusinessStore, RoleSet, router_with_business};
-use tempro_core::{Clock, Entropy, EntropyError};
+use tempro_api::{
+    AppState, BusinessApi, BusinessStore, Protection, RateLimit, RoleSet, TrustedProxies,
+    router_with_business,
+};
+use tempro_core::{
+    Clock, Entropy, EntropyError, HumanVerifier, IdempotencyKey, Verification, VerificationError,
+    VerificationFuture,
+};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -57,6 +64,52 @@ impl Entropy for Counter {
     }
 }
 
+/// Accepts the tokens it is told to, each one once: like Turnstile, the same
+/// token under the same key is a repetition.
+#[derive(Debug, Default)]
+pub struct FakeVerifier {
+    /// Tokens and the key they were spent with.
+    pub spent: Mutex<Vec<(String, Option<IdempotencyKey>)>>,
+    /// What the verifier was asked: the address of each client.
+    pub clients: Mutex<Vec<Option<IpAddr>>>,
+    /// Cannot be reached.
+    pub down: AtomicBool,
+}
+
+impl FakeVerifier {
+    pub fn asked(&self) -> usize {
+        self.clients.lock().expect("clients").len()
+    }
+
+    fn judge(&self, request: &Verification<'_>) -> Result<(), VerificationError> {
+        self.clients.lock().expect("clients").push(request.client);
+        if self.down.load(Ordering::SeqCst) {
+            return Err(VerificationError::Unavailable);
+        }
+        let token = request.token.expose();
+        let mut spent = self.spent.lock().expect("spent");
+        let repeated = spent
+            .iter()
+            .find(|(t, _)| t == token)
+            .map(|(_, key)| key.is_some() && *key == request.key);
+        match repeated {
+            _ if !token.starts_with("good") => Err(VerificationError::Rejected),
+            Some(false) => Err(VerificationError::Rejected),
+            Some(true) => Ok(()),
+            None => {
+                spent.push((token.to_owned(), request.key));
+                Ok(())
+            }
+        }
+    }
+}
+
+impl HumanVerifier for FakeVerifier {
+    fn verify<'a>(&'a self, request: Verification<'a>) -> VerificationFuture<'a> {
+        Box::pin(async move { self.judge(&request) })
+    }
+}
+
 /// The router and a configured business.
 #[derive(Clone)]
 pub struct Api {
@@ -93,10 +146,31 @@ pub fn router_with<S: BusinessStore>(
     entropy: Arc<dyn Entropy>,
     roles: RoleSet,
 ) -> (Router, TestClock) {
+    build(store, entropy, roles, unlimited())
+}
+
+/// A protection no test notices.
+pub fn unlimited() -> Protection {
+    let plenty = RateLimit::new(1_000_000, 1_000_000).expect("limit");
+    Protection::new(plenty, plenty, TrustedProxies::default())
+}
+
+pub fn router_protected<S: BusinessStore>(store: S, protection: Protection) -> (Router, TestClock) {
+    // Other identifiers than those of the first router of the test.
+    let entropy = Arc::new(Counter(AtomicU64::new(1 << 32)));
+    build(store, entropy, RoleSet::all(), protection)
+}
+
+fn build<S: BusinessStore>(
+    store: S,
+    entropy: Arc<dyn Entropy>,
+    roles: RoleSet,
+    protection: Protection,
+) -> (Router, TestClock) {
     let clock = TestClock(Arc::new(Mutex::new(support::now())));
     let state = AppState::new("1.2.3", roles);
     state.readiness().set(true);
-    let api = BusinessApi::new(store, Arc::new(clock.clone()), entropy);
+    let api = BusinessApi::new(store, Arc::new(clock.clone()), entropy, protection);
     (router_with_business(state, api), clock)
 }
 

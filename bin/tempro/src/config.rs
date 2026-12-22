@@ -2,6 +2,8 @@
 //! `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 //! `TEMPRO_LOG__FORMAT=json`).
 
+mod protection;
+
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -10,6 +12,8 @@ use std::time::Duration;
 use figment::Figment;
 use figment::providers::{Env, Format, Serialized, Toml};
 use serde::{Deserialize, Serialize};
+
+pub(crate) use self::protection::{List, RateLimitConfig, TurnstileConfig};
 
 /// Full process configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +36,13 @@ pub(crate) struct Config {
     pub(crate) log: LogConfig,
     /// Graceful shutdown options.
     pub(crate) shutdown: ShutdownConfig,
+    /// Proxies whose `X-Forwarded-For` is believed: IP addresses and CIDR
+    /// ranges. Empty: the client is whoever opens the connection.
+    pub(crate) trusted_proxies: List,
+    /// Limits of the public booking API per client address.
+    pub(crate) rate_limit: RateLimitConfig,
+    /// Verification of new bookings with Cloudflare Turnstile.
+    pub(crate) turnstile: TurnstileConfig,
 }
 
 /// Default database: relative to the working directory (`./data/tempro.db`),
@@ -135,12 +146,22 @@ impl Default for Config {
                 drain_delay_secs: 0,
                 timeout_secs: 20,
             },
+            trusted_proxies: List::default(),
+            rate_limit: RateLimitConfig::default(),
+            turnstile: TurnstileConfig::default(),
         }
     }
 }
 
 /// Prefix of the environment variables read by [`Config::load`].
 const ENV_PREFIX: &str = "TEMPRO_";
+
+/// Whether a blank variable for `key` is the same as none. Compose passes a
+/// variable that is not set as an empty string: that must not hide a limit,
+/// a proxy or a secret key of the file.
+fn blank_means_unset(key: &str) -> bool {
+    key == "trusted_proxies" || key.starts_with("rate_limit__") || key.starts_with("turnstile__")
+}
 
 impl Config {
     /// Loads configuration from defaults, the optional file and the environment.
@@ -167,8 +188,15 @@ impl Config {
         if let Some(path) = file {
             figment = figment.merge(Toml::file_exact(path));
         }
+        let env = Env::prefixed(env_prefix);
+        let blank: Vec<String> = env
+            .iter()
+            .filter(|(key, value)| blank_means_unset(key.as_str()) && value.trim().is_empty())
+            .map(|(key, _)| key.into_string())
+            .collect();
+        let blank: Vec<&str> = blank.iter().map(String::as_str).collect();
         figment
-            .merge(Env::prefixed(env_prefix).split("__"))
+            .merge(env.ignore(&blank).split("__"))
             .extract()
             .map_err(Box::new)
     }

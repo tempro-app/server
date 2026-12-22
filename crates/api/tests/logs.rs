@@ -7,12 +7,16 @@
 mod common;
 
 use std::io::{self, Write};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::Request;
 use common::support::{Store, postgres, sqlite};
-use common::{Api, OTHER_PHONE, PHONE};
+use common::{Api, FakeVerifier, OTHER_PHONE, PHONE, router_protected, send, unlimited};
 use serde_json::json;
-use tempro_api::BusinessStore;
+use tempro_api::{BusinessStore, Protection, RateLimit, TrustedProxies};
 use tracing_subscriber::filter::LevelFilter;
 use uuid::Uuid;
 
@@ -28,6 +32,28 @@ impl Write for Capture {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// Refuses a client several times and returns its address.
+async fn refuse<S: BusinessStore>(store: S) -> String {
+    let once = RateLimit::new(1, 1).expect("limit");
+    let protection = Protection::new(once, once, TrustedProxies::default());
+    let (router, _) = router_protected(store, protection);
+    for (method, path, expected) in [
+        ("GET", "", 404),
+        ("GET", "", 429),
+        ("GET", "", 429),
+        ("POST", "/bookings", 415),
+        ("POST", "/bookings", 429),
+    ] {
+        let uri = format!("/v1/businesses/nobody{path}");
+        let request = Request::builder().method(method).uri(uri);
+        let mut request = request.body(Body::empty()).expect("request");
+        let peer = SocketAddr::from(([203, 0, 113, 77], 4711));
+        request.extensions_mut().insert(ConnectInfo(peer));
+        assert_eq!(send(&router, request).await.status.as_u16(), expected);
+    }
+    "203.0.113.77".to_owned()
 }
 
 /// Every endpoint, with successes, rejections and failures. Returns what
@@ -54,7 +80,18 @@ async fn exercise<S: Store + BusinessStore>(store: S) -> Vec<String> {
     api.book(&wrong).await;
     let guess = "f".repeat(64);
     api.view(&guess).await;
+
+    let verifier = Arc::new(FakeVerifier::default());
+    let mut guarded = api.clone();
+    (guarded.router, _) = router_protected(store, unlimited().with_verifier(verifier));
+    let mut body = api.booking("+34600777999", "2030-03-04T13:00:00Z");
+    for (proof, expected) in [("bad-pr00f", 403), ("good-pr00f", 201)] {
+        body["turnstile_token"] = json!(proof);
+        guarded.book(&body).await.ok(expected);
+    }
     vec![
+        "pr00f".to_owned(),
+        "600777999".to_owned(),
         token,
         guess,
         "600111222".to_owned(),
@@ -77,6 +114,7 @@ async fn logs_hold_no_token_and_no_personal_data() {
 
     let env = sqlite().await;
     let mut secrets = exercise(env.store.clone()).await;
+    secrets.push(refuse(env.store.clone()).await);
     env.store.pool().close().await;
     let mut servers = 1;
     if let Some(env) = postgres().await {
@@ -86,8 +124,15 @@ async fn logs_hold_no_token_and_no_personal_data() {
 
     let logs = String::from_utf8(capture.0.lock().expect("logs").clone()).expect("UTF-8");
     // The capture works: the API and the database driver are in it.
-    assert_eq!(logs.matches("booking created").count(), 2 * servers);
+    assert_eq!(logs.matches("booking created").count(), 3 * servers);
     assert!(logs.contains("sqlx"), "the driver logs are captured");
+    // One line for all the refusals of this minute.
+    let refusals = logs
+        .lines()
+        .filter(|l| l.contains("TEMPRO_TRUSTED_PROXIES"));
+    let refusals: Vec<_> = refusals.collect();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(refusals[0].contains("WARN"), "{refusals:?}");
     for secret in secrets {
         let line = logs.lines().find(|line| line.contains(&secret));
         assert!(line.is_none(), "{secret:?} was logged: {line:?}");

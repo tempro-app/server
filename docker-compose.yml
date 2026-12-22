@@ -7,7 +7,8 @@
 #   sqlite    one container, SQLite in the "tempro-data" volume (simplest)
 #   postgres  tempro + PostgreSQL (requires POSTGRES_PASSWORD and
 #             TEMPRO_APP_DB_PASSWORD in .env; roles: deploy/postgres/roles.sql)
-#   proxy     + Caddy with automatic HTTPS for TEMPRO_DOMAIN
+#   proxy     + Caddy with automatic HTTPS for TEMPRO_DOMAIN. ALSO SET
+#             TEMPRO_TRUSTED_PROXIES (below), or all visitors share one limit
 #   updater   planned: automatic updates with backup and rollback
 #
 # Example: COMPOSE_PROFILES=postgres,proxy docker compose up -d
@@ -21,6 +22,14 @@
 #                      turns unavailable on shutdown (default 0)
 #   TEMPRO_SHUTDOWN__TIMEOUT_SECS      upper bound for in-flight requests once
 #                      the listener closes (default 20)
+#   TEMPRO_TRUSTED_PROXIES  proxies whose X-Forwarded-For is believed, IP
+#                      addresses or CIDR ranges separated by commas. Set it
+#                      with the proxy profile: without it every visitor counts
+#                      as Caddy and shares one rate limit. READ THIS FIRST:
+#                      README, "Behind a proxy"
+#   TEMPRO_RATE_LIMIT__*    requests per client address (README)
+#   TEMPRO_TURNSTILE__SECRET_KEY, TEMPRO_TURNSTILE__HOSTNAMES
+#                      verify new bookings with Cloudflare Turnstile (README)
 #
 # tempro's plain HTTP port is published on 127.0.0.1 only (TEMPRO_HTTP_BIND).
 # With the proxy profile Caddy reaches tempro over the internal network.
@@ -56,6 +65,13 @@ services:
       TEMPRO_LOG__FORMAT: ${TEMPRO_LOG__FORMAT:-json}
       TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS: ${TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS:-0}
       TEMPRO_SHUTDOWN__TIMEOUT_SECS: ${TEMPRO_SHUTDOWN__TIMEOUT_SECS:-20}
+      TEMPRO_TRUSTED_PROXIES: ${TEMPRO_TRUSTED_PROXIES:-}
+      TEMPRO_RATE_LIMIT__READ_BURST: ${TEMPRO_RATE_LIMIT__READ_BURST:-60}
+      TEMPRO_RATE_LIMIT__READ_PER_MINUTE: ${TEMPRO_RATE_LIMIT__READ_PER_MINUTE:-120}
+      TEMPRO_RATE_LIMIT__WRITE_BURST: ${TEMPRO_RATE_LIMIT__WRITE_BURST:-10}
+      TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE: ${TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE:-10}
+      TEMPRO_TURNSTILE__SECRET_KEY: ${TEMPRO_TURNSTILE__SECRET_KEY:-}
+      TEMPRO_TURNSTILE__HOSTNAMES: ${TEMPRO_TURNSTILE__HOSTNAMES:-}
     volumes:
       - tempro-data:/data
 
@@ -72,6 +88,13 @@ services:
       TEMPRO_LOG__FORMAT: ${TEMPRO_LOG__FORMAT:-json}
       TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS: ${TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS:-0}
       TEMPRO_SHUTDOWN__TIMEOUT_SECS: ${TEMPRO_SHUTDOWN__TIMEOUT_SECS:-20}
+      TEMPRO_TRUSTED_PROXIES: ${TEMPRO_TRUSTED_PROXIES:-}
+      TEMPRO_RATE_LIMIT__READ_BURST: ${TEMPRO_RATE_LIMIT__READ_BURST:-60}
+      TEMPRO_RATE_LIMIT__READ_PER_MINUTE: ${TEMPRO_RATE_LIMIT__READ_PER_MINUTE:-120}
+      TEMPRO_RATE_LIMIT__WRITE_BURST: ${TEMPRO_RATE_LIMIT__WRITE_BURST:-10}
+      TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE: ${TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE:-10}
+      TEMPRO_TURNSTILE__SECRET_KEY: ${TEMPRO_TURNSTILE__SECRET_KEY:-}
+      TEMPRO_TURNSTILE__HOSTNAMES: ${TEMPRO_TURNSTILE__HOSTNAMES:-}
     volumes:
       - tempro-data:/data
     depends_on:
@@ -154,6 +177,7 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    # Needs TEMPRO_TRUSTED_PROXIES in .env: see the top of this file.
     profiles: [proxy]
     restart: unless-stopped
     environment:

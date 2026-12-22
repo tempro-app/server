@@ -123,3 +123,27 @@ fn invalid_targets_fail_without_touching_the_database() {
         stderr(&zero)
     );
 }
+
+#[test]
+fn a_setting_that_stops_serve_leaves_the_database_alone() {
+    // Migrating first would keep the previous binary from starting again.
+    for (setting, name) in [
+        (
+            "turnstile.hostnames = 'https://book.example'",
+            "TEMPRO_TURNSTILE__HOSTNAMES",
+        ),
+        ("trusted_proxies = 'caddy'", "TEMPRO_TRUSTED_PROXIES"),
+        (
+            "rate_limit.write_burst = 0",
+            "TEMPRO_RATE_LIMIT__WRITE_BURST",
+        ),
+    ] {
+        let dir = TempDir::new();
+        std::fs::write(dir.0.join("tempro.toml"), setting).expect("configuration");
+        let refused = dir.tempro(&["--config", "tempro.toml", "serve"]);
+        let errors = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success(), "{setting}");
+        assert!(errors.contains(name), "{errors}");
+        assert!(!dir.database().exists(), "{setting}");
+    }
+}

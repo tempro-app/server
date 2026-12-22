@@ -7,12 +7,13 @@
 //! the drain exits immediately, and a server failure ends it at once.
 
 use std::io;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
 use axum::Router;
-use tempro_api::{AppState, BusinessApi, BusinessStore, Readiness, Role, RoleSet};
+use tempro_api::{AppState, BusinessApi, BusinessStore, Protection, Readiness, Role, RoleSet};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle};
@@ -26,12 +27,17 @@ use crate::system::{SystemClock, SystemEntropy};
 ///
 /// # Errors
 /// Returns an error if the listener cannot be bound or the server fails.
-pub(crate) async fn run(config: Config, roles: RoleSet, db: &Database) -> anyhow::Result<()> {
+pub(crate) async fn run(
+    config: Config,
+    roles: RoleSet,
+    db: &Database,
+    protection: Protection,
+) -> anyhow::Result<()> {
     let state = AppState::new(env!("CARGO_PKG_VERSION"), roles);
     let readiness = state.readiness();
     let app = match db {
-        Database::Sqlite(store) => app(state, store.clone()),
-        Database::Postgres(store) => app(state, store.clone()),
+        Database::Sqlite(store) => app(state, store.clone(), protection),
+        Database::Postgres(store) => app(state, store.clone(), protection),
     };
 
     for role in roles.iter().filter(|r| *r != Role::Api) {
@@ -56,8 +62,9 @@ pub(crate) async fn run(config: Config, roles: RoleSet, db: &Database) -> anyhow
     Ok(())
 }
 
-fn app<S: BusinessStore>(state: AppState, store: S) -> Router {
-    let api = BusinessApi::new(store, Arc::new(SystemClock), Arc::new(SystemEntropy));
+fn app<S: BusinessStore>(state: AppState, store: S, protection: Protection) -> Router {
+    let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
+    let api = BusinessApi::new(store, clock, entropy, protection);
     tempro_api::router_with_business(state, api)
 }
 
@@ -100,6 +107,8 @@ pub(crate) async fn serve_until(
     signals: mpsc::UnboundedReceiver<()>,
 ) -> anyhow::Result<()> {
     let (close_tx, close_rx) = oneshot::channel::<()>();
+    // The rate limit needs the address of whoever connects.
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
     let server = tokio::spawn(
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {
@@ -245,7 +254,7 @@ fn shutdown_signals() -> mpsc::UnboundedReceiver<()> {
 
 #[cfg(test)]
 mod tests {
-
+    use axum::extract::ConnectInfo;
     use axum::routing::get;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
@@ -326,6 +335,24 @@ mod tests {
         // Readiness is off, yet a new connection is still accepted and served.
         assert_eq!(get_status_line(address).await, "HTTP/1.1 200 OK");
         assert!(!server.is_finished(), "still draining");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn requests_carry_the_address_of_the_peer() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("bound address");
+        let app = Router::new().route(
+            "/",
+            get(async |ConnectInfo(peer): ConnectInfo<SocketAddr>| {
+                assert!(peer.ip().is_loopback(), "{peer}");
+            }),
+        );
+        let (_trigger, receiver) = signals();
+        let settings = shutdown(0, 0);
+        let server = serve_until(listener, app, Readiness::default(), settings, receiver);
+        let server = tokio::spawn(server);
+        assert_eq!(get_status_line(address).await, "HTTP/1.1 200 OK");
         server.abort();
     }
 

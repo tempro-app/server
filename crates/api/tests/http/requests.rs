@@ -15,7 +15,7 @@ type Change = fn(&mut Value);
 
 pub(super) async fn invalid_bodies_are_refused_in_one_shape<S: Store + BusinessStore>(store: S) {
     let api = Api::new(store.clone(), 1).await;
-    let cases: [(Change, &str); 16] = [
+    let cases: [(Change, &str); 18] = [
         (|b| b["surprise"] = json!(1), "invalid_request"),
         (|b| b["customer"]["vip"] = json!(true), "invalid_request"),
         (|b| b["start"] = json!("tomorrow"), "invalid_request"),
@@ -28,6 +28,11 @@ pub(super) async fn invalid_bodies_are_refused_in_one_shape<S: Store + BusinessS
         (|b| b["staff_id"] = json!("anyone"), "invalid_request"),
         (|b| b["customer"] = Value::Null, "invalid_request"),
         (|b| *b = json!([]), "invalid_request"),
+        (|b| b["turnstile_token"] = json!(7), "invalid_request"),
+        (
+            |b| b["turnstile_token"] = json!("x".repeat(2049)),
+            "invalid_request",
+        ),
         (|b| b["customer"]["name"] = json!("  "), "invalid_name"),
         (|b| b["customer"]["name"] = json!("A\nB"), "invalid_name"),
         (

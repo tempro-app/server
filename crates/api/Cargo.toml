@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+governor.workspace = true
+ipnet.workspace = true
 jiff.workspace = true
 serde.workspace = true
 tempro-core.workspace = true

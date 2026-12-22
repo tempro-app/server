@@ -8,6 +8,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- The public booking API limits requests per client address
+  (`TEMPRO_RATE_LIMIT__*`): `429 rate_limited` with `Retry-After`. **Behind a
+  proxy set `TEMPRO_TRUSTED_PROXIES`**: without it `X-Forwarded-For` is ignored
+  and all visitors share the limit of the proxy.
+- New bookings can require Cloudflare Turnstile
+  (`TEMPRO_TURNSTILE__SECRET_KEY`, `TEMPRO_TURNSTILE__HOSTNAMES`; off by
+  default). `POST .../bookings` accepts `turnstile_token` and may answer
+  `403 verification_failed` or `503 verification_unavailable`.
 - `docker-compose.yml` (`postgres` profile): tempro now serves requests as
   `tempro_server`, a non-owner member of `tempro_app` without superuser or
   `BYPASSRLS`, so row-level tenant isolation holds; the owner `tempro` only
@@ -24,8 +32,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   profile, availability, booking with a name and a phone, and viewing,
   cancelling and rescheduling with a secret manage token shown once. Accepts
   `Idempotency-Key`; every error has one JSON shape with a stable code. See
-  `api/openapi.yaml`. **There is no rate limiting per client address yet: put
-  a proxy that provides it in front before exposing a server publicly.**
+  `api/openapi.yaml`.
 - Migrations PostgreSQL 0003 and SQLite 0002: business settings, opening
   hours, services, staff shifts and bookings. They only add, so the previous
   version keeps working on the new schema. Reverting them deletes that data,

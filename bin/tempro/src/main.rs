@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod database;
 mod demo;
+mod protection;
 mod serve;
 mod system;
 mod telemetry;
@@ -31,6 +32,9 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Serve { roles } => {
+            // Before the migrations: they would keep the previous binary from
+            // starting again when a setting stops this one.
+            let protection = protection::build(&config)?;
             let migrations = if config.migrate_on_start {
                 Migrations::Apply
             } else {
@@ -41,7 +45,7 @@ async fn main() -> anyhow::Result<()> {
             if config.seed_demo {
                 db.seed_demo().await?;
             }
-            let served = serve::run(config, roles, &db).await;
+            let served = serve::run(config, roles, &db, protection).await;
             db.close().await;
             served
         }
