@@ -25,7 +25,7 @@ serde-saphyr.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tempro-storage.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower.workspace = true
 tracing-subscriber.workspace = true
 uuid = { workspace = true, features = ["v4"] }

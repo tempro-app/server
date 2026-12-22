@@ -292,8 +292,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: The server failed. Nothing internal is revealed.
-          x-error-codes: [internal_error]
+          description: The server failed. After `outcome_unknown` the change may have been saved; repeat it only with the same `Idempotency-Key`.
+          x-error-codes: [outcome_unknown, internal_error]
           content:
             application/json:
               schema:
@@ -426,8 +426,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: The server failed. Nothing internal is revealed.
-          x-error-codes: [internal_error]
+          description: The server failed. After `outcome_unknown` the change may have been saved; repeat it only with the same `Idempotency-Key`.
+          x-error-codes: [outcome_unknown, internal_error]
           content:
             application/json:
               schema:
@@ -535,8 +535,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: The server failed. Nothing internal is revealed.
-          x-error-codes: [internal_error]
+          description: The server failed. After `outcome_unknown` the change may have been saved; repeat it only with the same `Idempotency-Key`.
+          x-error-codes: [outcome_unknown, internal_error]
           content:
             application/json:
               schema:
@@ -572,6 +572,8 @@ components:
       description: |
         A UUID chosen by the client, the same on every retry of one request,
         so a retry never acts twice. Remembered for 24 hours.
+        Optional, but always send it: without it, a request whose answer was
+        lost cannot be repeated safely.
       schema: { type: string, format: uuid }
   schemas:
     Error:
@@ -606,6 +608,7 @@ components:
                 - notice_too_short
                 - booking_cancelled
                 - temporarily_unavailable
+                - outcome_unknown
                 - internal_error
             message:
               type: string

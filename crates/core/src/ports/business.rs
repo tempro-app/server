@@ -126,8 +126,9 @@ pub trait BookingDirectory: Send + Sync {
 
 /// Whether the database answers.
 pub trait StorageHealth: Send + Sync {
-    /// A round trip to the database. It does not compete with the commands
-    /// for a connection: a busy adapter still answers.
+    /// Reaches the database itself: a round trip to the server, or a read of
+    /// the file. It does not compete with the commands for a connection: a
+    /// busy adapter still answers.
     ///
     /// # Errors
     /// A backend failure.

@@ -8,15 +8,18 @@
 
 mod business;
 
+use std::sync::Arc;
+
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 use tempro_core::StorageError;
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
 use crate::error::{
     ACQUIRE_TIMEOUT, DEADLOCK_DETECTED, EXCLUSION_VIOLATION, FOREIGN_KEY_VIOLATION,
-    SERIALIZATION_FAILURE, backend, db, sqlstate,
+    SERIALIZATION_FAILURE, backend, committed, db, sqlstate,
 };
 use crate::migrations::{RevertError, check_target, revert};
 use crate::session::{
@@ -30,7 +33,8 @@ pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations
 /// `tempro_app` role if missing, the grants and the row-level security.
 ///
 /// # Errors
-/// [`StorageError::Backend`] when connecting or migrating fails.
+/// [`StorageError::Unavailable`] when the server cannot be reached, and
+/// [`StorageError::Backend`] when it refuses the connection or migrating fails.
 pub async fn migrate_postgres(owner_url: &str) -> Result<(), StorageError> {
     let pool = db(PgPoolOptions::new()
         .max_connections(1)
@@ -87,9 +91,16 @@ impl PostgresStore {
     /// Connects as the application role. The role must not own the tables, be
     /// a superuser or have `BYPASSRLS`, or row-level security would not hold.
     ///
+    /// Waits up to 30 seconds for a server that is still starting.
+    ///
     /// # Errors
-    /// [`StorageError::Backend`] when the connection fails.
+    /// [`StorageError::Unavailable`] when the server cannot be reached in
+    /// time, [`StorageError::Backend`] when it refuses the connection.
     pub async fn connect(url: &str, max_connections: u32) -> Result<Self, StorageError> {
+        // The timeout of a pool also limits its first connection, so the
+        // wait uses a pool with the default one, not the one for requests.
+        let startup = PgPoolOptions::new().max_connections(1);
+        db(startup.connect(url).await)?.close().await;
         let pool = db(PgPoolOptions::new()
             .max_connections(max_connections)
             .acquire_timeout(ACQUIRE_TIMEOUT)
@@ -101,10 +112,7 @@ impl PostgresStore {
     /// Wraps an existing pool of application-role connections.
     #[must_use]
     pub fn from_pool(pool: PgPool) -> Self {
-        let options = pool.connect_options().as_ref().clone();
-        let probe = PgPoolOptions::new()
-            .max_connections(1)
-            .connect_lazy_with(options);
+        let probe = Arc::default();
         Self {
             engine: Engine {
                 backend: PgBackend { pool, probe },
@@ -123,8 +131,8 @@ impl PostgresStore {
 
     /// Closes every connection, waiting for those in use.
     pub async fn close(&self) {
-        self.engine.backend.probe.close().await;
         self.engine.backend.pool.close().await;
+        self.engine.backend.probe.lock().await.take();
     }
 
     /// The underlying pool.
@@ -139,8 +147,10 @@ impl_ports!(PostgresStore);
 #[derive(Debug, Clone)]
 pub(crate) struct PgBackend {
     pool: PgPool,
-    /// One connection of its own for `ping`, opened by the first one.
-    probe: PgPool,
+    /// The connection of `ping`, opened by the first one. Not a pool: sqlx
+    /// pings a returned connection in the background without a time limit, so
+    /// a silent network would keep it from the next ping.
+    probe: Arc<Mutex<Option<PgConnection>>>,
 }
 
 impl Backend for PgBackend {
@@ -159,9 +169,21 @@ impl Backend for PgBackend {
     }
 
     async fn ping(&self) -> Result<(), StorageError> {
-        // Acquiring is the round trip: the pool pings an idle connection and
-        // replaces a dead one.
-        db(self.probe.acquire().await).map(drop)
+        let mut probe = self.probe.lock().await;
+        if self.pool.is_closed() {
+            return db(Err(sqlx::Error::PoolClosed));
+        }
+        // Taken out while in use: a ping that fails, or that the caller gives
+        // up on, drops the connection.
+        if let Some(mut conn) = probe.take()
+            && conn.ping().await.is_ok()
+        {
+            *probe = Some(conn);
+            return Ok(());
+        }
+        let options = self.pool.connect_options();
+        *probe = Some(db(PgConnection::connect_with(&options).await)?);
+        Ok(())
     }
 }
 
@@ -458,7 +480,7 @@ impl Session for PgSession {
     }
 
     async fn commit(self) -> Result<(), StorageError> {
-        db(self.tx.commit().await)
+        committed(self.tx.commit().await)
     }
 
     async fn rollback(self) -> Result<(), StorageError> {

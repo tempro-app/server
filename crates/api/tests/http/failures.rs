@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use axum::body::Body;
 use axum::http::Request;
+use serde_json::json;
+use sqlx::Executor as _;
 use tempro_api::{BusinessStore, RoleSet};
 use tempro_core::{AppointmentView, ManageTokenHash};
 use tempro_core::{
@@ -14,8 +16,12 @@ use tempro_core::{
     LoadedAgenda, Operation, RescheduleRequest, Slug, StaffId, StorageError, StorageHealth,
     TenantId, TimeRange,
 };
+use tempro_storage::PostgresStore;
+use tokio::net::TcpListener;
+use uuid::Uuid;
 
-use super::common::support::{Store, sqlite};
+use super::common::support::proxy::{forward, through};
+use super::common::support::{Probe as _, Store, postgres, sqlite};
 use super::common::{Api, PHONE, router_with, send};
 
 pub(super) async fn a_closed_database_reveals_nothing<S>(store: S)
@@ -223,4 +229,54 @@ impl<S: StorageHealth> StorageHealth for Reconfigured<S> {
     async fn ping(&self) -> Result<(), StorageError> {
         self.store.ping().await
     }
+}
+
+/// The outcome of a lost commit is unknown, whether or not it was stored, and
+/// the same key makes repeating the request safe.
+#[tokio::test]
+async fn a_lost_commit_is_reported_as_unknown_and_can_be_repeated_with_its_key() {
+    const UNKNOWN: (u16, &str) = (500, "outcome_unknown");
+    let Some(env) = postgres().await else { return };
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    let (url, server) = through(&env.app_url, address);
+    let faults = forward(listener, server);
+    let store = PostgresStore::connect(&url, 5).await.expect("connect");
+    let api = Api::new(store, 1).await;
+    let (_, token) = api.booked(PHONE, "2030-03-04T09:00:00Z").await;
+    let booking = api.booking(PHONE, "2030-03-04T10:00:00Z");
+    let start = json!({ "start": "2030-03-04T11:00:00Z" });
+
+    // Stored, but the answer of the server never arrives.
+    for (path, token, body) in [
+        ("/bookings", None, Some(&booking)),
+        ("/booking/reschedule", Some(&*token), Some(&start)),
+        ("/booking/cancel", Some(&*token), None),
+    ] {
+        let key = Some(Uuid::new_v4());
+        faults.cut_commits.store(true, Ordering::SeqCst);
+        let reply = api.post(path, token, key, body).await;
+        assert_eq!(reply.code(), UNKNOWN, "{path}");
+        faults.cut_commits.store(false, Ordering::SeqCst);
+        let again = api.post(path, token, key, body).await;
+        assert!(again.status.is_success(), "{path}: {}", again.body);
+    }
+    let tenant = api.business.fixture.tenant;
+    assert_eq!(env.store.count_bookings(tenant).await, 2);
+
+    // Not stored: the server ends the session while it commits.
+    let trigger = "CREATE FUNCTION quit() RETURNS trigger LANGUAGE plpgsql AS \
+        'BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NULL; END'; \
+        CREATE CONSTRAINT TRIGGER quit AFTER INSERT ON bookings \
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION quit()";
+    env.admin.execute(trigger).await.expect("trigger");
+    let key = Some(Uuid::new_v4());
+    let other = api.booking("+34600000009", "2030-03-04T12:00:00Z");
+    let reply = api.post("/bookings", None, key, Some(&other)).await;
+    assert_eq!(reply.code(), UNKNOWN);
+    let dropped = env.admin.execute("DROP TRIGGER quit ON bookings").await;
+    dropped.expect("drop");
+    let again = api.post("/bookings", None, key, Some(&other)).await.ok(201);
+    assert!(again["manage_token"].is_string());
+    assert_eq!(env.store.count_bookings(tenant).await, 3);
 }

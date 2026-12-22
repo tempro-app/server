@@ -11,12 +11,13 @@
 
 mod support;
 
+use std::io::Write as _;
 use std::time::Duration;
 
-use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, Executor, Row, SqliteConnection};
 use support::{Fixture, at, fixture, sqlite};
-use tempro_core::{BookingStore, StaffRegistry, StorageError, TenantId};
+use tempro_core::{BookingStore, StaffRegistry, StorageError, StorageHealth, TenantId};
 use tempro_storage::{BUSY_TIMEOUT, SqliteStore};
 use uuid::Uuid;
 
@@ -125,6 +126,41 @@ async fn a_write_lock_held_too_long_is_unavailable() {
         .await
         .expect_err("busy");
     assert!(matches!(error, StorageError::Unavailable(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn the_ping_reads_the_file_and_needs_no_lock() {
+    let env = sqlite().await;
+    let pool = env.store.pool();
+    // Everything in the file itself, nothing in the write-ahead log.
+    let checkpoint = pool.execute("PRAGMA wal_checkpoint(TRUNCATE)").await;
+    checkpoint.expect("checkpoint");
+    let mut writer = pool.acquire().await.expect("connection");
+    writer.execute("BEGIN IMMEDIATE").await.expect("lock");
+    assert_eq!(env.store.ping().await, Ok(()));
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&env.path)
+        .expect("file");
+    file.write_all(&[0xff; 100]).expect("damage the header");
+    assert!(env.store.ping().await.is_err(), "not a database any more");
+}
+
+#[tokio::test]
+async fn opening_waits_for_a_lock_longer_than_a_request() {
+    let env = sqlite().await;
+    env.store.close().await;
+    // Out of WAL mode, so opening it needs the lock of this writer.
+    let options = SqliteConnectOptions::new().filename(&env.path);
+    let plain = options.clone().journal_mode(SqliteJournalMode::Delete);
+    let mut other = SqliteConnection::connect_with(&plain).await.expect("open");
+    other.execute("BEGIN EXCLUSIVE").await.expect("lock");
+    let opening = tokio::spawn(SqliteStore::connect_with(options, 2));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    other.execute("COMMIT").await.expect("release");
+    let store = opening.await.expect("task").expect("opened");
+    store.close().await;
 }
 
 #[tokio::test]

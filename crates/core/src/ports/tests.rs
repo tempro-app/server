@@ -126,6 +126,10 @@ fn errors_describe_themselves() {
             "storage temporarily unavailable: busy",
         ),
         (
+            StorageError::OutcomeUnknown("connection lost".into()),
+            "unknown outcome of the commit: connection lost",
+        ),
+        (
             StorageError::Backend("down".into()),
             "storage backend failure: down",
         ),

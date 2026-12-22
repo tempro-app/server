@@ -26,7 +26,8 @@ Short overview of the server.
 
 Every role exposes `/healthz` (liveness) and `/readyz` (readiness: it also
 fails while the database does not answer a ping within 2 seconds; the ping has
-a connection of its own, so a busy pool is not an outage). Only the
+a connection of its own, so a busy pool is not an outage; on SQLite it reads
+the file). Only the
 `api` role serves the business endpoints.
 Pods are stateless: tokens for sessions, PostgreSQL `LISTEN/NOTIFY` between
 replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
@@ -251,7 +252,10 @@ ascending order; bookings never take the first one.
 another spelling of the same phone or instant is the same request. A replay is
 looked up before anything is validated: it works after the slot has passed or
 the service is gone. It never resends the token (`manage_token: null`), so a
-client that loses the first response cannot manage that booking online.
+client that loses the first response cannot manage that booking online. When
+the database is lost during the `COMMIT`, nobody knows whether the change was
+stored: the answer is `500 outcome_unknown`, not a `503` that invites a retry,
+and only the same key makes repeating it safe.
 
 **Privacy.** Types with personal data or secrets redact their `Debug`. Error
 messages never echo the request and `5xx` never say what failed. A test runs

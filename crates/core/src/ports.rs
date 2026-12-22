@@ -364,6 +364,10 @@ pub enum StorageError {
     /// too long or a lost connection. Trying again later can work.
     #[error("storage temporarily unavailable: {0}")]
     Unavailable(String),
+    /// The database was lost while it committed: the change may or may not be
+    /// stored. Repeating a command is safe only with its idempotency key.
+    #[error("unknown outcome of the commit: {0}")]
+    OutcomeUnknown(String),
     /// The database failed. The message never includes connection details.
     #[error("storage backend failure: {0}")]
     Backend(String),
@@ -376,13 +380,16 @@ pub trait BookingStore: Send + Sync {
     /// # Errors
     /// [`StorageError::Rejected`] (including [`Rejection::Taken`]),
     /// [`StorageError::PhoneLimitReached`], [`StorageError::PayloadMismatch`],
-    /// [`StorageError::StaleConfiguration`], [`StorageError::NotFound`] or a backend failure; nothing is stored then.
+    /// [`StorageError::StaleConfiguration`], [`StorageError::NotFound`] or a
+    /// backend failure; nothing is stored then, except perhaps after
+    /// [`StorageError::OutcomeUnknown`], which any command or write can return.
     fn book(
         &self,
         request: BookRequest,
     ) -> impl Future<Output = Result<CommandOutcome, StorageError>> + Send;
 
-    /// Moves an appointment atomically; on any failure the original stays.
+    /// Moves an appointment atomically; on a failure with a known outcome the
+    /// original stays.
     ///
     /// # Errors
     /// As [`BookingStore::book`], plus [`StorageError::NotActive`] and

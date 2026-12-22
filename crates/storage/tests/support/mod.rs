@@ -16,6 +16,7 @@
 )]
 
 pub mod business;
+pub mod proxy;
 
 use std::path::PathBuf;
 use std::str::FromStr;

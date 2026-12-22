@@ -90,6 +90,10 @@ errors! {
         "The booking is cancelled and cannot be moved.";
     TEMPORARILY_UNAVAILABLE = SERVICE_UNAVAILABLE, "temporarily_unavailable",
         "The server is busy. Try again.";
+    /// A `500` because generic clients and proxies repeat a `502`, `503` or
+    /// `504` on their own, and repeating without a key could act twice.
+    OUTCOME_UNKNOWN = INTERNAL_SERVER_ERROR, "outcome_unknown",
+        "The change may have been saved. Repeat it only with the same Idempotency-Key.";
     INTERNAL = INTERNAL_SERVER_ERROR, "internal_error", "Something went wrong on the server.";
 }
 
@@ -131,6 +135,10 @@ impl From<StorageError> for ApiError {
             StorageError::Unavailable(_) => {
                 tracing::warn!(%error, "storage temporarily unavailable");
                 Self::TEMPORARILY_UNAVAILABLE
+            }
+            StorageError::OutcomeUnknown(_) => {
+                tracing::error!(%error, "a change may or may not be stored");
+                Self::OUTCOME_UNKNOWN
             }
             other => Self::internal(&other),
         }

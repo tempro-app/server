@@ -16,12 +16,12 @@ use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteRow,
     SqliteSynchronous,
 };
-use sqlx::{Connection, Row, Sqlite, SqliteConnection, Transaction};
+use sqlx::{Connection, Executor, Row, Sqlite, SqliteConnection, Transaction};
 use tempro_core::StorageError;
 use uuid::Uuid;
 
 use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
-use crate::error::{ACQUIRE_TIMEOUT, backend, db};
+use crate::error::{ACQUIRE_TIMEOUT, backend, committed, db};
 use crate::migrations::{RevertError, check_target, revert};
 use crate::session::{
     Backend, Claim, EntryRow, KeyClaim, Kind, Session, StoredKey, Write, parse_status,
@@ -88,7 +88,8 @@ impl SqliteStore {
     /// would otherwise see its own in-memory database.
     ///
     /// # Errors
-    /// [`StorageError::Backend`] for an invalid URL or a failed connection.
+    /// [`StorageError::Backend`] for an invalid URL, otherwise as
+    /// [`SqliteStore::connect_with`].
     pub async fn connect(url: &str, max_connections: u32) -> Result<Self, StorageError> {
         Self::connect_with(parse_url(url)?, max_connections).await
     }
@@ -98,24 +99,25 @@ impl SqliteStore {
     /// `foreign_keys = ON`, a busy timeout, WAL and `create_if_missing`.
     ///
     /// # Errors
-    /// [`StorageError::Backend`] when the connection fails.
+    /// [`StorageError::Unavailable`] when the file stays locked,
+    /// [`StorageError::Backend`] when it cannot be opened.
     pub async fn connect_with(
         options: SqliteConnectOptions,
         max_connections: u32,
     ) -> Result<Self, StorageError> {
         let options = contract_options(options).create_if_missing(true);
+        // Changing the file to WAL can wait for a lock as long as the busy
+        // timeout, longer than the pool lets a request wait.
+        let first = db(SqliteConnection::connect_with(&options).await)?;
+        db(first.close().await)?;
         let pool = db(SqlitePoolOptions::new()
             .max_connections(max_connections)
             .acquire_timeout(ACQUIRE_TIMEOUT)
-            .connect_with(options.clone())
+            .connect_with(options)
             .await)?;
-        // A probe must notice a missing file, not create it.
-        let probe = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_lazy_with(options.create_if_missing(false));
         Ok(Self {
             engine: Engine {
-                backend: SqliteBackend { pool, probe },
+                backend: SqliteBackend { pool },
                 block_attempts: DEFAULT_BLOCK_ATTEMPTS,
             },
         })
@@ -141,7 +143,6 @@ impl SqliteStore {
 
     /// Closes every connection, waiting for those in use.
     pub async fn close(&self) {
-        self.engine.backend.probe.close().await;
         self.engine.backend.pool.close().await;
     }
 
@@ -157,8 +158,6 @@ impl_ports!(SqliteStore);
 #[derive(Debug, Clone)]
 pub(crate) struct SqliteBackend {
     pool: SqlitePool,
-    /// One connection of its own for `ping`, opened by the first one.
-    probe: SqlitePool,
 }
 
 impl Backend for SqliteBackend {
@@ -181,9 +180,16 @@ impl Backend for SqliteBackend {
     }
 
     async fn ping(&self) -> Result<(), StorageError> {
-        // Acquiring is the round trip: the pool pings an idle connection and
-        // replaces a dead one.
-        db(self.probe.acquire().await).map(drop)
+        if self.pool.is_closed() {
+            return db(Err(sqlx::Error::PoolClosed));
+        }
+        // Reads the header of the file. A new connection each time: an open
+        // one can answer from its cache or from a file that was deleted. A
+        // missing file is an error, not a new database.
+        let options = self.pool.connect_options().as_ref().clone();
+        let mut conn = db(SqliteConnection::connect_with(&options.create_if_missing(false)).await)?;
+        db(conn.execute("PRAGMA schema_version").await)?;
+        db(conn.close().await)
     }
 }
 
@@ -480,7 +486,7 @@ impl Session for SqliteSession {
     }
 
     async fn commit(self) -> Result<(), StorageError> {
-        db(self.tx.commit().await)
+        committed(self.tx.commit().await)
     }
 
     async fn rollback(self) -> Result<(), StorageError> {
