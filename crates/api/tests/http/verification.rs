@@ -14,7 +14,7 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::common::support::{Store, sqlite};
-use super::common::{Api, FakeVerifier, PHONE, router_protected, send, unlimited};
+use super::common::{Api, FakeVerifier, PHONE, router_protected, send, site_key, unlimited};
 
 const NINE: &str = "2030-03-04T09:00:00Z";
 const FAILED: (u16, &str) = (403, "verification_failed");
@@ -23,7 +23,7 @@ const UNAVAILABLE: (u16, &str) = (503, "verification_unavailable");
 async fn guarded<S: Store + BusinessStore>(store: S) -> (Api, Arc<FakeVerifier>) {
     let verifier = Arc::new(FakeVerifier::default());
     let mut api = Api::new(store.clone(), 1).await;
-    let protection = unlimited().with_verifier(verifier.clone());
+    let protection = unlimited().with_verifier(verifier.clone(), site_key());
     (api.router, api.clock) = router_protected(store, protection);
     (api, verifier)
 }
@@ -148,7 +148,7 @@ where
             error,
         };
         let mut api = direct.clone();
-        let protection = unlimited().with_verifier(Arc::new(twin));
+        let protection = unlimited().with_verifier(Arc::new(twin), site_key());
         (api.router, _) = router_protected(store.clone(), protection);
         let reply = api.post("/bookings", None, Some(key), Some(&body)).await;
         assert_eq!(reply.ok(201)["manage_token"], Value::Null, "{error}");

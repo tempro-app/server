@@ -1,6 +1,6 @@
 //! Demo data for local development and evaluation (`tempro seed-demo`,
 //! `TEMPRO_SEED_DEMO=true`): one business with two professionals and three
-//! services, bookable at `/v1/businesses/demo`.
+//! services, bookable at `/b/demo` and `/v1/businesses/demo`.
 //!
 //! Fixed identifiers make seeding idempotent: running it again, after an
 //! interrupted run or on a database seeded by an older version, only creates

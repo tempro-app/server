@@ -38,6 +38,9 @@ pub(crate) struct TurnstileConfig {
     /// The secret key of the widget. Without it nothing is verified.
     #[serde(default)]
     secret_key: SecretKey,
+    /// The public site key of the same widget, for the booking pages.
+    #[serde(default)]
+    site_key: String,
     /// The sites whose tokens are accepted. Empty: any the widget allows.
     #[serde(default)]
     pub(crate) hostnames: List,
@@ -48,6 +51,11 @@ impl TurnstileConfig {
     /// that is not set as an empty string. Never log it.
     pub(crate) fn secret_key(&self) -> Option<&str> {
         Some(self.secret_key.0.trim()).filter(|key| !key.is_empty())
+    }
+
+    /// The site key, or `None` when it is blank.
+    pub(crate) fn site_key(&self) -> Option<&str> {
+        Some(self.site_key.trim()).filter(|key| !key.is_empty())
     }
 }
 
@@ -157,6 +165,7 @@ mod tests {
         assert_eq!((limits.read_burst, limits.read_per_minute), (60, 120));
         assert_eq!((limits.write_burst, limits.write_per_minute), (10, 10));
         assert_eq!(config.turnstile.secret_key(), None);
+        assert_eq!(config.turnstile.site_key(), None);
         assert_eq!(config.turnstile.hostnames.iter().count(), 0);
     }
 
@@ -170,6 +179,7 @@ mod tests {
                 ("RATE_LIMIT__WRITE_BURST", "3"),
                 ("RATE_LIMIT__WRITE_PER_MINUTE", "4"),
                 ("TURNSTILE__SECRET_KEY", SECRET),
+                ("TURNSTILE__SITE_KEY", " 0x4BBBB-the_site "),
                 ("TURNSTILE__HOSTNAMES", "book.example"),
             ],
             "",
@@ -181,6 +191,7 @@ mod tests {
         assert_eq!((limits.read_burst, limits.read_per_minute), (1, 2));
         assert_eq!((limits.write_burst, limits.write_per_minute), (3, 4));
         assert_eq!(config.turnstile.secret_key(), Some(SECRET));
+        assert_eq!(config.turnstile.site_key(), Some("0x4BBBB-the_site"));
         let hostnames: Vec<_> = config.turnstile.hostnames.iter().collect();
         assert_eq!(hostnames, ["book.example"]);
     }
@@ -207,11 +218,13 @@ mod tests {
             let vars = [
                 ("TRUSTED_PROXIES", blank),
                 ("TURNSTILE__SECRET_KEY", blank),
+                ("TURNSTILE__SITE_KEY", blank),
                 ("TURNSTILE__HOSTNAMES", blank),
             ];
             let config = load(&vars, "").expect("valid");
             assert_eq!(config.trusted_proxies.iter().count(), 0);
             assert_eq!(config.turnstile.secret_key(), None);
+            assert_eq!(config.turnstile.site_key(), None);
             assert_eq!(config.turnstile.hostnames.iter().count(), 0);
         }
     }

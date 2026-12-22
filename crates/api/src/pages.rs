@@ -1,0 +1,121 @@
+//! The public booking pages: `/b/{slug}` to book and `/b/{slug}/booking` to
+//! manage a booking, with their scripts and styles under `/assets/`.
+//!
+//! The first response shows the business; a script then books through the
+//! public API (`/v1/businesses/{slug}`). The manage token is only in the
+//! fragment of the address, which browsers never send.
+
+mod assets;
+mod headers;
+mod place;
+mod text;
+mod view;
+
+use askama::Template;
+use axum::Router;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state, map_response_with_state};
+use axum::response::{Html, IntoResponse as _, Response};
+use axum::routing::get;
+
+use self::text::Language;
+use self::view::{BookPage, ErrorPage, ManagePage, Shop};
+use crate::business::{BusinessApi, BusinessStore};
+use crate::error::ApiError;
+use crate::protection::Protection;
+
+type Slug = Result<Path<String>, PathRejection>;
+
+pub(crate) fn routes<S: BusinessStore>(api: BusinessApi<S>) -> Router {
+    let protection = api.protection().clone();
+    let policy = headers::Policy::new(protection.site_key().is_some());
+    let pages = Router::new()
+        .route("/{slug}", get(book::<S>))
+        .route("/{slug}/booking", get(manage::<S>))
+        .fallback(missing)
+        .method_not_allowed_fallback(wrong_method)
+        .with_state(api)
+        // They read the database like the API does.
+        .layer(from_fn_with_state(protection, limit));
+    Router::new()
+        .nest("/b", pages)
+        .route("/assets/{file}", get(assets::serve))
+        .layer(map_response_with_state(policy, headers::secure))
+}
+
+async fn book<S: BusinessStore>(
+    State(api): State<BusinessApi<S>>,
+    slug: Slug,
+    headers: HeaderMap,
+) -> Response {
+    match shop(&api, slug).await {
+        Ok(shop) => page(&BookPage::new(shop)),
+        Err(error) => error_page(error.status(), &headers),
+    }
+}
+
+async fn manage<S: BusinessStore>(
+    State(api): State<BusinessApi<S>>,
+    slug: Slug,
+    headers: HeaderMap,
+) -> Response {
+    match shop(&api, slug).await {
+        Ok(shop) => page(&ManagePage::new(shop)),
+        Err(error) => error_page(error.status(), &headers),
+    }
+}
+
+async fn missing(headers: HeaderMap) -> Response {
+    error_page(StatusCode::NOT_FOUND, &headers)
+}
+
+async fn wrong_method(headers: HeaderMap) -> Response {
+    error_page(StatusCode::METHOD_NOT_ALLOWED, &headers)
+}
+
+async fn shop<S: BusinessStore>(api: &BusinessApi<S>, slug: Slug) -> Result<Shop, ApiError> {
+    // Only fails for a segment that is not UTF-8, which is no slug.
+    let Path(slug) = slug.map_err(|_| ApiError::BUSINESS_NOT_FOUND)?;
+    let business = api.business(&slug).await?;
+    Shop::new(&business, api.protection().site_key()).map_err(|error| ApiError::internal(&error))
+}
+
+/// Middleware: [`crate::protection::limit`] with a page for an answer.
+async fn limit(State(protection): State<Protection>, request: Request, next: Next) -> Response {
+    match protection.admit(&request) {
+        Ok(_) => next.run(request).await,
+        Err(seconds) => {
+            let mut response = error_page(StatusCode::TOO_MANY_REQUESTS, request.headers());
+            let headers = response.headers_mut();
+            headers.insert(header::RETRY_AFTER, seconds.into());
+            response
+        }
+    }
+}
+
+fn page(template: &impl Template) -> Response {
+    let mut response = match template.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(error) => {
+            tracing::error!(%error, "a page could not be rendered");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// No business is known here, so the visitor chooses the language.
+fn error_page(status: StatusCode, headers: &HeaderMap) -> Response {
+    let language = Language::of_visitor(headers);
+    let mut response = page(&ErrorPage::new(status, language));
+    *response.status_mut() = status;
+    response
+        .headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("accept-language"));
+    response
+}

@@ -1,15 +1,17 @@
 //! HTTP adapter of tempro built on axum.
 //!
 //! Every process role exposes the operational probes (`/healthz`, `/readyz`);
-//! the versioned API lives under `/v1`. The public booking endpoints
-//! ([`router_with_business`]) are mounted only by the `api` role. Every error
-//! is JSON in one shape (see `api/openapi.yaml`).
+//! the versioned API lives under `/v1`. The public booking endpoints and the
+//! HTML pages over them ([`router_with_business`]) are mounted only by the
+//! `api` role. Every error is JSON in one shape (see `api/openapi.yaml`),
+//! except under `/b/`, where it is a page.
 
 mod business;
 mod client;
 mod error;
 mod health;
 mod meta;
+mod pages;
 mod protection;
 mod rate_limit;
 mod role;
@@ -21,7 +23,7 @@ use axum::routing::get;
 
 pub use business::{BusinessApi, BusinessStore};
 pub use client::{InvalidProxy, TrustedProxies};
-pub use protection::Protection;
+pub use protection::{InvalidSiteKey, Protection, SiteKey};
 pub use rate_limit::{InvalidRateLimit, RateLimit};
 pub use role::{Role, RoleParseError, RoleSet};
 pub use site_headers::with_site_security_headers;
@@ -34,13 +36,15 @@ pub fn router(state: AppState) -> Router {
         .method_not_allowed_fallback(async || error::ApiError::METHOD_NOT_ALLOWED)
 }
 
-/// Like [`router`], plus the public booking endpoints when the process runs
-/// the `api` role. `/readyz` also checks the database of `api`.
+/// Like [`router`], plus the public booking endpoints and pages when the
+/// process runs the `api` role. `/readyz` also checks the database of `api`.
 pub fn router_with_business<S: BusinessStore>(state: AppState, api: BusinessApi<S>) -> Router {
     let mount = state.roles.contains(Role::Api);
     let mut router = common(state.with_database(api.store().clone()));
     if mount {
-        router = router.merge(business::routes(api));
+        router = router
+            .merge(pages::routes(api.clone()))
+            .merge(business::routes(api));
     }
     router
         .fallback(async || error::ApiError::NOT_FOUND)

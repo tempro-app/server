@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}{{ t.book_title }} {{ shop.name }}{% endblock %}
+{% block meta -%}
+<meta name="description" content="{{ t.book_title }} {{ shop.name }}{% if !shop.services.is_empty() %}: {{ shop.service_names() }}{% endif %}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{ t.book_title }} {{ shop.name }}">
+<meta property="og:description" content="{{ shop.service_names() }}">
+<meta property="og:site_name" content="{{ shop.name }}">
+{% endblock %}
+{% block scripts -%}
+{% include "scripts.html" -%}
+<link rel="modulepreload" href="{{ assets::url("verify.js") }}">
+<script type="module" src="{{ assets::url("book.js") }}"></script>
+{% endblock %}
+{% block body -%}
+<header class="shop">
+<p class="kicker">{{ t.book_kicker }}</p>
+<h1>{{ shop.name }}</h1>
+{% if !shop.team.is_empty() %}<p class="team">{{ t.with }} {{ shop.team }}</p>{% endif %}
+</header>
+<main>
+<noscript><p class="alert">{{ t.no_script }}</p></noscript>
+<p id="live" class="unseen" role="status"></p>
+<div id="alert" class="alert" role="alert" tabindex="-1" hidden></div>
+<section id="upcoming" class="upcoming" aria-labelledby="upcoming-title" hidden>
+<h2 id="upcoming-title">{{ t.upcoming }}</h2>
+<ul id="upcoming-list"></ul>
+</section>
+
+<section id="step-service" aria-labelledby="title-service">
+<h2 id="title-service" tabindex="-1">{{ t.service }}</h2>
+{% if shop.services.is_empty() -%}
+<p>{{ t.no_services }}</p>
+{%- else -%}
+<ul class="choices">
+{% for service in shop.services -%}
+<li><button type="button" class="choice" data-service="{{ service.id }}"><span class="what">{{ service.name }}</span><span class="leader"></span><span class="price">{{ service.price }}</span><span class="more">{{ service.duration }}</span></button></li>
+{% endfor -%}
+</ul>
+{%- endif %}
+</section>
+
+<section id="step-staff" aria-labelledby="title-staff" hidden>
+<button type="button" class="back">{{ t.back }}</button>
+<h2 id="title-staff" tabindex="-1">{{ t.staff }}</h2>
+<ul id="staff" class="choices"></ul>
+</section>
+
+<section id="step-time" aria-labelledby="title-time" hidden>
+<button type="button" class="back">{{ t.back }}</button>
+<h2 id="title-time" tabindex="-1">{{ t.time }}</h2>
+{% include "picker.html" %}
+</section>
+
+<section id="step-details" aria-labelledby="title-details" hidden>
+<button type="button" class="back">{{ t.back }}</button>
+<h2 id="title-details" tabindex="-1">{{ t.details }}</h2>
+<form id="form" novalidate>
+<div class="field">
+<label for="name">{{ t.name }}</label>
+<input id="name" name="name" autocomplete="name" maxlength="80" required aria-describedby="name-error">
+<p id="name-error" class="error" hidden></p>
+</div>
+<div class="field">
+<label for="phone">{{ t.phone }}</label>
+<input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint phone-error">
+<p id="phone-hint" class="hint"></p>
+<p id="phone-error" class="error" hidden></p>
+</div>
+<div class="field">
+<label for="email">{{ t.email }}</label>
+<input id="email" name="email" type="email" autocomplete="email" maxlength="254" aria-describedby="email-error">
+<p id="email-error" class="error" hidden></p>
+</div>
+{% if shop.verified -%}
+<div class="field" role="group" aria-label="{{ t.verification }}">
+<div id="widget"></div>
+<p id="widget-note" class="note" role="status" hidden></p>
+<button type="button" id="widget-retry" class="button" hidden>{{ t.retry }}</button>
+</div>
+{%- endif %}
+<p class="hint">{{ t.privacy }}</p>
+</form>
+</section>
+
+<section id="step-done" aria-labelledby="title-done" hidden>
+<h2 id="title-done" tabindex="-1">{{ t.booked }}</h2>
+<dl id="booking" class="facts"></dl>
+<p id="no-link" class="alert" hidden>{{ t.no_link }}</p>
+<div class="actions">
+<button type="button" id="calendar" class="button">{{ t.calendar }}</button>
+<button type="button" id="share" class="button">{{ t.share }}</button>
+</div>
+<p id="keep-link" class="hint">{{ t.keep_link }}</p>
+<p id="link" class="link" hidden></p>
+<p class="links"><a id="view" href="">{{ t.view }}</a> <button type="button" id="again" class="quiet">{{ t.again }}</button></p>
+</section>
+
+<div id="stored" class="stored" hidden>
+<button type="button" id="forget" class="quiet" aria-describedby="forget-hint">{{ t.forget }}</button>
+<p id="forget-hint" class="hint">{{ t.forget_hint }}</p>
+</div>
+</main>
+<aside id="summary" class="summary" aria-label="{{ t.summary }}" hidden>
+<div class="chosen"><p id="chosen-what"></p><p id="chosen-when" class="when"></p></div>
+<button type="button" id="next" class="button primary" hidden>{{ t.next }}</button>
+<button type="submit" id="confirm" form="form" class="button primary" hidden>{{ t.confirm }}</button>
+</aside>
+<script type="application/json" id="data">{{ shop.data|safe }}</script>
+{%- endblock %}

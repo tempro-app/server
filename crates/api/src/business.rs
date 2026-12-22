@@ -71,6 +71,10 @@ impl<S> BusinessApi<S> {
     pub(crate) const fn store(&self) -> &S {
         &self.store
     }
+
+    pub(crate) const fn protection(&self) -> &Protection {
+        &self.protection
+    }
 }
 
 impl<S> fmt::Debug for BusinessApi<S> {

@@ -158,7 +158,7 @@ struct StaffDto {
 
 /// The public profile: only what is active, nothing private.
 #[derive(Debug, Serialize)]
-pub(super) struct BusinessDto {
+pub(crate) struct BusinessDto {
     slug: String,
     name: String,
     time_zone: String,
@@ -169,7 +169,7 @@ pub(super) struct BusinessDto {
 }
 
 impl BusinessDto {
-    pub(super) fn new(business: &Business) -> Self {
+    pub(crate) fn new(business: &Business) -> Self {
         let settings = &business.settings;
         let services: Vec<ServiceDto> = business
             .active_services()
