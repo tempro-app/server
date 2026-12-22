@@ -7,26 +7,32 @@
 //! the drain exits immediately, and a server failure ends it at once.
 
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
 use axum::Router;
-use tempro_api::{AppState, Readiness, Role, RoleSet};
+use tempro_api::{AppState, BusinessApi, BusinessStore, Readiness, Role, RoleSet};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle};
 
 use crate::config::{Config, ShutdownConfig};
+use crate::database::Database;
+use crate::system::{SystemClock, SystemEntropy};
 
-/// Starts the HTTP server (probes are exposed by every role) and the
-/// background loops of the selected roles.
+/// Starts the HTTP server over the open database: probes in every role, the
+/// public booking API in the `api` role.
 ///
 /// # Errors
 /// Returns an error if the listener cannot be bound or the server fails.
-pub(crate) async fn run(config: Config, roles: RoleSet) -> anyhow::Result<()> {
+pub(crate) async fn run(config: Config, roles: RoleSet, db: &Database) -> anyhow::Result<()> {
     let state = AppState::new(env!("CARGO_PKG_VERSION"), roles);
     let readiness = state.readiness();
-    let app = tempro_api::router(state);
+    let app = match db {
+        Database::Sqlite(store) => app(state, store.clone()),
+        Database::Postgres(store) => app(state, store.clone()),
+    };
 
     for role in roles.iter().filter(|r| *r != Role::Api) {
         tracing::warn!(%role, "role selected but not implemented yet");
@@ -48,6 +54,11 @@ pub(crate) async fn run(config: Config, roles: RoleSet) -> anyhow::Result<()> {
 
     tracing::info!("tempro stopped");
     Ok(())
+}
+
+fn app<S: BusinessStore>(state: AppState, store: S) -> Router {
+    let api = BusinessApi::new(store, Arc::new(SystemClock), Arc::new(SystemEntropy));
+    tempro_api::router_with_business(state, api)
 }
 
 /// Timing of the graceful shutdown as [`Duration`]s.

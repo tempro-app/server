@@ -1,8 +1,12 @@
 //! HTTP adapter of tempro built on axum.
 //!
 //! Every process role exposes the operational probes (`/healthz`, `/readyz`);
-//! the versioned API lives under `/v1`.
+//! the versioned API lives under `/v1`. The public booking endpoints
+//! ([`router_with_business`]) are mounted only by the `api` role. Every error
+//! is JSON in one shape (see `api/openapi.yaml`).
 
+mod business;
+mod error;
 mod health;
 mod meta;
 mod role;
@@ -12,12 +16,32 @@ mod state;
 use axum::Router;
 use axum::routing::get;
 
+pub use business::{BusinessApi, BusinessStore};
 pub use role::{Role, RoleParseError, RoleSet};
 pub use site_headers::with_site_security_headers;
 pub use state::{AppState, Readiness};
 
-/// Builds the HTTP router for the given application state.
+/// Builds the HTTP router with the endpoints every role serves.
 pub fn router(state: AppState) -> Router {
+    common(state)
+        .fallback(async || error::ApiError::NOT_FOUND)
+        .method_not_allowed_fallback(async || error::ApiError::METHOD_NOT_ALLOWED)
+}
+
+/// Like [`router`], plus the public booking endpoints when the process runs
+/// the `api` role. `/readyz` also checks the database of `api`.
+pub fn router_with_business<S: BusinessStore>(state: AppState, api: BusinessApi<S>) -> Router {
+    let mount = state.roles.contains(Role::Api);
+    let mut router = common(state.with_database(api.store().clone()));
+    if mount {
+        router = router.merge(business::routes(api));
+    }
+    router
+        .fallback(async || error::ApiError::NOT_FOUND)
+        .method_not_allowed_fallback(async || error::ApiError::METHOD_NOT_ALLOWED)
+}
+
+fn common(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
@@ -67,7 +91,9 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_routes_return_404() {
-        let (status, _) = get(state(), "/nope").await;
+        let (status, body) = get(state(), "/nope").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+        let body: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!(body["error"]["code"], "not_found");
     }
 }

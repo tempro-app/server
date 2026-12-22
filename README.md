@@ -17,14 +17,14 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 | Path | Status | Contents |
 |---|---|---|
-| `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments and the availability engine (slot listing, single-start validation, "any professional", booking policies). The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
-| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, and a layer that adds the business site security headers. The rest of the `/v1` API and public pages are planned. |
+| `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments, the availability engine (slot listing, single-start validation, "any professional", booking policies), business configuration, customer details and manage tokens. The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
+| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. **There is no rate limiting per client address yet: do not expose it to the internet without a proxy that provides it.** The panel API and public pages are planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
-| `crates/storage` | started | SQLite and PostgreSQL adapters for the core storage ports (bookings, cancellation, rescheduling, blocks, idempotency) with embedded, reversible migrations. Not yet wired into the HTTP API. |
+| `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency) with embedded, reversible migrations. |
 | `crates/identity` | planned | Token verification; OIDC issuance on the hub. |
 | `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
 | `crates/notify`, `crates/jobs` | planned | Notifications and the database-backed job queue. |
-| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `--version`. Only the HTTP probes and `/v1/meta` run today; the `realtime`, `worker` and `hub` roles are accepted but not implemented. |
+| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `--version`. The `api` role serves the public booking API; the `realtime`, `worker` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
 | `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
 | `api/openapi.yaml` | working | HTTP contract of the endpoints above. |
 
@@ -57,6 +57,20 @@ stores its data in SQLite and inserts a demo business. Without Compose:
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 -e TEMPRO_SEED_DEMO=true ghcr.io/tempro-app/tempro:edge
+```
+
+Then book with the demo business (use one of the returned starts):
+
+```sh
+api=http://localhost:8080/v1/businesses/demo
+haircut=00000000-0000-4000-8000-00de00000201
+curl "$api"
+curl "$api/availability?service_id=$haircut&from=$(date +%F)&days=7"
+curl "$api/bookings" -H 'Content-Type: application/json' -d '{
+  "service_id": "'$haircut'", "start": "<start>",
+  "customer": { "name": "Ana", "phone": "+34600111222" } }'
+curl "$api/booking" -H "Authorization: Bearer <manage_token>"
+curl -X POST "$api/booking/cancel" -H "Authorization: Bearer <manage_token>"
 ```
 
 ### Develop natively: `just dev`
@@ -171,7 +185,7 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 ### Schema version and reverting migrations
 
 ```sh
-tempro schema-version           # highest migration of this binary, e.g. 2; opens no database
+tempro schema-version           # highest migration of this binary, e.g. 3; opens no database
 tempro migrate --down-to 1      # reverts every applied migration newer than 1
 ```
 

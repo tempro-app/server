@@ -41,6 +41,8 @@ id_types! {
     BookingId;
     /// A business user (owner, admin, staff member) acting on the panel.
     UserId;
+    /// A service of a business (a haircut, a beard trim).
+    ServiceId;
     /// A client-generated `Idempotency-Key`.
     IdempotencyKey;
 }
@@ -58,6 +60,7 @@ mod tests {
         assert_eq!(BlockId::new(uuid).as_uuid(), uuid);
         assert_eq!(BookingId::new(uuid).as_uuid(), uuid);
         assert_eq!(UserId::new(uuid).as_uuid(), uuid);
+        assert_eq!(ServiceId::new(uuid).as_uuid(), uuid);
         assert_eq!(IdempotencyKey::new(uuid).as_uuid(), uuid);
     }
 

@@ -1,0 +1,134 @@
+//! Ports for the configuration of a business and its stored bookings.
+
+use core::future::Future;
+
+use jiff::Timestamp;
+
+use super::{AppointmentView, IdempotencyRequest, LoadedAgenda, Operation, StorageError};
+use crate::booking::BookingDetails;
+use crate::business::{Business, BusinessSettings, Professional, Service, Slug};
+use crate::ids::{BookingId, StaffId, TenantId};
+use crate::manage_token::ManageTokenHash;
+use crate::time_range::TimeRange;
+
+/// Reads of the business configuration.
+pub trait BusinessDirectory: Send + Sync {
+    /// The tenant behind a public slug.
+    ///
+    /// # Errors
+    /// A backend failure.
+    fn find_tenant(
+        &self,
+        slug: &Slug,
+    ) -> impl Future<Output = Result<Option<TenantId>, StorageError>> + Send;
+
+    /// The whole configuration of a business with the version of every
+    /// professional, read at one instant (one transaction, one snapshot).
+    /// `None` when the business has no settings yet.
+    ///
+    /// # Errors
+    /// [`StorageError::Corrupt`] or a backend failure.
+    fn load_business(
+        &self,
+        tenant: TenantId,
+    ) -> impl Future<Output = Result<Option<Business>, StorageError>> + Send;
+
+    /// [`super::AgendaReader::load_agenda`] for several professionals in one
+    /// transaction, in the order of `staff`.
+    ///
+    /// # Errors
+    /// [`StorageError::Corrupt`] or a backend failure.
+    fn load_agendas(
+        &self,
+        tenant: TenantId,
+        staff: Vec<StaffId>,
+        window: TimeRange,
+    ) -> impl Future<Output = Result<Vec<LoadedAgenda>, StorageError>> + Send;
+}
+
+/// Writes of the business configuration. Each one is a transaction that
+/// locks and bumps the configuration version of every professional it
+/// affects.
+pub trait BusinessConfigStore: Send + Sync {
+    /// Creates or replaces the settings of an existing tenant. Affects every
+    /// professional. The slug cannot change once set.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`] for an unknown tenant,
+    /// [`StorageError::SlugTaken`] or a backend failure.
+    fn save_settings(
+        &self,
+        tenant: TenantId,
+        settings: BusinessSettings,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Creates or replaces a service. Affects the professionals who perform
+    /// it.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`] for an unknown tenant, or a backend failure.
+    fn save_service(
+        &self,
+        tenant: TenantId,
+        service: Service,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
+    /// Replaces the name, services and shifts of a registered professional.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`] for an unknown professional or service, or
+    /// a backend failure.
+    fn save_professional(
+        &self,
+        tenant: TenantId,
+        professional: Professional,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// Reads of stored bookings.
+pub trait BookingDirectory: Send + Sync {
+    /// The booking managed by a token, within the tenant. Expiry is the
+    /// caller's check ([`BookingDetails::token_is_live`]).
+    ///
+    /// # Errors
+    /// [`StorageError::Corrupt`] or a backend failure.
+    fn find_by_token(
+        &self,
+        tenant: TenantId,
+        token: ManageTokenHash,
+    ) -> impl Future<Output = Result<Option<BookingDetails>, StorageError>> + Send;
+
+    /// A booking by its identifier.
+    ///
+    /// # Errors
+    /// [`StorageError::Corrupt`] or a backend failure.
+    fn find_booking(
+        &self,
+        tenant: TenantId,
+        booking: BookingId,
+    ) -> impl Future<Output = Result<Option<BookingDetails>, StorageError>> + Send;
+
+    /// The stored response of an earlier identical command, without running
+    /// anything. Callers ask before validating a repeated request against the
+    /// current configuration and agenda, which may have changed since.
+    ///
+    /// # Errors
+    /// [`StorageError::PayloadMismatch`] when the live key was used with
+    /// another payload, [`StorageError::Corrupt`] or a backend failure.
+    fn find_replay(
+        &self,
+        tenant: TenantId,
+        operation: Operation,
+        request: IdempotencyRequest,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<Option<AppointmentView>, StorageError>> + Send;
+}
+
+/// Whether the database answers.
+pub trait StorageHealth: Send + Sync {
+    /// A round trip to the database.
+    ///
+    /// # Errors
+    /// A backend failure.
+    fn ping(&self) -> impl Future<Output = Result<(), StorageError>> + Send;
+}

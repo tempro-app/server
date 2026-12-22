@@ -10,18 +10,8 @@
     clippy::unwrap_used
 )]
 
+#[path = "../support/mod.rs"]
 mod support;
-
-use std::time::Duration;
-
-use sqlx::postgres::PgQueryResult;
-use sqlx::{Connection, PgConnection, Row};
-use support::{Fixture, PostgresEnv, Probe, at, fixture, postgres};
-use tempro_core::{
-    AgendaReader, BlockId, BlockRequest, BlockStore, BookingStore, Rejection, StaffRegistry,
-    StorageError,
-};
-use uuid::Uuid;
 
 /// Skips the test when no PostgreSQL server is configured.
 macro_rules! require_pg {
@@ -32,6 +22,19 @@ macro_rules! require_pg {
         }
     };
 }
+
+mod isolation;
+
+use std::time::Duration;
+
+use sqlx::postgres::PgQueryResult;
+use sqlx::{Connection, PgConnection};
+use support::{Fixture, PostgresEnv, Probe, at, fixture, postgres};
+use tempro_core::{
+    AgendaReader, BlockId, BlockRequest, BlockStore, BookingStore, Rejection, StaffRegistry,
+    StorageError,
+};
+use uuid::Uuid;
 
 fn secs(h: i8, m: i8) -> i64 {
     at(h, m).as_second()
@@ -88,162 +91,6 @@ async fn set_tenant(conn: &mut PgConnection, tenant: Uuid) {
         .execute(conn)
         .await
         .expect("tenant");
-}
-
-// ------------------------------------------------------------ the app role
-
-#[tokio::test]
-async fn the_application_role_is_not_an_owner_superuser_or_bypassrls() {
-    let env = require_pg!();
-    let mut conn = app_conn(&env).await;
-    let role = sqlx::query(
-        "SELECT current_user::text, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
-    )
-    .fetch_one(&mut conn)
-    .await
-    .expect("role");
-    assert_eq!(role.get::<String, _>(0), "tempro_app");
-    assert!(!role.get::<bool, _>(1), "superuser");
-    assert!(!role.get::<bool, _>(2), "bypassrls");
-
-    let owners: Vec<String> = sqlx::query_scalar(
-        "SELECT tableowner::text FROM pg_tables \
-         WHERE schemaname = 'public' AND tablename IN \
-         ('tenants', 'staff', 'agenda_entries', 'idempotency_keys')",
-    )
-    .fetch_all(&mut conn)
-    .await
-    .expect("owners");
-    assert_eq!(owners.len(), 4);
-    assert!(owners.iter().all(|owner| owner != "tempro_app"));
-}
-
-#[tokio::test]
-async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
-    let env = require_pg!();
-    let flags = sqlx::query(
-        "SELECT relname::text, relrowsecurity, relforcerowsecurity FROM pg_class \
-         WHERE relname IN ('tenants', 'staff', 'agenda_entries', 'idempotency_keys') \
-           AND relkind = 'r' ORDER BY relname",
-    )
-    .fetch_all(&env.admin)
-    .await
-    .expect("flags");
-    assert_eq!(flags.len(), 4);
-    for row in flags {
-        let table: String = row.get(0);
-        assert!(row.get::<bool, _>(1), "{table}: ENABLE ROW LEVEL SECURITY");
-        assert!(row.get::<bool, _>(2), "{table}: FORCE ROW LEVEL SECURITY");
-    }
-    let policies = sqlx::query(
-        "SELECT tablename::text, qual IS NOT NULL, with_check IS NOT NULL \
-         FROM pg_policies WHERE schemaname = 'public' ORDER BY tablename",
-    )
-    .fetch_all(&env.admin)
-    .await
-    .expect("policies");
-    assert_eq!(policies.len(), 4, "one policy per table");
-    for row in policies {
-        let table: String = row.get(0);
-        assert!(row.get::<bool, _>(1), "{table}: USING");
-        assert!(row.get::<bool, _>(2), "{table}: WITH CHECK");
-    }
-}
-
-#[tokio::test]
-async fn rls_denies_cross_tenant_reads_and_writes_to_the_application_role() {
-    let env = require_pg!();
-    let (a, b) = (fixture(&env.store, 1).await, fixture(&env.store, 1).await);
-    let booked = env.store.book(a.book(at(9, 0), &[0])).await.expect("book");
-    let mut conn = app_conn(&env).await;
-
-    // Scoped to tenant b: tenant a's rows do not exist.
-    let mut tx = conn.begin().await.expect("tx");
-    set_tenant(&mut tx, b.tenant.as_uuid()).await;
-    for table in ["agenda_entries", "staff", "tenants"] {
-        let visible: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) FROM {table} WHERE {} = $1",
-            if table == "tenants" {
-                "id"
-            } else {
-                "tenant_id"
-            }
-        )))
-        .bind(a.tenant.as_uuid())
-        .fetch_one(&mut *tx)
-        .await
-        .expect("count");
-        assert_eq!(visible, 0, "{table} of tenant a is invisible to tenant b");
-    }
-    // Writes into another tenant's partition are refused (WITH CHECK).
-    let refused = insert_entry(
-        &mut tx,
-        a.tenant.as_uuid(),
-        a.id(0).as_uuid(),
-        "block",
-        (secs(14, 0), None, secs(15, 0)),
-        "active",
-    )
-    .await
-    .expect_err("cross-tenant insert");
-    assert_eq!(code(&refused), "42501", "{refused}");
-    tx.rollback().await.expect("rollback");
-
-    // Updates and deletes see no rows.
-    let mut tx = conn.begin().await.expect("tx");
-    set_tenant(&mut tx, b.tenant.as_uuid()).await;
-    let updated = sqlx::query("UPDATE agenda_entries SET status = 'cancelled' WHERE id = $1")
-        .bind(booked.appointment.id.as_uuid())
-        .execute(&mut *tx)
-        .await
-        .expect("update");
-    assert_eq!(updated.rows_affected(), 0);
-    tx.rollback().await.expect("rollback");
-
-    // No tenant at all: fail closed.
-    let none: i64 = sqlx::query_scalar("SELECT count(*) FROM agenda_entries")
-        .fetch_one(&mut conn)
-        .await
-        .expect("count");
-    assert_eq!(none, 0);
-
-    // The owner's rows are intact.
-    let stored: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM agenda_entries WHERE status = 'active'")
-            .fetch_one(&env.admin)
-            .await
-            .expect("count");
-    assert_eq!(stored, 1);
-}
-
-#[tokio::test]
-async fn the_tenant_is_scoped_to_the_transaction_never_to_the_session() {
-    let env = require_pg!();
-    let a = fixture(&env.store, 1).await;
-    env.store.book(a.book(at(9, 0), &[0])).await.expect("book");
-    let mut conn = app_conn(&env).await;
-
-    let mut tx = conn.begin().await.expect("tx");
-    set_tenant(&mut tx, a.tenant.as_uuid()).await;
-    let inside: i64 = sqlx::query_scalar("SELECT count(*) FROM agenda_entries")
-        .fetch_one(&mut *tx)
-        .await
-        .expect("count");
-    assert_eq!(inside, 1);
-    tx.commit().await.expect("commit");
-
-    // Same session, next transaction: the setting did not leak.
-    let leaked: i64 = sqlx::query_scalar("SELECT count(*) FROM agenda_entries")
-        .fetch_one(&mut conn)
-        .await
-        .expect("count");
-    assert_eq!(leaked, 0);
-    let setting: Option<String> =
-        sqlx::query_scalar("SELECT current_setting('app.tenant_id', true)")
-            .fetch_one(&mut conn)
-            .await
-            .expect("setting");
-    assert!(setting.unwrap_or_default().is_empty());
 }
 
 // ------------------------------------------------------- the EXCLUDE guard

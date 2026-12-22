@@ -6,6 +6,8 @@
 //! true)`, so row-level security scopes it, and the connection must use the
 //! non-owner application role (a member of `tempro_app`).
 
+mod business;
+
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 use tempro_core::StorageError;
@@ -17,7 +19,9 @@ use crate::error::{
     db, sqlstate,
 };
 use crate::migrations::{RevertError, check_target, revert};
-use crate::session::{Backend, Claim, EntryRow, KeyClaim, Kind, Session, Write, parse_status};
+use crate::session::{
+    Backend, Claim, EntryRow, KeyClaim, Kind, Session, StoredKey, Write, parse_status,
+};
 
 pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations/postgres");
 
@@ -70,6 +74,8 @@ macro_rules! entry_columns {
          EXTRACT(EPOCH FROM blocked_until)::bigint, status"
     };
 }
+
+use entry_columns;
 
 /// PostgreSQL storage. Implements the core storage ports.
 #[derive(Debug, Clone)]
@@ -128,19 +134,40 @@ impl Backend for PgBackend {
     type Session = PgSession;
 
     async fn begin(&self, tenant: Uuid, _write: bool) -> Result<PgSession, StorageError> {
-        let mut tx = db(self.pool.begin().await)?;
-        // Transaction-local: a pooled connection never carries a tenant over.
-        db(sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
-            .bind(tenant.to_string())
-            .execute(&mut *tx)
-            .await)?;
-        Ok(PgSession { tx, tenant })
+        let tx = db(self.pool.begin().await)?;
+        PgSession::scoped(tx, tenant).await
+    }
+
+    async fn begin_snapshot(&self, tenant: Uuid) -> Result<PgSession, StorageError> {
+        // The default READ COMMITTED takes a new snapshot per statement.
+        let begin = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+        let tx = db(self.pool.begin_with(begin).await)?;
+        PgSession::scoped(tx, tenant).await
+    }
+
+    async fn ping(&self) -> Result<(), StorageError> {
+        db(sqlx::query("SELECT 1").execute(&self.pool).await)?;
+        Ok(())
     }
 }
 
 pub(crate) struct PgSession {
     tx: Transaction<'static, Postgres>,
     tenant: Uuid,
+}
+
+impl PgSession {
+    async fn scoped(
+        mut tx: Transaction<'static, Postgres>,
+        tenant: Uuid,
+    ) -> Result<Self, StorageError> {
+        // Transaction-local: a pooled connection never carries a tenant over.
+        db(sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+            .bind(tenant.to_string())
+            .execute(&mut *tx)
+            .await)?;
+        Ok(Self { tx, tenant })
+    }
 }
 
 fn entry_of(row: &sqlx::postgres::PgRow) -> Result<EntryRow, StorageError> {
@@ -354,10 +381,10 @@ impl Session for PgSession {
         .bind(claim.key)
         .fetch_one(&mut *self.tx)
         .await)?;
-        Ok(Claim::Existing {
+        Ok(Claim::Existing(StoredKey {
             payload_hash: db(row.try_get(0))?,
             response: db(row.try_get(1))?,
-        })
+        }))
     }
 
     async fn complete_key(
@@ -424,5 +451,3 @@ impl Session for PgSession {
         db(self.tx.rollback().await)
     }
 }
-
-// `EntryStatus` is part of the row type returned above.

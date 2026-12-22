@@ -17,6 +17,8 @@ mod support;
 
 mod blocks;
 mod booking;
+mod business;
+mod customers;
 mod idempotency;
 mod lifecycle;
 mod tenants;
@@ -90,4 +92,22 @@ contract_tests!(
     tenants::a_stale_configuration_version_is_rejected,
     tenants::the_same_staff_id_in_two_tenants_never_conflicts,
     tenants::no_command_reads_or_writes_across_tenants,
+    business::the_configuration_round_trips,
+    business::unconfigured_tenants_and_staff_are_not_public,
+    business::every_write_bumps_the_affected_professionals,
+    business::a_failed_write_changes_nothing,
+    business::a_slug_has_one_owner_and_never_changes,
+    business::a_configuration_change_makes_a_booking_stale,
+    business::the_configuration_is_read_at_one_instant,
+    business::agendas_are_loaded_in_the_order_asked,
+    customers::the_booking_row_and_the_appointment_are_stored_together,
+    customers::a_failed_booking_row_rolls_back_the_appointment,
+    customers::one_phone_holds_a_limited_number_of_future_bookings,
+    customers::the_phone_limit_holds_across_professionals_under_concurrency,
+    customers::staff_and_phone_locks_never_deadlock,
+    customers::customers_need_the_minimum_notice,
+    customers::cancelling_twice_succeeds_whatever_the_notice,
+    customers::a_manage_token_only_works_in_its_tenant_and_follows_the_booking,
+    customers::a_replay_survives_a_new_configuration_and_a_past_slot,
+    customers::a_replay_needs_the_same_payload_and_a_live_key,
 );

@@ -20,6 +20,19 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Public booking API under `/v1/businesses/{slug}`, in the `api` role: public
+  profile, availability, booking with a name and a phone, and viewing,
+  cancelling and rescheduling with a secret manage token shown once. Accepts
+  `Idempotency-Key`; every error has one JSON shape with a stable code. See
+  `api/openapi.yaml`. **There is no rate limiting per client address yet: put
+  a proxy that provides it in front before exposing a server publicly.**
+- Migrations PostgreSQL 0003 and SQLite 0002: business settings, opening
+  hours, services, staff shifts and bookings. They only add, so the previous
+  version keeps working on the new schema. Reverting them deletes that data,
+  customer details of the bookings included.
+- The demo business is bookable at `/v1/businesses/demo`. Seeding again
+  completes a database seeded by an earlier version and never overwrites
+  edits.
 - Every migration has a down (`NNNN_name.up.sql` + `NNNN_name.down.sql`).
   `tempro migrate --down-to <VERSION>` reverts the applied migrations newer
   than `VERSION`, and `tempro schema-version` prints the highest one of the
@@ -93,6 +106,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `/readyz` answers `503` while the database does not answer within 2 seconds,
+  in every role. Unknown addresses and methods answer with the JSON error
+  shape.
+- The binary carries a time zone database, used where the system has none.
 - `tempro-core` (breaking): `WeeklySchedule` no longer owns a time zone;
   `WeeklySchedule::new` takes none and `WeeklySchedule::time_zone()` is
   removed.

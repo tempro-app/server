@@ -18,10 +18,17 @@ pub(crate) async fn healthz() -> Json<Probe> {
 }
 
 /// Readiness: the process accepts new traffic. It is unavailable while the
-/// process starts and again as soon as a graceful shutdown begins, so load
-/// balancers stop routing to it before connections are drained.
+/// process starts, while its database does not answer, and again as soon as a
+/// graceful shutdown begins, so load balancers stop routing to it before
+/// connections are drained.
 pub(crate) async fn readyz(State(state): State<AppState>) -> (StatusCode, Json<Probe>) {
-    if state.readiness.is_ready() {
+    let database_is_up = async {
+        match &state.database {
+            Some(database) => database.is_up().await,
+            None => true,
+        }
+    };
+    if state.readiness.is_ready() && database_is_up.await {
         (StatusCode::OK, Json(Probe { status: "ready" }))
     } else {
         (
@@ -38,6 +45,9 @@ mod tests {
     use axum::http::StatusCode;
     use serde_json::{Value, json};
 
+    use tempro_core::{StorageError, StorageHealth};
+
+    use crate::state::DATABASE_TIMEOUT;
     use crate::test_support::{get, state};
 
     fn json(body: &[u8]) -> Value {
@@ -66,6 +76,39 @@ mod tests {
         let (status, body) = get(state, "/readyz").await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(json(&body), json!({ "status": "not_ready" }));
+    }
+
+    /// A database that answers, fails or hangs.
+    #[derive(Clone)]
+    enum Database {
+        Up,
+        Down,
+        Hung,
+    }
+
+    impl StorageHealth for Database {
+        async fn ping(&self) -> Result<(), StorageError> {
+            match self {
+                Self::Up => Ok(()),
+                Self::Down => Err(StorageError::Backend("refused".to_owned())),
+                Self::Hung => std::future::pending().await,
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn readyz_follows_the_database() {
+        for (database, expected) in [
+            (Database::Up, StatusCode::OK),
+            (Database::Down, StatusCode::SERVICE_UNAVAILABLE),
+            (Database::Hung, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let state = state().with_database(database);
+            state.readiness().set(true);
+            let started = tokio::time::Instant::now();
+            assert_eq!(get(state, "/readyz").await.0, expected);
+            assert!(started.elapsed() <= DATABASE_TIMEOUT);
+        }
     }
 
     #[tokio::test]

@@ -17,8 +17,10 @@ use tempro_storage::{
 use crate::config::Config;
 use crate::demo::{self, Seeded};
 
-/// Connections per pool. Small on purpose until the API uses the store.
-const MAX_CONNECTIONS: u32 = 5;
+/// Connections per pool. A request holds one only while it runs a statement
+/// or a short transaction, and two servers overlap during a deployment, so
+/// this stays far below the default limit of PostgreSQL (100).
+const MAX_CONNECTIONS: u32 = 10;
 
 /// An open storage adapter for the configured backend.
 #[derive(Debug)]
@@ -133,6 +135,8 @@ impl Database {
             tenant = %demo::DEMO_TENANT.as_uuid(),
             tenant_created = seeded.tenant_created,
             staff_created = seeded.staff_created,
+            configured = seeded.configured,
+            slug = demo::DEMO_SLUG,
             "demo data ready"
         );
         Ok(seeded)

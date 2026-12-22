@@ -17,6 +17,8 @@ anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
 figment.workspace = true
+getrandom.workspace = true
+jiff.workspace = true
 serde.workspace = true
 tempro-api.workspace = true
 tempro-core.workspace = true
@@ -28,6 +30,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 figment = { workspace = true, features = ["test"] }
+serde_json.workspace = true
+sqlx.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 uuid = { workspace = true, features = ["v4"] }
 

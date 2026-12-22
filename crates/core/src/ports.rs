@@ -21,13 +21,15 @@
 //!
 //! # Configuration versions
 //!
-//! Schedules, services and booking policy live outside the storage ports. A
-//! caller reads them together with the staff member's
-//! [`StaffConfig::config_version`]; the adapter locks the staff row inside the
+//! A caller reads schedules, services and policies together with each staff
+//! member's [`StaffConfig::config_version`]
+//! ([`BusinessDirectory::load_business`]); the adapter locks the staff row inside the
 //! command transaction and rejects a stale version with
-//! [`StorageError::StaleConfiguration`]. A configuration change bumps the
-//! version through [`StaffRegistry::bump_config_version`], which takes the
-//! same lock, so changes and bookings race safely.
+//! [`StorageError::StaleConfiguration`]. Every write through
+//! [`BusinessConfigStore`] (and [`StaffRegistry::bump_config_version`]) takes
+//! the same lock and bumps the version, so changes and bookings race safely.
+
+mod business;
 
 use core::future::Future;
 
@@ -35,9 +37,12 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::appointment::Appointment;
 use crate::availability::{BusinessCalendar, ProfessionalAgenda, Rejection, ServiceTiming};
+use crate::booking::{BookingRecord, CustomerPolicy};
 use crate::ids::{AppointmentId, BlockId, BookingId, IdempotencyKey, StaffId, TenantId, UserId};
 use crate::schedule::WeeklySchedule;
 use crate::time_range::TimeRange;
+
+pub use business::{BookingDirectory, BusinessConfigStore, BusinessDirectory, StorageHealth};
 
 /// How long a claimed idempotency key stays valid (24 hours).
 pub const IDEMPOTENCY_TTL: SignedDuration = SignedDuration::from_hours(24);
@@ -198,6 +203,10 @@ pub struct BookRequest {
     /// ordered `professionals` of an [`crate::OpenSlot`] are the "any
     /// professional" case. Must not be empty.
     pub candidates: Vec<StaffConfig>,
+    /// The booking row to store in the same transaction, with the limit of
+    /// active bookings per phone to enforce. `None` stores only the
+    /// appointment.
+    pub record: Option<BookingRecord>,
     /// Idempotency key of the command, if the client sent one.
     pub idempotency: Option<IdempotencyRequest>,
 }
@@ -220,6 +229,9 @@ pub struct RescheduleRequest {
     pub now: Timestamp,
     /// The new start.
     pub start: Timestamp,
+    /// Set when the customer (not the business) moves it: the minimum notice
+    /// is checked inside the transaction against the stored start.
+    pub customer_policy: Option<CustomerPolicy>,
     /// Idempotency key of the command, if the client sent one.
     pub idempotency: Option<IdempotencyRequest>,
 }
@@ -232,8 +244,12 @@ pub struct CancelRequest {
     pub tenant: TenantId,
     /// The appointment to cancel.
     pub appointment: AppointmentId,
-    /// The current instant (idempotency expiry).
+    /// The current instant (idempotency expiry, notice).
     pub now: Timestamp,
+    /// Set when the customer (not the business) cancels: the minimum notice
+    /// is checked inside the transaction against the stored start. An already
+    /// cancelled appointment succeeds whatever the notice.
+    pub customer_policy: Option<CustomerPolicy>,
     /// Idempotency key of the command, if the client sent one.
     pub idempotency: Option<IdempotencyRequest>,
 }
@@ -317,6 +333,17 @@ pub enum StorageError {
     /// The appointment is cancelled and cannot be rescheduled.
     #[error("the appointment is not active")]
     NotActive,
+    /// The customer can no longer cancel or move the booking: its start is
+    /// closer than the minimum notice.
+    #[error("the minimum notice to change the booking has passed")]
+    NoticeTooShort,
+    /// The phone already holds the maximum number of future active bookings.
+    #[error("the phone already holds the maximum number of active bookings")]
+    PhoneLimitReached,
+    /// The slug belongs to another business, or the business already has a
+    /// different one.
+    #[error("the slug is not available")]
+    SlugTaken,
     /// The range to block overlaps active appointments; move or cancel them.
     #[error("the range overlaps {} active appointment(s)", .0.len())]
     BlockConflict(Vec<ConflictingAppointment>),
@@ -344,8 +371,8 @@ pub trait BookingStore: Send + Sync {
     ///
     /// # Errors
     /// [`StorageError::Rejected`] (including [`Rejection::Taken`]),
-    /// [`StorageError::PayloadMismatch`], [`StorageError::StaleConfiguration`],
-    /// [`StorageError::NotFound`] or a backend failure; nothing is stored then.
+    /// [`StorageError::PhoneLimitReached`], [`StorageError::PayloadMismatch`],
+    /// [`StorageError::StaleConfiguration`], [`StorageError::NotFound`] or a backend failure; nothing is stored then.
     fn book(
         &self,
         request: BookRequest,
@@ -354,7 +381,8 @@ pub trait BookingStore: Send + Sync {
     /// Moves an appointment atomically; on any failure the original stays.
     ///
     /// # Errors
-    /// As [`BookingStore::book`], plus [`StorageError::NotActive`].
+    /// As [`BookingStore::book`], plus [`StorageError::NotActive`] and
+    /// [`StorageError::NoticeTooShort`].
     fn reschedule(
         &self,
         request: RescheduleRequest,
@@ -363,8 +391,8 @@ pub trait BookingStore: Send + Sync {
     /// Cancels an appointment; an already cancelled one succeeds unchanged.
     ///
     /// # Errors
-    /// [`StorageError::NotFound`], [`StorageError::PayloadMismatch`] or a
-    /// backend failure.
+    /// [`StorageError::NotFound`], [`StorageError::NoticeTooShort`],
+    /// [`StorageError::PayloadMismatch`] or a backend failure.
     fn cancel(
         &self,
         request: CancelRequest,
@@ -449,128 +477,4 @@ pub trait StaffRegistry: Send + Sync {
 }
 
 #[cfg(test)]
-mod tests {
-    use jiff::civil::time;
-    use uuid::Uuid;
-
-    use super::*;
-    use crate::schedule::DailyInterval;
-
-    fn ts(s: &str) -> Timestamp {
-        s.parse().expect("valid timestamp literal")
-    }
-
-    fn range(start: &str, end: &str) -> TimeRange {
-        TimeRange::new(ts(start), ts(end)).expect("valid range literal")
-    }
-
-    #[test]
-    fn operations_and_statuses_have_stable_names() {
-        assert_eq!(Operation::Book.as_str(), "book");
-        assert_eq!(Operation::Reschedule.as_str(), "reschedule");
-        assert_eq!(Operation::Cancel.as_str(), "cancel");
-        assert_eq!(EntryStatus::Active.as_str(), "active");
-        assert_eq!(EntryStatus::Cancelled.as_str(), "cancelled");
-    }
-
-    #[test]
-    fn callers_have_distinct_scopes() {
-        let id = Uuid::from_u128(5);
-        let user = Caller::Business(UserId::new(id)).scope();
-        let customer = Caller::Customer(BookingId::new(id)).scope();
-        assert_eq!(user, format!("business:{id}"));
-        assert_eq!(customer, format!("customer:{id}"));
-        assert_eq!(Caller::Anonymous.scope(), "anonymous");
-        assert_ne!(user, customer);
-    }
-
-    #[test]
-    fn payload_hash_exposes_its_bytes() {
-        assert_eq!(PayloadHash::new([9; 32]).as_bytes(), &[9; 32]);
-    }
-
-    #[test]
-    fn the_idempotency_ttl_is_a_day() {
-        assert_eq!(IDEMPOTENCY_TTL, SignedDuration::from_hours(24));
-    }
-
-    #[test]
-    fn a_loaded_agenda_feeds_the_availability_engine() {
-        let mut schedule = WeeklySchedule::new();
-        schedule
-            .add_interval(
-                jiff::civil::Weekday::Monday,
-                DailyInterval::new(time(9, 0, 0, 0), time(17, 0, 0, 0)).expect("interval"),
-            )
-            .expect("added");
-        let block = range("2026-03-02T12:00:00Z", "2026-03-02T13:00:00Z");
-        let appointment = Appointment::new(
-            range("2026-03-02T09:00:00Z", "2026-03-02T09:30:00Z"),
-            ts("2026-03-02T09:40:00Z"),
-        )
-        .expect("appointment");
-        let loaded = LoadedAgenda {
-            appointments: vec![appointment],
-            blocks: vec![block],
-        };
-        let agenda = loaded.agenda(&schedule);
-        assert_eq!(agenda.appointments, &[appointment]);
-        assert_eq!(agenda.blocks, &[block]);
-        assert_eq!(agenda.schedule, &schedule);
-        assert_eq!(LoadedAgenda::default().appointments.len(), 0);
-    }
-
-    #[test]
-    fn errors_describe_themselves() {
-        let conflict = ConflictingAppointment {
-            id: AppointmentId::new(Uuid::nil()),
-            appointment: Appointment::new(
-                range("2026-03-02T09:00:00Z", "2026-03-02T09:30:00Z"),
-                ts("2026-03-02T09:30:00Z"),
-            )
-            .expect("appointment"),
-        };
-        let cases = [
-            (
-                StorageError::from(Rejection::Taken),
-                "booking rejected: the time is already taken",
-            ),
-            (
-                StorageError::PayloadMismatch,
-                "the idempotency key was already used with a different payload",
-            ),
-            (
-                StorageError::StaleConfiguration {
-                    expected: 1,
-                    current: 2,
-                },
-                "stale configuration of the professional (version 1, current 2)",
-            ),
-            (StorageError::NotFound, "not found"),
-            (StorageError::NotActive, "the appointment is not active"),
-            (
-                StorageError::BlockConflict(vec![conflict]),
-                "the range overlaps 1 active appointment(s)",
-            ),
-            (
-                StorageError::Contention { attempts: 3 },
-                "block merge gave up after 3 attempts",
-            ),
-            (
-                StorageError::InvalidRequest("no candidates".into()),
-                "invalid request: no candidates",
-            ),
-            (
-                StorageError::Corrupt("bad row".into()),
-                "corrupt stored data: bad row",
-            ),
-            (
-                StorageError::Backend("down".into()),
-                "storage backend failure: down",
-            ),
-        ];
-        for (error, message) in cases {
-            assert_eq!(error.to_string(), message);
-        }
-    }
-}
+mod tests;

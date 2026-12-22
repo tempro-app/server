@@ -7,6 +7,8 @@
 //! then writes. Bookings, moves and block inserts all run that `SELECT`.
 //! Every connection has `foreign_keys = ON` and a busy timeout.
 
+mod business;
+
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -21,7 +23,9 @@ use uuid::Uuid;
 use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
 use crate::error::{backend, db};
 use crate::migrations::{RevertError, check_target, revert};
-use crate::session::{Backend, Claim, EntryRow, KeyClaim, Kind, Session, Write, parse_status};
+use crate::session::{
+    Backend, Claim, EntryRow, KeyClaim, Kind, Session, StoredKey, Write, parse_status,
+};
 
 pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations/sqlite");
 
@@ -69,6 +73,8 @@ macro_rules! entry_columns {
         "id, staff_id, kind, booking_id, start_at, service_end, blocked_until, status"
     };
 }
+
+use entry_columns;
 
 /// SQLite storage. Implements the core storage ports.
 #[derive(Debug, Clone)]
@@ -154,6 +160,16 @@ impl Backend for SqliteBackend {
             db(self.pool.begin().await)?
         };
         Ok(SqliteSession { tx, tenant })
+    }
+
+    async fn begin_snapshot(&self, tenant: Uuid) -> Result<SqliteSession, StorageError> {
+        // In WAL mode a read transaction keeps the snapshot of its first read.
+        self.begin(tenant, false).await
+    }
+
+    async fn ping(&self) -> Result<(), StorageError> {
+        db(sqlx::query("SELECT 1").execute(&self.pool).await)?;
+        Ok(())
     }
 }
 
@@ -382,10 +398,10 @@ impl Session for SqliteSession {
         .bind(claim.key)
         .fetch_one(&mut *self.tx)
         .await)?;
-        Ok(Claim::Existing {
+        Ok(Claim::Existing(StoredKey {
             payload_hash: db(row.try_get(0))?,
             response: db(row.try_get(1))?,
-        })
+        }))
     }
 
     async fn complete_key(
