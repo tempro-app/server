@@ -3,7 +3,7 @@
 //! The same contract runs on SQLite (self-hosted default) and PostgreSQL
 //! (cloud and larger self-hosted setups), with one migration directory per
 //! backend (`migrations/sqlite`, `migrations/postgres`) embedded with
-//! `sqlx::migrate!`:
+//! `sqlx::migrate!`. Every migration has an up and a down:
 //!
 //! - [`SqliteStore`]: single writer through `BEGIN IMMEDIATE`; the overlap
 //!   `SELECT` is the guard.
@@ -19,10 +19,12 @@
 mod backend;
 mod engine;
 mod error;
+mod migrations;
 mod postgres;
 mod session;
 mod sqlite;
 
 pub use backend::{Backend, BackendError};
-pub use postgres::{PostgresStore, migrate_postgres};
-pub use sqlite::{BUSY_TIMEOUT, SqliteStore};
+pub use migrations::{RevertError, schema_version};
+pub use postgres::{PostgresStore, migrate_postgres, revert_postgres};
+pub use sqlite::{BUSY_TIMEOUT, SqliteStore, revert_sqlite};

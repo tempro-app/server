@@ -20,6 +20,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Every migration has a down (`NNNN_name.up.sql` + `NNNN_name.down.sql`).
+  `tempro migrate --down-to <VERSION>` reverts the applied migrations newer
+  than `VERSION`, and `tempro schema-version` prints the highest one of the
+  binary. **Reverting can lose data written since the migration**; a normal
+  rollback does not run it, and migrations still follow expand/contract.
+  Existing databases need no action: the up scripts did not change.
 - `tempro serve` applies pending migrations on start
   (`TEMPRO_MIGRATE_ON_START`, default `true`); `tempro migrate` runs the
   embedded SQLite or PostgreSQL migrations. PostgreSQL migrations can run as

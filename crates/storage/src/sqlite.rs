@@ -14,18 +14,54 @@ use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteRow,
     SqliteSynchronous,
 };
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Connection, Row, Sqlite, SqliteConnection, Transaction};
 use tempro_core::StorageError;
 use uuid::Uuid;
 
 use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
 use crate::error::{backend, db};
+use crate::migrations::{RevertError, check_target, revert};
 use crate::session::{Backend, Claim, EntryRow, KeyClaim, Kind, Session, Write, parse_status};
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations/sqlite");
+pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations/sqlite");
 
 /// How long a connection waits for the write lock before `SQLITE_BUSY`.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Reverts every applied migration newer than `target`, newest first, and
+/// returns their versions (none when the schema is already there).
+///
+/// **Data written since those migrations is lost.** Stop the server first:
+/// SQLite has no lock that spans the whole operation.
+///
+/// # Errors
+/// [`RevertError`]; every refusal leaves the database unchanged, and an
+/// invalid `target` is reported without opening it. A missing file is an
+/// error, never a new database.
+pub async fn revert_sqlite(url: &str, target: i64) -> Result<Vec<i64>, RevertError> {
+    check_target(&MIGRATOR, target)?;
+    let options = contract_options(parse_url(url)?).create_if_missing(false);
+    let mut conn = db(SqliteConnection::connect_with(&options).await)?;
+    let result = revert(&MIGRATOR, &mut conn, target).await;
+    let closed = db(conn.close().await);
+    let reverted = result?;
+    closed?;
+    Ok(reverted)
+}
+
+fn parse_url(url: &str) -> Result<SqliteConnectOptions, StorageError> {
+    SqliteConnectOptions::from_str(url)
+        .map_err(|_| StorageError::Backend("invalid SQLite URL".to_owned()))
+}
+
+/// `options` completed with what the contract requires on every connection.
+fn contract_options(options: SqliteConnectOptions) -> SqliteConnectOptions {
+    options
+        .foreign_keys(true)
+        .busy_timeout(BUSY_TIMEOUT)
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+}
 
 /// Columns of [`EntryRow`].
 macro_rules! entry_columns {
@@ -48,9 +84,7 @@ impl SqliteStore {
     /// # Errors
     /// [`StorageError::Backend`] for an invalid URL or a failed connection.
     pub async fn connect(url: &str, max_connections: u32) -> Result<Self, StorageError> {
-        let options = SqliteConnectOptions::from_str(url)
-            .map_err(|_| StorageError::Backend("invalid SQLite URL".to_owned()))?;
-        Self::connect_with(options, max_connections).await
+        Self::connect_with(parse_url(url)?, max_connections).await
     }
 
     /// Like [`SqliteStore::connect`] with explicit options. The options are
@@ -63,12 +97,7 @@ impl SqliteStore {
         options: SqliteConnectOptions,
         max_connections: u32,
     ) -> Result<Self, StorageError> {
-        let options = options
-            .foreign_keys(true)
-            .busy_timeout(BUSY_TIMEOUT)
-            .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Normal)
-            .create_if_missing(true);
+        let options = contract_options(options).create_if_missing(true);
         let pool = db(SqlitePoolOptions::new()
             .max_connections(max_connections)
             .connect_with(options)

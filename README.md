@@ -20,11 +20,11 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments and the availability engine (slot listing, single-start validation, "any professional", booking policies). The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
 | `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, and a layer that adds the business site security headers. The rest of the `/v1` API and public pages are planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
-| `crates/storage` | started | SQLite and PostgreSQL adapters for the core storage ports (bookings, cancellation, rescheduling, blocks, idempotency) with embedded migrations. Not yet wired into the HTTP API. |
+| `crates/storage` | started | SQLite and PostgreSQL adapters for the core storage ports (bookings, cancellation, rescheduling, blocks, idempotency) with embedded, reversible migrations. Not yet wired into the HTTP API. |
 | `crates/identity` | planned | Token verification; OIDC issuance on the hub. |
 | `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
 | `crates/notify`, `crates/jobs` | planned | Notifications and the database-backed job queue. |
-| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate`, `seed-demo`, `--version`. Only the HTTP probes and `/v1/meta` run today; the `realtime`, `worker` and `hub` roles are accepted but not implemented. |
+| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `--version`. Only the HTTP probes and `/v1/meta` run today; the `realtime`, `worker` and `hub` roles are accepted but not implemented. |
 | `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
 | `api/openapi.yaml` | working | HTTP contract of the endpoints above. |
 
@@ -167,6 +167,27 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 | `TEMPRO_MIGRATION_DATABASE_URL` | `TEMPRO_DATABASE_URL` | PostgreSQL only: the schema owner, used to apply migrations. |
 | `TEMPRO_MIGRATE_ON_START` | `true` | Apply pending migrations when `serve` starts. Set `false` where `tempro migrate` runs as a separate step (Kubernetes Job). |
 | `TEMPRO_SEED_DEMO` | `false` | Insert the demo business on start (idempotent). Development and evaluation only. |
+
+### Schema version and reverting migrations
+
+```sh
+tempro schema-version           # highest migration of this binary, e.g. 2; opens no database
+tempro migrate --down-to 1      # reverts every applied migration newer than 1
+```
+
+**`--down-to` can lose data**: whatever was written since those migrations
+into what they added is gone. Back up and stop the server first. A normal
+rollback does not run it: migrations follow expand/contract, so the schema
+stays and only the binary goes back. Start that older binary with
+`TEMPRO_MIGRATE_ON_START=false` and skip `tempro migrate`: both fail when the
+database has a migration the binary does not know.
+
+Run it with the binary that applied the migrations (an older one does not
+have their downs and refuses), before deploying the older one, and as the
+schema owner (`TEMPRO_MIGRATION_DATABASE_URL`). It refuses, without changing
+anything, version 0, a version it does not know, and migrations whose content
+differs from its own. On PostgreSQL, version 1 has no tenant isolation: the
+application role loses all access until the migrations are applied again.
 
 ## Docker
 
