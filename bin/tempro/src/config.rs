@@ -181,8 +181,17 @@ impl Config {
         if let Some(path) = file {
             figment = figment.merge(Toml::file_exact(path));
         }
+        // Compose passes a variable that is not set as an empty string. The
+        // texts accept it; for a number it must not hide the value below.
+        let env = Env::prefixed(env_prefix);
+        let blank: Vec<String> = env
+            .iter()
+            .filter(|(key, value)| key.starts_with("rate_limit__") && value.trim().is_empty())
+            .map(|(key, _)| key.into_string())
+            .collect();
+        let blank: Vec<&str> = blank.iter().map(String::as_str).collect();
         figment
-            .merge(Env::prefixed(env_prefix).split("__"))
+            .merge(env.ignore(&blank).split("__"))
             .extract()
             .map_err(Box::new)
     }

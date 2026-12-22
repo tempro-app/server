@@ -4,12 +4,13 @@
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Once};
+use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::Method;
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
-use tempro_core::HumanVerifier;
+use tempro_core::{HumanVerifier, Throttle};
 
 use crate::client::TrustedProxies;
 use crate::error::ApiError;
@@ -26,7 +27,12 @@ pub struct Protection {
 struct Limiters {
     reads: Limiter,
     writes: Limiter,
+    /// Refused reads and writes, for the logs.
+    refusals: Throttle<2>,
 }
+
+/// How often refusals are reported at most.
+const REPORT_EVERY: Duration = Duration::from_mins(1);
 
 /// The address of the client, for the handlers behind [`limit`].
 #[derive(Debug, Clone, Copy)]
@@ -42,6 +48,7 @@ impl Protection {
             limiters: Arc::new(Limiters {
                 reads: Limiter::new(reads),
                 writes: Limiter::new(writes),
+                refusals: Throttle::new(REPORT_EVERY),
             }),
             verifier: None,
         }
@@ -92,6 +99,16 @@ pub(crate) async fn limit(
         &limiters.writes
     };
     if let Err(seconds) = limiter.admit(client) {
+        let refused = [u64::from(reads), u64::from(!reads)];
+        if let Some([reads, writes]) = limiters.refusals.record(refused, Instant::now()) {
+            // Without addresses: they are personal data.
+            tracing::warn!(
+                reads,
+                writes,
+                "requests refused by the rate limit since the last warning (if all clients are \
+                 affected, check TEMPRO_TRUSTED_PROXIES)"
+            );
+        }
         return ApiError::RATE_LIMITED.retry_after(seconds).into_response();
     }
     request.extensions_mut().insert(Client(client));

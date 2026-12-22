@@ -217,6 +217,22 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_limit_does_not_replace_the_file_or_the_default() {
+        for blank in ["", "  "] {
+            let vars = [
+                ("RATE_LIMIT__READ_BURST", blank),
+                ("RATE_LIMIT__READ_PER_MINUTE", blank),
+                ("RATE_LIMIT__WRITE_BURST", blank),
+                ("RATE_LIMIT__WRITE_PER_MINUTE", "7"),
+            ];
+            let config = load(&vars, "[rate_limit]\nwrite_burst = 5").expect("valid");
+            let limits = config.rate_limit;
+            assert_eq!((limits.read_burst, limits.read_per_minute), (60, 120));
+            assert_eq!((limits.write_burst, limits.write_per_minute), (5, 7));
+        }
+    }
+
+    #[test]
     fn the_secret_key_is_never_shown() {
         let config = load(&[("TURNSTILE__SECRET_KEY", SECRET)], "").expect("valid");
         let debug = format!("{config:?}");
@@ -228,7 +244,7 @@ mod tests {
 
     #[test]
     fn limits_are_numbers() {
-        for wrong in ["-1", "many", ""] {
+        for wrong in ["-1", "many", "1 0"] {
             assert!(load(&[("RATE_LIMIT__WRITE_BURST", wrong)], "").is_err());
         }
     }

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tempro_core::VerificationError::{self, Rejected, Unavailable};
 use tempro_core::VerificationToken;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 
 use super::*;
 
@@ -70,10 +70,10 @@ impl Fake {
     }
 
     fn turnstile(&self, hostnames: &[&str]) -> Turnstile {
-        let hostnames = hostnames.iter().map(|h| (*h).to_owned()).collect();
+        let hostnames = Hostnames::parse(hostnames.iter().copied()).expect("hostnames");
         let timeouts = Timeouts {
-            connect: Duration::from_millis(300),
-            total: Duration::from_millis(600),
+            connect: Duration::from_secs(1),
+            total: Duration::from_secs(2),
         };
         Turnstile::with(
             SECRET.to_owned(),
@@ -243,17 +243,23 @@ async fn a_silent_server_is_given_up_on() {
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
-#[tokio::test]
-async fn a_closed_port_is_an_outage() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let address = listener.local_addr().expect("address");
-    drop(listener);
+/// Asks a port where nobody listens. It stays taken meanwhile, so that no
+/// other test gets it.
+async fn ask_a_closed_port() -> Result<(), VerificationError> {
+    let socket = TcpSocket::new_v4().expect("socket");
+    let any = (Ipv4Addr::LOCALHOST, 0).into();
+    socket.bind(any).expect("bind");
+    let address = socket.local_addr().expect("address");
     let fake = Fake {
         endpoint: format!("http://{address}/").parse().expect("URI"),
         received: Arc::default(),
     };
-    let verdict = verify(&fake.turnstile(&[]), None).await;
-    assert_eq!(verdict, Err(Unavailable));
+    verify(&fake.turnstile(&[]), None).await
+}
+
+#[tokio::test]
+async fn a_closed_port_is_an_outage() {
+    assert_eq!(ask_a_closed_port().await, Err(Unavailable));
 }
 
 #[test]
@@ -280,7 +286,8 @@ fn the_idempotency_key_names_the_request() {
 
 #[test]
 fn the_real_endpoint_is_https_and_patience_is_short() {
-    let turnstile = Turnstile::new(SECRET.to_owned(), Vec::new()).expect("root certificates");
+    let turnstile =
+        Turnstile::new(SECRET.to_owned(), Hostnames::default()).expect("root certificates");
     assert_eq!(turnstile.endpoint.scheme_str(), Some("https"));
     assert_eq!(turnstile.timeouts.connect, Duration::from_secs(3));
     assert_eq!(turnstile.timeouts.total, Duration::from_secs(5));
@@ -320,19 +327,38 @@ async fn logs_name_the_problem_but_no_secret() {
         refusal("internal-error"),
         answer(&echo),
         answer(TOKEN),
+        Act::Answer(429, TOKEN.to_owned()),
+        Act::Answer(502, TOKEN.to_owned()),
+        Act::HangUp,
+        Act::Stall,
     ] {
         let _ = outcome(vec![act]).await;
+    }
+    let _ = ask_a_closed_port().await;
+    // Good tokens of another site, again and again.
+    let elsewhere = r#"{"success":true,"hostname":"flood.example","action":"booking"}"#;
+    let fake = Fake::start(vec![answer(elsewhere)]).await;
+    let turnstile = fake.turnstile(&["book.example"]);
+    for _ in 0..5 {
+        assert_eq!(verify(&turnstile, None).await, Err(Rejected));
     }
     let logs = String::from_utf8(capture.0.lock().expect("logs").clone()).expect("UTF-8");
     for (level, problem) in [
         ("ERROR", "invalid-input-secret"),
         ("ERROR", "unknown error code"),
         ("WARN", "internal-error"),
-        ("WARN", "unexpected reply"),
+        ("WARN", "unexpected reply (HTTP 200)"),
+        ("WARN", "unexpected reply (HTTP 429)"),
+        ("WARN", "server error (HTTP 502)"),
+        ("WARN", "connection failed"),
+        ("WARN", "connection lost"),
+        ("WARN", "timeout"),
+        ("WARN", "TEMPRO_TURNSTILE__HOSTNAMES"),
     ] {
         let reported = |line: &str| line.contains(level) && line.contains(problem);
         assert!(logs.lines().any(reported), "{level} {problem}: {logs}");
     }
+    assert_eq!(logs.matches("flood.example").count(), 1, "throttled");
     for private in [SECRET, TOKEN, "203.0.113.7"] {
         assert!(!logs.contains(private), "{private} was logged");
     }

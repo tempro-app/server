@@ -182,19 +182,20 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 | `TEMPRO_MIGRATION_DATABASE_URL` | `TEMPRO_DATABASE_URL` | PostgreSQL only: the schema owner, used to apply migrations. |
 | `TEMPRO_MIGRATE_ON_START` | `true` | Apply pending migrations when `serve` starts. Set `false` where `tempro migrate` runs as a separate step (Kubernetes Job). |
 | `TEMPRO_SEED_DEMO` | `false` | Insert the demo business on start (idempotent). Development and evaluation only. |
-
 | `TEMPRO_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` is believed: IP addresses or CIDR ranges, separated by commas. See [Behind a proxy](#behind-a-proxy). |
 | `TEMPRO_RATE_LIMIT__READ_BURST`, `TEMPRO_RATE_LIMIT__READ_PER_MINUTE` | `60`, `120` | `GET` requests under `/v1/businesses/` one client may make at once, and regains per minute. |
 | `TEMPRO_RATE_LIMIT__WRITE_BURST`, `TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE` | `10`, `10` | The same for bookings, cancellations and changes. |
 | `TEMPRO_TURNSTILE__SECRET_KEY` | none | Secret key of a Cloudflare Turnstile widget. Unset or blank: bookings are not verified. |
-| `TEMPRO_TURNSTILE__HOSTNAMES` | any | Sites whose tokens are accepted, separated by commas. |
+| `TEMPRO_TURNSTILE__HOSTNAMES` | any | Sites whose tokens are accepted, separated by commas: bare host names such as `book.example`, without scheme, port, path or wildcard. |
 
 ### Protection against abuse
 
 **Rate limit.** Each client address has one allowance for reading and another
 for writing; beyond it the answer is `429` with `Retry-After`. An IPv6 /64
-counts as one client. Zero is refused at start. Customers share addresses (the
-Wi-Fi of the shop, the CGNAT of a mobile operator), so think twice before
+counts as one client, so whoever controls a larger block, such as a /48, has
+one allowance for each /64 in it. Zero is refused at start; an empty variable
+means the default. Refusals are logged at most once a minute, as a count
+without addresses. Customers share addresses (the Wi-Fi of the shop, the CGNAT of a mobile operator), so think twice before
 lowering the limit for writes. The counters live in memory: a restart forgets
 them, and each replica or blue/green slot counts on its own, so N replicas
 allow up to N times as much. Health, readiness and `/v1/meta` are not limited.
@@ -261,13 +262,16 @@ docker compose up -d    # profile from COMPOSE_PROFILES: sqlite, postgres, proxy
 ```
 
 Choose exactly one of `sqlite` or `postgres` (they share the published port
-and the data volume); `proxy` adds Caddy with automatic HTTPS. With it, set
-`TEMPRO_TRUSTED_PROXIES` as explained in [Behind a proxy](#behind-a-proxy):
-otherwise all visitors share one rate limit. The
+and the data volume); `proxy` adds Caddy with automatic HTTPS. The
 `postgres` profile refuses to start until `POSTGRES_PASSWORD` and
 `TEMPRO_APP_DB_PASSWORD` are set, differ, and use only URL-safe characters
 (`openssl rand -hex 32` produces suitable values). tempro applies pending
 migrations when it starts.
+
+> **With the `proxy` profile you must also set `TEMPRO_TRUSTED_PROXIES`** in
+> `.env`, as explained in [Behind a proxy](#behind-a-proxy). It is empty by
+> default, and then all visitors share one rate limit: a single busy client
+> makes the server answer `429` to everybody.
 
 PostgreSQL roles in the `postgres` profile:
 

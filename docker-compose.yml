@@ -7,7 +7,8 @@
 #   sqlite    one container, SQLite in the "tempro-data" volume (simplest)
 #   postgres  tempro + PostgreSQL (requires POSTGRES_PASSWORD and
 #             TEMPRO_APP_DB_PASSWORD in .env; roles: deploy/postgres/roles.sql)
-#   proxy     + Caddy with automatic HTTPS for TEMPRO_DOMAIN
+#   proxy     + Caddy with automatic HTTPS for TEMPRO_DOMAIN. ALSO SET
+#             TEMPRO_TRUSTED_PROXIES (below), or all visitors share one limit
 #   updater   planned: automatic updates with backup and rollback
 #
 # Example: COMPOSE_PROFILES=postgres,proxy docker compose up -d
@@ -176,6 +177,7 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    # Needs TEMPRO_TRUSTED_PROXIES in .env: see the top of this file.
     profiles: [proxy]
     restart: unless-stopped
     environment:

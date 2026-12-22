@@ -17,7 +17,8 @@ use crate::client::subscriber;
 /// The clients remembered at most, about 10 MB.
 const MAX_CLIENTS: usize = 100_000;
 
-/// The counters shared by the clients that do not fit any more.
+/// The counters used while [`MAX_CLIENTS`] are remembered. Every client then
+/// shares one of them, also those that already had a counter of their own.
 const SHARED_COUNTERS: u64 = 4096;
 
 /// How often the clients that are back at a full allowance are forgotten.
@@ -97,7 +98,8 @@ impl<C: Clock + Clone> Limiter<C> {
         let key = match client.map(subscriber) {
             None => Key::Unknown,
             // More clients at once than anyone real has: memory stays
-            // bounded, and only those sharing a counter disturb each other.
+            // bounded, everybody moves to the shared counters until a sweep
+            // makes room, and only those sharing a counter disturb each other.
             Some(ip) if self.counters.len() >= self.max_clients => {
                 Key::Shared(self.hasher.hash_one(ip) % SHARED_COUNTERS)
             }

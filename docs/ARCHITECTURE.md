@@ -224,8 +224,9 @@ an error is logged once; the limit never turns itself off.
 **Rate limit.** A middleware of the `/v1/businesses/` routes, before the body
 is read and before the store is used. Reads and writes have a GCRA counter
 each (`governor`) per IPv4 address or IPv6 /64. Counters that are full again
-are dropped every 10 seconds; beyond 100,000 clients new requests fall into
-4,096 shared counters, so memory is bounded and nobody goes unlimited. The
+are dropped every 10 seconds; while 100,000 clients are remembered, every
+client uses one of 4,096 shared counters, so memory is bounded and nobody goes
+unlimited. Refusals are logged as counts, at most once a minute. The
 counters are local to the process: a restart or a blue/green switch resets
 them, and with several replicas the effective limit is multiplied. A shared
 store would be needed to change that. Defaults allow for shared addresses
@@ -249,9 +250,10 @@ book. Tokens are good for one use, so:
 The token is not part of the payload hash. It is refused (`403`) when it is
 missing, invalid, expired, spent, from another hostname (if hostnames are
 configured) or from an action other than `booking`; an absent action passes,
-because the test keys send none. When Cloudflare does not answer, or complains
-about our secret or request, bookings fail closed with `503`; the latter is
-logged as an error. Limits: 3 s to connect, 5 s in total, one repetition, no
+because the test keys send none. A wrong hostname or action is also logged, at
+most once a minute, because it may be a mistake of the operator. When
+Cloudflare does not answer, or complains about our secret or request, bookings
+fail closed with `503`; the latter is logged as an error. Limits: 3 s to connect, 5 s in total, one repetition, no
 redirects, replies up to 16 KiB. The adapter uses `hyper` with `rustls`, `ring`
 and the root certificates of the system, like `sqlx`. The booking page, the
 site key and the Content-Security-Policy of the widget do not exist yet.

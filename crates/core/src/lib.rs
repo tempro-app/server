@@ -27,6 +27,7 @@ pub mod ports;
 pub mod schedule;
 pub mod system;
 mod text;
+pub mod throttle;
 pub mod time_range;
 
 pub use appointment::{Appointment, AppointmentError};
@@ -59,4 +60,5 @@ pub use ports::{
 };
 pub use schedule::{DailyInterval, ScheduleError, WeeklySchedule};
 pub use system::{Clock, Entropy, EntropyError};
+pub use throttle::Throttle;
 pub use time_range::{TimeRange, TimeRangeError};

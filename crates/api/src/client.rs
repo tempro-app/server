@@ -1,11 +1,15 @@
 //! Who is asking: the address of the client behind the trusted proxies.
 
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use axum::http::HeaderMap;
-use ipnet::IpNet;
+use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 
 const FORWARDED_FOR: &str = "x-forwarded-for";
+
+/// `::ffff:0.0.0.0`, the first IPv4 address in its IPv6 form. After
+/// [`canonical`] only a range with all of them contains it.
+const ALL_MAPPED: IpAddr = IpAddr::V6(Ipv4Addr::UNSPECIFIED.to_ipv6_mapped());
 
 /// An entry of the trusted proxies that cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -35,13 +39,11 @@ impl TrustedProxies {
             .map(|entry| {
                 let network = entry
                     .parse::<IpNet>()
-                    .or_else(|_| {
-                        entry
-                            .parse::<IpAddr>()
-                            .map(|ip| IpNet::from(ip.to_canonical()))
-                    })
+                    .or_else(|_| entry.parse::<IpAddr>().map(IpNet::from))
                     .map_err(|_| InvalidProxy::Malformed(entry.to_owned()))?;
-                if network.prefix_len() == 0 {
+                let network = canonical(network);
+                // Also a range that covers every IPv4 address in its IPv6 form.
+                if network.prefix_len() == 0 || network.contains(&ALL_MAPPED) {
                     return Err(InvalidProxy::Everyone(entry.to_owned()));
                 }
                 Ok(network)
@@ -81,6 +83,19 @@ impl TrustedProxies {
             client = hop;
         }
         client
+    }
+}
+
+/// An IPv4 range written as IPv6 (`::ffff:10.0.0.0/104`) is that IPv4 range:
+/// the addresses compared with it are canonical too.
+fn canonical(network: IpNet) -> IpNet {
+    let ipv4 = |network: Ipv6Net| {
+        let prefix = network.prefix_len().checked_sub(96)?;
+        Ipv4Net::new(network.addr().to_ipv4_mapped()?, prefix).ok()
+    };
+    match network {
+        IpNet::V6(v6) => ipv4(v6).map_or(network, IpNet::V4),
+        IpNet::V4(_) => network,
     }
 }
 
@@ -180,11 +195,21 @@ mod tests {
     fn entries_are_addresses_or_ranges_but_never_everybody() {
         let mapped = TrustedProxies::parse(["::ffff:10.0.0.1"]).expect("mapped");
         assert_client(&mapped, "10.0.0.1", &["203.0.113.7"], "203.0.113.7");
+        let range = TrustedProxies::parse(["::ffff:10.0.0.0/104"]).expect("mapped range");
+        assert_client(&range, "10.9.0.1", &["203.0.113.7"], "203.0.113.7");
+        assert_client(&range, "11.0.0.1", &["203.0.113.7"], "11.0.0.1");
         for entry in ["", "caddy", "10.0.0.0/33", "10.0.0.1:80"] {
             let error = TrustedProxies::parse(["10.0.0.1", entry]);
             assert_eq!(error, Err(InvalidProxy::Malformed(entry.to_owned())));
         }
-        for entry in ["0.0.0.0/0", "::/0"] {
+        for entry in [
+            "0.0.0.0/0",
+            "::/0",
+            "::ffff:0.0.0.0/96",
+            "::ffff:10.0.0.1/96",
+            "::ffff:0:0/95",
+            "::/1",
+        ] {
             let error = TrustedProxies::parse([entry]);
             assert_eq!(error, Err(InvalidProxy::Everyone(entry.to_owned())));
         }
