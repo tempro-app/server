@@ -233,6 +233,24 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_variable_does_not_turn_off_what_the_file_sets() {
+        let file = format!(
+            "trusted_proxies = '10.0.0.2'\n\
+             [turnstile]\nsecret_key = '{SECRET}'\nhostnames = 'book.example'"
+        );
+        for blank in ["", "  "] {
+            let vars = [
+                ("TRUSTED_PROXIES", blank),
+                ("TURNSTILE__SECRET_KEY", blank),
+                ("TURNSTILE__HOSTNAMES", blank),
+            ];
+            let config = load(&vars, &file).expect("valid");
+            assert_eq!(config, load(&[], &file).expect("valid"));
+            assert_eq!(config.turnstile.secret_key(), Some(SECRET));
+        }
+    }
+
+    #[test]
     fn the_secret_key_is_never_shown() {
         let config = load(&[("TURNSTILE__SECRET_KEY", SECRET)], "").expect("valid");
         let debug = format!("{config:?}");

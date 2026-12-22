@@ -156,6 +156,13 @@ impl Default for Config {
 /// Prefix of the environment variables read by [`Config::load`].
 const ENV_PREFIX: &str = "TEMPRO_";
 
+/// Whether a blank variable for `key` is the same as none. Compose passes a
+/// variable that is not set as an empty string: that must not hide a limit,
+/// a proxy or a secret key of the file.
+fn blank_means_unset(key: &str) -> bool {
+    key == "trusted_proxies" || key.starts_with("rate_limit__") || key.starts_with("turnstile__")
+}
+
 impl Config {
     /// Loads configuration from defaults, the optional file and the environment.
     ///
@@ -181,12 +188,10 @@ impl Config {
         if let Some(path) = file {
             figment = figment.merge(Toml::file_exact(path));
         }
-        // Compose passes a variable that is not set as an empty string. The
-        // texts accept it; for a number it must not hide the value below.
         let env = Env::prefixed(env_prefix);
         let blank: Vec<String> = env
             .iter()
-            .filter(|(key, value)| key.starts_with("rate_limit__") && value.trim().is_empty())
+            .filter(|(key, value)| blank_means_unset(key.as_str()) && value.trim().is_empty())
             .map(|(key, _)| key.into_string())
             .collect();
         let blank: Vec<&str> = blank.iter().map(String::as_str).collect();

@@ -20,7 +20,6 @@ use tokio::task::{JoinError, JoinHandle};
 
 use crate::config::{Config, ShutdownConfig};
 use crate::database::Database;
-use crate::protection;
 use crate::system::{SystemClock, SystemEntropy};
 
 /// Starts the HTTP server over the open database: probes in every role, the
@@ -28,10 +27,14 @@ use crate::system::{SystemClock, SystemEntropy};
 ///
 /// # Errors
 /// Returns an error if the listener cannot be bound or the server fails.
-pub(crate) async fn run(config: Config, roles: RoleSet, db: &Database) -> anyhow::Result<()> {
+pub(crate) async fn run(
+    config: Config,
+    roles: RoleSet,
+    db: &Database,
+    protection: Protection,
+) -> anyhow::Result<()> {
     let state = AppState::new(env!("CARGO_PKG_VERSION"), roles);
     let readiness = state.readiness();
-    let protection = protection::build(&config)?;
     let app = match db {
         Database::Sqlite(store) => app(state, store.clone(), protection),
         Database::Postgres(store) => app(state, store.clone(), protection),

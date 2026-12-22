@@ -185,7 +185,7 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 | `TEMPRO_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` is believed: IP addresses or CIDR ranges, separated by commas. See [Behind a proxy](#behind-a-proxy). |
 | `TEMPRO_RATE_LIMIT__READ_BURST`, `TEMPRO_RATE_LIMIT__READ_PER_MINUTE` | `60`, `120` | `GET` requests under `/v1/businesses/` one client may make at once, and regains per minute. |
 | `TEMPRO_RATE_LIMIT__WRITE_BURST`, `TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE` | `10`, `10` | The same for bookings, cancellations and changes. |
-| `TEMPRO_TURNSTILE__SECRET_KEY` | none | Secret key of a Cloudflare Turnstile widget. Unset or blank: bookings are not verified. |
+| `TEMPRO_TURNSTILE__SECRET_KEY` | none | Secret key of a Cloudflare Turnstile widget. Unset: bookings are not verified. A blank variable counts as unset, so it does not turn off a key set in the file. |
 | `TEMPRO_TURNSTILE__HOSTNAMES` | any | Sites whose tokens are accepted, separated by commas: bare host names such as `book.example`, without scheme, port, path or wildcard. |
 
 ### Protection against abuse
@@ -194,7 +194,7 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 for writing; beyond it the answer is `429` with `Retry-After`. An IPv6 /64
 counts as one client, so whoever controls a larger block, such as a /48, has
 one allowance for each /64 in it. Zero is refused at start; an empty variable
-means the default. Refusals are logged at most once a minute, as a count
+counts as unset. Refusals are logged at most once a minute, as a count
 without addresses. Customers share addresses (the Wi-Fi of the shop, the CGNAT of a mobile operator), so think twice before
 lowering the limit for writes. The counters live in memory: a restart forgets
 them, and each replica or blue/green slot counts on its own, so N replicas
