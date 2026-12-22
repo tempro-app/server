@@ -57,7 +57,7 @@ export function downloadCalendar(booking, data) {
 }
 
 /** @param {string} slug @param {string} token */
-export const manageUrl = (slug, token) => `/b/${slug}/booking#${token}`;
+export const manageUrl = (slug, token) => `/b/${encodeURIComponent(slug)}/booking#${token}`;
 
 /**
  * Hands the link to another app, the clipboard or, at worst, to the eyes.
