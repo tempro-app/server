@@ -272,14 +272,21 @@ impl Drop for SqliteEnv {
     }
 }
 
+/// A fresh database file with the embedded migrations applied.
 pub async fn sqlite() -> SqliteEnv {
+    let env = sqlite_unmigrated().await;
+    env.store.migrate().await.expect("migrate");
+    env
+}
+
+/// A fresh database file without any migration applied.
+pub async fn sqlite_unmigrated() -> SqliteEnv {
     let dir = std::env::temp_dir().join(format!("tempro-sqlite-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join("tempro.db");
     let store = SqliteStore::connect_with(SqliteConnectOptions::new().filename(&path), 10)
         .await
         .expect("connect");
-    store.migrate().await.expect("migrate");
     SqliteEnv { store, path }
 }
 
@@ -333,13 +340,22 @@ pub struct PostgresEnv {
     pub app_url: String,
     /// URL of the test database for the superuser.
     pub admin_url: String,
-    database: String,
+    _database: PostgresDatabase,
+}
+
+/// An empty database of its own, dropped with this value.
+pub struct PostgresDatabase {
+    /// URL of the database for the application role.
+    pub app_url: String,
+    /// URL of the database for the superuser.
+    pub admin_url: String,
+    name: String,
     server_url: String,
 }
 
-impl Drop for PostgresEnv {
+impl Drop for PostgresDatabase {
     fn drop(&mut self) {
-        let (server_url, database) = (self.server_url.clone(), self.database.clone());
+        let (server_url, database) = (self.server_url.clone(), self.name.clone());
         // Dropping a database is async: do it on a helper thread so it also
         // runs when the test panicked.
         let _ = std::thread::spawn(move || {
@@ -376,9 +392,9 @@ fn rewrite_url(url: &str, user: Option<(&str, &str)>, database: &str) -> String 
     format!("{scheme}://{credentials}{host}/{database}")
 }
 
-/// A fresh database migrated as the owner, plus a store connected as the
-/// non-owner application role. `None` when PostgreSQL tests are skipped.
-pub async fn postgres() -> Option<PostgresEnv> {
+/// A fresh database without any migration applied; the application role
+/// exists. `None` when PostgreSQL tests are skipped.
+pub async fn postgres_database() -> Option<PostgresDatabase> {
     let Ok(server_url) = std::env::var(POSTGRES_URL) else {
         assert!(
             std::env::var_os(REQUIRE_POSTGRES).is_none(),
@@ -417,13 +433,24 @@ pub async fn postgres() -> Option<PostgresEnv> {
         .expect("create database");
     drop(server);
 
-    let admin_url = rewrite_url(&server_url, None, &database);
+    Some(PostgresDatabase {
+        app_url: rewrite_url(
+            &server_url,
+            Some(("tempro_app", APP_ROLE_PASSWORD)),
+            &database,
+        ),
+        admin_url: rewrite_url(&server_url, None, &database),
+        name: database,
+        server_url,
+    })
+}
+
+/// A fresh database migrated as the owner, plus a store connected as the
+/// non-owner application role. `None` when PostgreSQL tests are skipped.
+pub async fn postgres() -> Option<PostgresEnv> {
+    let database = postgres_database().await?;
+    let (app_url, admin_url) = (database.app_url.clone(), database.admin_url.clone());
     migrate_postgres(&admin_url).await.expect("migrate");
-    let app_url = rewrite_url(
-        &server_url,
-        Some(("tempro_app", APP_ROLE_PASSWORD)),
-        &database,
-    );
     let store = PostgresStore::connect(&app_url, 20).await.expect("connect");
     let admin = PgPoolOptions::new()
         .max_connections(2)
@@ -435,8 +462,7 @@ pub async fn postgres() -> Option<PostgresEnv> {
         admin,
         app_url,
         admin_url,
-        database,
-        server_url,
+        _database: database,
     })
 }
 

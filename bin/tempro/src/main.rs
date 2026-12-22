@@ -7,6 +7,8 @@ mod demo;
 mod serve;
 mod telemetry;
 
+use std::io::Write as _;
+
 use clap::Parser;
 
 use crate::cli::{Cli, Command};
@@ -17,6 +19,13 @@ use crate::database::Migrations;
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let config = Config::load(cli.config.as_deref())?;
+    if matches!(cli.command, Command::SchemaVersion) {
+        // Before the logs start: they go to stdout too, which must hold only
+        // the number.
+        let version = database::schema_version(&config)?;
+        writeln!(std::io::stdout(), "{version}")?;
+        return Ok(());
+    }
     telemetry::init(&config.log);
 
     match cli.command {
@@ -35,7 +44,11 @@ async fn main() -> anyhow::Result<()> {
             db.close().await;
             serve::run(config, roles).await
         }
-        Command::Migrate => {
+        Command::SchemaVersion => unreachable!("handled above"),
+        Command::Migrate {
+            down_to: Some(target),
+        } => database::revert(&config, target).await,
+        Command::Migrate { down_to: None } => {
             database::open(&config, Migrations::Apply)
                 .await?
                 .close()

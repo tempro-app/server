@@ -10,7 +10,9 @@
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use tempro_storage::{Backend, PostgresStore, SqliteStore, migrate_postgres};
+use tempro_storage::{
+    Backend, PostgresStore, SqliteStore, migrate_postgres, revert_postgres, revert_sqlite,
+};
 
 use crate::config::Config;
 use crate::demo::{self, Seeded};
@@ -60,11 +62,7 @@ pub(crate) async fn open(config: &Config, migrations: Migrations) -> anyhow::Res
         }
         Backend::Postgres => {
             if migrations == Migrations::Apply {
-                let owner = config
-                    .migration_database_url
-                    .as_ref()
-                    .unwrap_or(&config.database_url);
-                migrate_postgres(owner.expose())
+                migrate_postgres(owner_url(config))
                     .await
                     .context("migrating PostgreSQL (as the schema owner)")?;
                 tracing::info!(?backend, "database migrations applied");
@@ -75,6 +73,49 @@ pub(crate) async fn open(config: &Config, migrations: Migrations) -> anyhow::Res
             Ok(Database::Postgres(store))
         }
     }
+}
+
+/// The PostgreSQL URL migrations run with: the owner of the schema.
+fn owner_url(config: &Config) -> &str {
+    config
+        .migration_database_url
+        .as_ref()
+        .unwrap_or(&config.database_url)
+        .expose()
+}
+
+/// The schema version this binary migrates the backend of `config` to. Does
+/// not open the database.
+///
+/// # Errors
+/// An unsupported URL.
+pub(crate) fn schema_version(config: &Config) -> anyhow::Result<i64> {
+    let backend: Backend = config.database_url.expose().parse()?;
+    Ok(tempro_storage::schema_version(backend))
+}
+
+/// Reverts every applied migration newer than `target`, as the schema owner.
+/// Data written since those migrations is lost.
+///
+/// # Errors
+/// An unsupported URL, or a refused or failed revert. Messages never contain
+/// the connection URL.
+pub(crate) async fn revert(config: &Config, target: i64) -> anyhow::Result<()> {
+    let backend: Backend = config.database_url.expose().parse()?;
+    let reverted = match backend {
+        Backend::Sqlite => revert_sqlite(config.database_url.expose(), target)
+            .await
+            .context("reverting SQLite")?,
+        Backend::Postgres => revert_postgres(owner_url(config), target)
+            .await
+            .context("reverting PostgreSQL (as the schema owner)")?,
+    };
+    if reverted.is_empty() {
+        tracing::info!(?backend, target, "no newer migrations to revert");
+    } else {
+        tracing::warn!(?backend, target, ?reverted, "database migrations reverted");
+    }
+    Ok(())
 }
 
 impl Database {
@@ -166,6 +207,17 @@ pub(crate) mod tests {
             database_url: DatabaseUrl::from(format!("sqlite://{path}?mode=rwc").as_str()),
             ..Config::default()
         }
+    }
+
+    #[test]
+    fn migrations_run_as_the_owner_when_there_is_one() {
+        let mut config = Config {
+            database_url: DatabaseUrl::from("postgres://app@db/tempro"),
+            ..Config::default()
+        };
+        assert_eq!(owner_url(&config), "postgres://app@db/tempro");
+        config.migration_database_url = Some(DatabaseUrl::from("postgres://owner@db/tempro"));
+        assert_eq!(owner_url(&config), "postgres://owner@db/tempro");
     }
 
     #[test]

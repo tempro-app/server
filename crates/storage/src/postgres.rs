@@ -7,7 +7,7 @@
 //! non-owner application role (a member of `tempro_app`).
 
 use sqlx::postgres::{PgPool, PgPoolOptions};
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 use tempro_core::StorageError;
 use uuid::Uuid;
 
@@ -16,9 +16,10 @@ use crate::error::{
     DEADLOCK_DETECTED, EXCLUSION_VIOLATION, FOREIGN_KEY_VIOLATION, SERIALIZATION_FAILURE, backend,
     db, sqlstate,
 };
+use crate::migrations::{RevertError, check_target, revert};
 use crate::session::{Backend, Claim, EntryRow, KeyClaim, Kind, Session, Write, parse_status};
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations/postgres");
+pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations/postgres");
 
 /// Applies the PostgreSQL migrations. Run it as the owner of the schema (not
 /// as the application role): it creates the extension, the tables, the
@@ -37,6 +38,27 @@ pub async fn migrate_postgres(owner_url: &str) -> Result<(), StorageError> {
         .map_err(|e| StorageError::Backend(format!("migration failed: {e}")));
     pool.close().await;
     result
+}
+
+/// Reverts every applied migration newer than `target`, newest first, and
+/// returns their versions (none when the schema is already there). Run it as
+/// the owner of the schema.
+///
+/// **Data written since those migrations is lost.** Going back to version 1
+/// also removes tenant isolation; the application role loses all access.
+///
+/// # Errors
+/// [`RevertError`]; every refusal leaves the database unchanged, and an
+/// invalid `target` is reported without connecting.
+pub async fn revert_postgres(owner_url: &str, target: i64) -> Result<Vec<i64>, RevertError> {
+    check_target(&MIGRATOR, target)?;
+    let mut conn = db(PgConnection::connect(owner_url).await)?;
+    let result = revert(&MIGRATOR, &mut conn, target).await;
+    // Closing the session also releases the migration lock after an error.
+    let closed = db(conn.close().await);
+    let reverted = result?;
+    closed?;
+    Ok(reverted)
 }
 
 /// Columns of [`EntryRow`], with instants as epoch seconds.

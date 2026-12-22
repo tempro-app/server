@@ -19,6 +19,10 @@ Short overview of the server.
 - **Cloud (Kubernetes)**: one Deployment per role, same image:
   `api`, `realtime`, `worker`, `hub`. Roles can be combined (`--role api,realtime`).
 - **Migrations**: `tempro migrate`, run as a Kubernetes Job before each rollout.
+  They follow expand/contract, so a normal rollback only deploys the previous
+  binary and leaves the schema alone. Every migration also has a down, run
+  only by an explicit `tempro migrate --down-to <VERSION>`, which can lose the
+  data written since the up.
 
 Every role exposes `/healthz` (liveness) and `/readyz` (readiness).
 Pods are stateless: tokens for sessions, PostgreSQL `LISTEN/NOTIFY` between
@@ -330,6 +334,19 @@ and one command engine shared by both adapters (`SqliteStore`,
 migrations as the schema owner (`migrate_postgres`), and connect the
 application as a member of `tempro_app` (created by the migration, no
 `BYPASSRLS`, owns nothing).
+
+**Reverting.** Each version is a pair `NNNN_name.up.sql` +
+`NNNN_name.down.sql`. `revert_postgres` and `revert_sqlite` first check every
+applied version above the target (known to the binary, same checksum as its
+up, has a down) and refuse before changing anything; then they run the downs
+newest first. Each down commits together with its bookkeeping row, one
+transaction per version: if one fails, the newer ones stay reverted and
+running it again resumes there. PostgreSQL holds the sqlx migration lock for
+the whole operation; SQLite has no such lock, so stop the server first. The
+downs keep the `tempro_app` role and the `btree_gist` extension, which may
+predate the migrations. Below 0002 there is no row-level security: its down
+revokes the grants first, so the application role cannot read anything (fail
+closed).
 
 **Deviations and additions.**
 
