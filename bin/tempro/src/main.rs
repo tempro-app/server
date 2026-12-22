@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod database;
 mod demo;
+mod protection;
 mod serve;
 mod system;
 mod telemetry;

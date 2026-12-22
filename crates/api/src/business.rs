@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::middleware::map_response;
+use axum::middleware::{from_fn_with_state, map_response};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -24,8 +24,9 @@ use self::dto::{
     AvailabilityDto, AvailabilityQuery, BookBody, BookedDto, BookingDto, BusinessDto,
     RescheduleBody,
 };
-use self::extract::{Body, IdempotencyHeader, Params, SlugPath, TokenHeader};
+use self::extract::{Body, ClientAddress, IdempotencyHeader, Params, SlugPath, TokenHeader};
 use crate::error::ApiError;
+use crate::protection::{Protection, limit};
 
 /// The largest accepted request body.
 const MAX_BODY_BYTES: usize = 16 * 1024;
@@ -42,21 +43,28 @@ impl<T> BusinessStore for T where
 }
 
 /// The public booking API over a storage adapter, a clock and a source of
-/// randomness.
+/// randomness, with its protection against abuse.
 #[derive(Clone)]
 pub struct BusinessApi<S> {
     store: S,
     clock: Arc<dyn Clock>,
     entropy: Arc<dyn Entropy>,
+    protection: Protection,
 }
 
 impl<S> BusinessApi<S> {
     /// Wires the API.
-    pub fn new(store: S, clock: Arc<dyn Clock>, entropy: Arc<dyn Entropy>) -> Self {
+    pub fn new(
+        store: S,
+        clock: Arc<dyn Clock>,
+        entropy: Arc<dyn Entropy>,
+        protection: Protection,
+    ) -> Self {
         Self {
             store,
             clock,
             entropy,
+            protection,
         }
     }
 
@@ -83,6 +91,8 @@ pub(crate) fn routes<S: BusinessStore>(api: BusinessApi<S>) -> Router {
             post(reschedule::<S>),
         )
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        // Before the body is read and before the handlers use the store.
+        .layer(from_fn_with_state(api.protection.clone(), limit))
         // Personal data, tokens and openings: nothing here may be cached.
         .layer(map_response(no_store))
         .with_state(api)
@@ -119,10 +129,11 @@ async fn availability<S: BusinessStore>(
 async fn book<S: BusinessStore>(
     State(api): State<BusinessApi<S>>,
     SlugPath(slug): SlugPath,
+    ClientAddress(client): ClientAddress,
     IdempotencyHeader(key): IdempotencyHeader,
     Body(body): Body<BookBody>,
 ) -> Result<(StatusCode, Json<BookedDto>), ApiError> {
-    let booked = api.book(&slug, &body.into_command()?, key).await?;
+    let booked = api.book(&slug, &body.into_command()?, key, client).await?;
     Ok((StatusCode::CREATED, Json(BookedDto::new(&booked))))
 }
 

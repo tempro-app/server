@@ -6,9 +6,12 @@
 //! is JSON in one shape (see `api/openapi.yaml`).
 
 mod business;
+mod client;
 mod error;
 mod health;
 mod meta;
+mod protection;
+mod rate_limit;
 mod role;
 mod site_headers;
 mod state;
@@ -17,6 +20,9 @@ use axum::Router;
 use axum::routing::get;
 
 pub use business::{BusinessApi, BusinessStore};
+pub use client::{InvalidProxy, TrustedProxies};
+pub use protection::Protection;
+pub use rate_limit::{InvalidRateLimit, RateLimit};
 pub use role::{Role, RoleParseError, RoleSet};
 pub use site_headers::with_site_security_headers;
 pub use state::{AppState, Readiness};

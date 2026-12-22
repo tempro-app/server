@@ -4,6 +4,8 @@
 //! here (openings, ranked candidates) may be slightly stale and can only
 //! cause a rejection.
 
+use std::net::IpAddr;
+
 use jiff::Timestamp;
 use jiff::civil::Date;
 use tempro_core::{
@@ -11,8 +13,8 @@ use tempro_core::{
     BookingRecord, BookingSource, Business, BusinessTimeZone, Caller, CancelRequest, Candidate,
     Customer, DayOpenings, EntryStatus, IdempotencyKey, IdempotencyRequest, ManageToken, Operation,
     PayloadHash, Rejection, RescheduleRequest, Service, ServiceId, ServiceTiming, Slug,
-    StaffConfig, StaffId, StaffMember, StorageError, TenantId, book_payload_hash,
-    cancel_payload_hash, openings, reschedule_payload_hash,
+    StaffConfig, StaffId, StaffMember, StorageError, TenantId, Verification, VerificationToken,
+    book_payload_hash, cancel_payload_hash, openings, reschedule_payload_hash,
 };
 use uuid::{Builder, Uuid};
 
@@ -37,6 +39,9 @@ pub(super) struct BookCommand {
     pub(super) staff: Option<StaffId>,
     pub(super) start: Timestamp,
     pub(super) customer: Customer,
+    /// Proof of a person. Not part of what is booked: a repeated request may
+    /// carry another one.
+    pub(super) verification: Option<VerificationToken>,
 }
 
 /// A booking just made (with its token) or replayed (without it).
@@ -206,13 +211,10 @@ impl<S: BusinessStore> BusinessApi<S> {
         slug: &str,
         command: &BookCommand,
         key: Option<IdempotencyKey>,
+        client: Option<IpAddr>,
     ) -> Result<Booked, ApiError> {
         let tenant = self.tenant(slug).await?;
-        let now = self.clock.now();
-        let Some(key) = key else {
-            return self.book_new(tenant, command, None, now).await;
-        };
-        let idempotency = IdempotencyRequest {
+        let idempotency = key.map(|key| IdempotencyRequest {
             key,
             caller: Caller::Anonymous,
             payload_hash: book_payload_hash(
@@ -221,23 +223,53 @@ impl<S: BusinessStore> BusinessApi<S> {
                 command.start,
                 &command.customer,
             ),
-        };
+        });
         // Before anything is validated: the slot or the service of the first
-        // request may be gone by now.
-        if let Some(replay) = self.replayed_booking(tenant, idempotency, now).await? {
+        // request may be gone by now, and its verification is spent.
+        if let Some(replay) = self.replayed_booking(tenant, idempotency).await? {
             return Ok(replay);
+        }
+        if let Err(refused) = self.verify(tenant, command, key, client).await {
+            // An identical request may have booked in the meantime.
+            let replay = self.replayed_booking(tenant, idempotency).await?;
+            return replay.ok_or(refused);
         }
         // An identical request that finishes from here on is found by the
         // command itself, which claims the key before anything else.
-        self.book_new(tenant, command, Some(idempotency), now).await
+        let now = self.clock.now();
+        self.book_new(tenant, command, idempotency, now).await
+    }
+
+    /// Makes sure a person is booking, where the server asks for it.
+    async fn verify(
+        &self,
+        tenant: TenantId,
+        command: &BookCommand,
+        key: Option<IdempotencyKey>,
+        client: Option<IpAddr>,
+    ) -> Result<(), ApiError> {
+        let Some(verifier) = self.protection.verifier() else {
+            return Ok(());
+        };
+        let token = command.verification.as_ref();
+        let request = Verification {
+            token: token.ok_or(ApiError::VERIFICATION_FAILED)?,
+            tenant,
+            key,
+            client,
+        };
+        Ok(verifier.verify(request).await?)
     }
 
     async fn replayed_booking(
         &self,
         tenant: TenantId,
-        idempotency: IdempotencyRequest,
-        now: Timestamp,
+        idempotency: Option<IdempotencyRequest>,
     ) -> Result<Option<Booked>, ApiError> {
+        let Some(idempotency) = idempotency else {
+            return Ok(None);
+        };
+        let now = self.clock.now();
         let found = self
             .store
             .find_replay(tenant, Operation::Book, idempotency, now)

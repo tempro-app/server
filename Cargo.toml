@@ -23,6 +23,7 @@ tempro-hub-client = { path = "crates/hub-client" }
 tempro-notify = { path = "crates/notify" }
 tempro-jobs = { path = "crates/jobs" }
 tempro-sites = { path = "crates/sites" }
+tempro-turnstile = { path = "crates/turnstile" }
 
 # Third party
 # The template engine and the HTML sanitizer are security boundaries for
@@ -33,7 +34,23 @@ axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 figment = { version = "0.10.19", features = ["env", "toml"] }
 getrandom = "0.4.4"
+governor = { version = "0.10.4", default-features = false, features = ["dashmap", "std"] }
 http-body-util = "0.1.5"
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+# Plain hyper, not reqwest: one POST needs no redirects, proxies, cookies or
+# HTTP/2. TLS is what sqlx already uses: rustls with ring and the native roots.
+hyper-rustls = { version = "0.27.11", default-features = false, features = [
+  "http1",
+  "ring",
+  "rustls-native-certs",
+  "tls12",
+] }
+hyper-util = { version = "0.1.22", default-features = false, features = [
+  "client-legacy",
+  "http1",
+  "tokio",
+] }
+ipnet = "2.12.3"
 # The bundled time zone database is only the fallback where the system has none:
 # business time zones must resolve in a minimal container too.
 jiff = { version = "1.1.1", features = ["tzdb-bundle-always"] }
@@ -47,6 +64,7 @@ minijinja = { version = "=3.1.0", default-features = false, features = [
   "std_collections",
 ] }
 proptest = "1.12.0"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Tests only: reads api/openapi.yaml to check real responses against it.

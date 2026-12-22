@@ -12,7 +12,9 @@ mod catalogue;
 mod contract;
 mod failures;
 mod manage;
+mod rate_limit;
 mod requests;
+mod verification;
 
 macro_rules! api_tests {
     ($($module:ident :: $name:ident),+ $(,)?) => {
@@ -63,6 +65,10 @@ api_tests! {
     manage::repeated_changes_replay,
     requests::invalid_bodies_are_refused_in_one_shape,
     requests::invalid_queries_and_headers_are_refused,
+    verification::a_booking_needs_a_verified_token,
+    verification::a_repeated_request_needs_no_new_token,
+    verification::simultaneous_repeated_requests_with_one_token_make_one_booking,
+    verification::a_request_that_lost_its_token_to_its_twin_replays,
     failures::a_busy_pool_is_not_an_outage,
     failures::a_closed_database_reveals_nothing,
 }

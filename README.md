@@ -18,9 +18,10 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Path | Status | Contents |
 |---|---|---|
 | `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments, the availability engine (slot listing, single-start validation, "any professional", booking policies), business configuration, customer details and manage tokens. The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
-| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. **There is no rate limiting per client address yet: do not expose it to the internet without a proxy that provides it.** The panel API and public pages are planned. |
+| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The panel API and public pages are planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
 | `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency) with embedded, reversible migrations. |
+| `crates/turnstile` | working | Cloudflare Turnstile adapter of the human verification port. |
 | `crates/identity` | planned | Token verification; OIDC issuance on the hub. |
 | `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
 | `crates/notify`, `crates/jobs` | planned | Notifications and the database-backed job queue. |
@@ -182,6 +183,55 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 | `TEMPRO_MIGRATE_ON_START` | `true` | Apply pending migrations when `serve` starts. Set `false` where `tempro migrate` runs as a separate step (Kubernetes Job). |
 | `TEMPRO_SEED_DEMO` | `false` | Insert the demo business on start (idempotent). Development and evaluation only. |
 
+| `TEMPRO_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` is believed: IP addresses or CIDR ranges, separated by commas. See [Behind a proxy](#behind-a-proxy). |
+| `TEMPRO_RATE_LIMIT__READ_BURST`, `TEMPRO_RATE_LIMIT__READ_PER_MINUTE` | `60`, `120` | `GET` requests under `/v1/businesses/` one client may make at once, and regains per minute. |
+| `TEMPRO_RATE_LIMIT__WRITE_BURST`, `TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE` | `10`, `10` | The same for bookings, cancellations and changes. |
+| `TEMPRO_TURNSTILE__SECRET_KEY` | none | Secret key of a Cloudflare Turnstile widget. Unset or blank: bookings are not verified. |
+| `TEMPRO_TURNSTILE__HOSTNAMES` | any | Sites whose tokens are accepted, separated by commas. |
+
+### Protection against abuse
+
+**Rate limit.** Each client address has one allowance for reading and another
+for writing; beyond it the answer is `429` with `Retry-After`. An IPv6 /64
+counts as one client. Zero is refused at start. Customers share addresses (the
+Wi-Fi of the shop, the CGNAT of a mobile operator), so think twice before
+lowering the limit for writes. The counters live in memory: a restart forgets
+them, and each replica or blue/green slot counts on its own, so N replicas
+allow up to N times as much. Health, readiness and `/v1/meta` are not limited.
+
+**Turnstile.** With a secret key, creating a booking needs a `turnstile_token`
+from a widget rendered with `action: "booking"`; nothing else does. The server
+must reach `challenges.cloudflare.com` over HTTPS. If it cannot, bookings are
+refused with `503`: it fails closed. The start-up log says whether
+verification is on. tempro has no booking page yet, so delivering the site key
+and the widget (with its Content-Security-Policy) is up to the client that
+calls the API. For development use the
+[test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
+of Cloudflare (their hostname is `example.com`), never in production.
+
+#### Behind a proxy
+
+By default the client is whoever opens the connection and forwarding headers
+are ignored. Behind a proxy that makes **all visitors share one limit**, so
+name the proxy in `TEMPRO_TRUSTED_PROXIES`. The header is then read from the
+right, skipping trusted addresses; the first other one is the client, so what
+a client writes into it has no effect. Entries must be plain addresses, without
+ports.
+
+Trust only addresses that nobody but your proxy can connect from. With the
+`proxy` profile of `docker-compose.yml`, Caddy is on the Docker network of the
+project:
+
+```sh
+docker network inspect <project>_default -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
+
+Trusting that subnet has a catch: connections to the **published port** of
+tempro can arrive from the gateway of the same network, so whoever can reach
+that port could forge its address. It is acceptable while `TEMPRO_HTTP_BIND`
+is `127.0.0.1` (only programs on the host reach it) and unsafe with `0.0.0.0`.
+This is why nothing is trusted by default.
+
 ### Schema version and reverting migrations
 
 ```sh
@@ -211,9 +261,9 @@ docker compose up -d    # profile from COMPOSE_PROFILES: sqlite, postgres, proxy
 ```
 
 Choose exactly one of `sqlite` or `postgres` (they share the published port
-and the data volume); `proxy` adds Caddy with automatic HTTPS. Its
-`Caddyfile` has **no rate limiting**, so this profile alone is not enough to
-expose the booking API publicly. The
+and the data volume); `proxy` adds Caddy with automatic HTTPS. With it, set
+`TEMPRO_TRUSTED_PROXIES` as explained in [Behind a proxy](#behind-a-proxy):
+otherwise all visitors share one rate limit. The
 `postgres` profile refuses to start until `POSTGRES_PASSWORD` and
 `TEMPRO_APP_DB_PASSWORD` are set, differ, and use only URL-safe characters
 (`openssl rand -hex 32` produces suitable values). tempro applies pending

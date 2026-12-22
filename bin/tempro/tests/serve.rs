@@ -76,12 +76,24 @@ impl Server {
         token: Option<&str>,
         body: Option<&Value>,
     ) -> Option<(u16, Value)> {
+        self.try_send_with(method, path, "", token, body)
+    }
+
+    /// `headers` are complete lines.
+    fn try_send_with(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &str,
+        token: Option<&str>,
+        body: Option<&Value>,
+    ) -> Option<(u16, Value)> {
         let mut stream = TcpStream::connect(self.address).ok()?;
         let token = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
         let body = body.map(Value::to_string).unwrap_or_default();
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{token}\
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{headers}{token}\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
@@ -184,4 +196,42 @@ async fn on_postgres() {
         ("TEMPRO_DATABASE_URL", &database.app_url),
         ("TEMPRO_MIGRATION_DATABASE_URL", &database.admin_url),
     ]);
+}
+
+/// Cancels without a token: the cheapest write there is.
+fn write_as(server: &Server, forwarded_for: &str) -> u16 {
+    let path = "/v1/businesses/demo/booking/cancel";
+    let header = format!("X-Forwarded-For: {forwarded_for}\r\n");
+    let reply = server.try_send_with("POST", path, &header, None, None);
+    reply.expect("a response").0
+}
+
+const TWO_WRITES: [(&str, &str); 3] = [
+    ("TEMPRO_DATABASE_URL", "sqlite://data/tempro.db?mode=rwc"),
+    ("TEMPRO_RATE_LIMIT__WRITE_BURST", "2"),
+    ("TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE", "1"),
+];
+
+#[test]
+fn a_client_cannot_evade_the_limit_with_a_header() {
+    let server = Server::start(&TWO_WRITES);
+    assert_eq!(write_as(&server, "203.0.113.1"), 401);
+    assert_eq!(write_as(&server, "203.0.113.2"), 401);
+    assert_eq!(write_as(&server, "203.0.113.3"), 429);
+    // Reading and the probes go on.
+    server.send(("GET", ""), None, None, 200);
+    let ready = server.try_send("GET", "/readyz", None, None);
+    assert_eq!(ready.expect("a response").0, 200);
+}
+
+#[test]
+fn clients_behind_a_trusted_proxy_have_a_limit_each() {
+    let mut settings = TWO_WRITES.to_vec();
+    settings.push(("TEMPRO_TRUSTED_PROXIES", "127.0.0.1"));
+    let server = Server::start(&settings);
+    for client in ["203.0.113.1", "203.0.113.2"] {
+        assert_eq!(write_as(&server, client), 401);
+        assert_eq!(write_as(&server, &format!("198.51.100.9, {client}")), 401);
+        assert_eq!(write_as(&server, &format!("198.51.100.8, {client}")), 429);
+    }
 }

@@ -138,3 +138,10 @@ fn errors_describe_themselves() {
         assert_eq!(error.to_string(), message);
     }
 }
+
+#[test]
+fn a_verification_token_is_only_shown_on_purpose() {
+    let token = VerificationToken::new("proof-123".to_owned());
+    assert_eq!(token.expose(), "proof-123");
+    assert_eq!(format!("{token:?}"), "VerificationToken(redacted)");
+}

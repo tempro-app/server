@@ -21,8 +21,13 @@ info:
     programs; `message` is meant for developers and may change. Each response
     lists the codes it can carry in `x-error-codes`.
 
-    **Not included yet:** there is no rate limiting per client address. Put a
-    proxy that provides it in front before exposing a server to the internet.
+    **Limits.** Under `/v1/businesses/` each client address has an allowance
+    for reading and another one for booking and changing bookings. Beyond it
+    the answer is `429` with `Retry-After`; an IPv6 /64 counts as one address.
+
+    **Verification.** A server may require proof of a person to create a
+    booking: a Cloudflare Turnstile token in `turnstile_token`, obtained with
+    the action `booking`.
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -112,6 +117,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           description: The server failed. Nothing internal is revealed.
           x-error-codes: [internal_error]
@@ -184,6 +199,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           description: The server failed. Nothing internal is revealed.
           x-error-codes: [internal_error]
@@ -210,7 +235,10 @@ paths:
         A repeated request with the same `Idempotency-Key` and the same
         content returns the first booking as it was made, with
         `manage_token: null`, for 24 hours, even when the start has passed or
-        the service has changed since.
+        the service has changed since. It needs no new `turnstile_token`.
+
+        A `turnstile_token` is good for one request, also when the answer is
+        an error: get another one before trying something else.
       tags: [booking]
       parameters:
         - $ref: "#/components/parameters/Slug"
@@ -247,6 +275,16 @@ paths:
         "400":
           description: The body is not JSON or the `Idempotency-Key` is not a UUID.
           x-error-codes: [malformed_json, invalid_idempotency_key]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: |
+            This server verifies bookings, and the `turnstile_token` is
+            missing, invalid, expired, already used, or was obtained on another
+            site or for another action. Nothing was booked.
+          x-error-codes: [verification_failed]
           content:
             application/json:
               schema:
@@ -291,6 +329,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           description: The server failed. After `outcome_unknown` the change may have been saved; repeat it only with the same `Idempotency-Key`.
           x-error-codes: [outcome_unknown, internal_error]
@@ -299,8 +347,14 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "503":
-          description: The server or its database is busy. Try again.
-          x-error-codes: [temporarily_unavailable]
+          description: |
+            The server or its database is busy, or the verification service
+            does not answer (`verification_unavailable`, with `Retry-After`).
+            Nothing was booked. Try again.
+          x-error-codes: [verification_unavailable, temporarily_unavailable]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
           content:
             application/json:
               schema:
@@ -345,6 +399,16 @@ paths:
         "404":
           description: The business does not exist.
           x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
           content:
             application/json:
               schema:
@@ -421,6 +485,16 @@ paths:
         "409":
           description: The business needs more notice than is left.
           x-error-codes: [notice_too_short]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
           content:
             application/json:
               schema:
@@ -534,6 +608,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           description: The server failed. After `outcome_unknown` the change may have been saved; repeat it only with the same `Idempotency-Key`.
           x-error-codes: [outcome_unknown, internal_error]
@@ -557,6 +641,10 @@ components:
         The `manage_token` of the booking. It opens one booking of one
         business and expires 7 days after the appointment ends. Never put it
         in a URL that reaches a server.
+  headers:
+    RetryAfter:
+      description: Whole seconds to wait before trying again, at least 1.
+      schema: { type: integer, minimum: 1 }
   parameters:
     Slug:
       name: slug
@@ -593,6 +681,7 @@ components:
                 - service_not_found
                 - staff_not_found
                 - invalid_manage_token
+                - verification_failed
                 - malformed_json
                 - invalid_idempotency_key
                 - unsupported_media_type
@@ -607,6 +696,8 @@ components:
                 - too_many_active_bookings
                 - notice_too_short
                 - booking_cancelled
+                - rate_limited
+                - verification_unavailable
                 - temporarily_unavailable
                 - outcome_unknown
                 - internal_error
@@ -720,6 +811,13 @@ components:
                 International number with `+` and country code, 8 to 15
                 digits. Spaces, dashes and parentheses are ignored.
             email: { type: [string, "null"], format: email }
+        turnstile_token:
+          type: [string, "null"]
+          maxLength: 2048
+          description: |
+            The token of a completed Cloudflare Turnstile challenge. Required
+            where the server verifies bookings, ignored elsewhere. It does not
+            take part in the comparison of repeated requests.
     Reschedule:
       type: object
       required: [start]

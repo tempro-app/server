@@ -10,7 +10,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 use common::support::{Store, postgres, sqlite};
-use common::{Api, OTHER_PHONE, PHONE};
+use common::{Api, FakeVerifier, OTHER_PHONE, PHONE, router_protected, unlimited};
 use serde_json::json;
 use tempro_api::BusinessStore;
 use tracing_subscriber::filter::LevelFilter;
@@ -54,7 +54,18 @@ async fn exercise<S: Store + BusinessStore>(store: S) -> Vec<String> {
     api.book(&wrong).await;
     let guess = "f".repeat(64);
     api.view(&guess).await;
+
+    let verifier = Arc::new(FakeVerifier::default());
+    let mut guarded = api.clone();
+    (guarded.router, _) = router_protected(store, unlimited().with_verifier(verifier));
+    let mut body = api.booking("+34600777999", "2030-03-04T13:00:00Z");
+    for (proof, expected) in [("bad-pr00f", 403), ("good-pr00f", 201)] {
+        body["turnstile_token"] = json!(proof);
+        guarded.book(&body).await.ok(expected);
+    }
     vec![
+        "pr00f".to_owned(),
+        "600777999".to_owned(),
         token,
         guess,
         "600111222".to_owned(),
@@ -86,7 +97,7 @@ async fn logs_hold_no_token_and_no_personal_data() {
 
     let logs = String::from_utf8(capture.0.lock().expect("logs").clone()).expect("UTF-8");
     // The capture works: the API and the database driver are in it.
-    assert_eq!(logs.matches("booking created").count(), 2 * servers);
+    assert_eq!(logs.matches("booking created").count(), 3 * servers);
     assert!(logs.contains("sqlx"), "the driver logs are captured");
     for secret in secrets {
         let line = logs.lines().find(|line| line.contains(&secret));

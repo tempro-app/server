@@ -52,9 +52,10 @@ pub use manage_token::{MANAGE_TOKEN_GRACE, ManageToken, ManageTokenHash, manage_
 pub use ports::{
     AgendaReader, AppointmentView, BlockOutcome, BlockRequest, BlockStore, BookRequest,
     BookingDirectory, BookingStore, BusinessConfigStore, BusinessDirectory, Caller, CancelRequest,
-    CommandOutcome, ConflictingAppointment, EntryStatus, IDEMPOTENCY_TTL, IdempotencyRequest,
-    LoadedAgenda, Operation, PayloadHash, RescheduleRequest, StaffConfig, StaffRegistry,
-    StorageError, StorageHealth,
+    CommandOutcome, ConflictingAppointment, EntryStatus, HumanVerifier, IDEMPOTENCY_TTL,
+    IdempotencyRequest, LoadedAgenda, Operation, PayloadHash, RescheduleRequest, StaffConfig,
+    StaffRegistry, StorageError, StorageHealth, Verification, VerificationError,
+    VerificationFuture, VerificationToken,
 };
 pub use schedule::{DailyInterval, ScheduleError, WeeklySchedule};
 pub use system::{Clock, Entropy, EntropyError};

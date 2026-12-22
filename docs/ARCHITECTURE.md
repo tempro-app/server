@@ -6,7 +6,8 @@ Short overview of the server.
 > the availability engine, the configuration and customer value objects and
 > the ports; `tempro-storage` implements the storage ports for SQLite and
 > PostgreSQL (see [Persistence implementation notes](#persistence-implementation-notes));
-> `tempro-api` serves the [public booking API](#public-booking-api) over them.
+> `tempro-api` serves the [public booking API](#public-booking-api) over them;
+> `tempro-turnstile` verifies new bookings with Cloudflare.
 > The panel API, sign-in, the `Notifier` port, realtime, jobs and the `hub`,
 > `hub-client`, `identity`, `jobs` and `notify` crates are not implemented
 > yet. See the crate status table in the [README](../README.md).
@@ -38,6 +39,7 @@ replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
              +-------------------- adapters --------------------+
   HTTP ----> | api (axum)        storage (sqlx)     notify       |
   CLI  ----> | bin/tempro        hub-client         jobs         |
+             | turnstile (hyper)                                 |
              +-----------------------+--------------------------+
                                      | depends on
                                      v
@@ -47,7 +49,7 @@ replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
 - `tempro-core` has **no** IO, async runtime, HTTP or database dependency.
   It defines value objects (`TimeRange`, `WeeklySchedule`, ...), domain
   services (availability) and **ports** (traits) such as `BookingStore`,
-  `Notifier`, `Clock`.
+  `HumanVerifier`, `Notifier`, `Clock`.
 - Adapters implement ports and depend on core, never the other way around.
 - All time logic uses `jiff`: civil times in the business time zone are
   converted to absolute instants with explicit DST handling.
@@ -199,17 +201,60 @@ A customer without an account sees a business, books with a name and a phone,
 and manages the booking with a secret token. The endpoints, their fields and
 every error code are in [`api/openapi.yaml`](../api/openapi.yaml).
 
-> **Not ready for public exposure.** There is no rate limiting per client
-> address. Until it exists, a server reachable from the internet needs a
-> proxy that provides it: anyone could otherwise fill an agenda using many
-> phone numbers. The limit of bookings per phone does not prevent that, and
-> phones are not verified.
+> Phones are not verified, so the limit of bookings per phone does not stop
+> someone from filling an agenda with many numbers. The two protections below
+> make that slow and expensive: configure both before a real business is
+> reachable from the internet.
 
 **Layers.** `tempro-core` holds the value objects (`Slug`, `PhoneNumber`,
 `CustomerName`, `ManageToken`, ...), the policies and the ports. The handlers
 of `tempro-api` only translate HTTP; the use cases (`business/flow.rs`) are
 generic over the ports, and the clock and the randomness are injected (`Clock`,
 `Entropy`), so every test is deterministic.
+
+**Client address.** `client.rs` starts from the peer of the TCP connection.
+Only when that is a trusted proxy (`TEMPRO_TRUSTED_PROXIES`, empty by default)
+does it walk `X-Forwarded-For` from right to left, all header lines together,
+over trusted addresses to the first other one. A malformed entry ends the walk
+at the last valid address. The leftmost value is never trusted for being
+leftmost: the client writes it. A range that trusts every address is refused.
+When the peer is unknown (a wiring mistake) all requests share one counter and
+an error is logged once; the limit never turns itself off.
+
+**Rate limit.** A middleware of the `/v1/businesses/` routes, before the body
+is read and before the store is used. Reads and writes have a GCRA counter
+each (`governor`) per IPv4 address or IPv6 /64. Counters that are full again
+are dropped every 10 seconds; beyond 100,000 clients new requests fall into
+4,096 shared counters, so memory is bounded and nobody goes unlimited. The
+counters are local to the process: a restart or a blue/green switch resets
+them, and with several replicas the effective limit is multiplied. A shared
+store would be needed to change that. Defaults allow for shared addresses
+(shop Wi-Fi, mobile CGNAT): 60 reads then 120 per minute, 10 writes then 10
+per minute.
+
+**Human verification.** `HumanVerifier` is a port of `tempro-core`;
+`tempro-turnstile` implements it with Cloudflare Turnstile, and without a
+secret key there is no verifier. Only creating a booking asks for it, in this
+order: validate the request, resolve the slug, look for a replay, verify,
+book. Tokens are good for one use, so:
+
+- a genuine retry replays before anything is verified, without a new token;
+- identical simultaneous requests send Cloudflare the same `idempotency_key`,
+  derived from the business, the `Idempotency-Key` and the token, so none of
+  them counts as a second use. The business takes part so that one token
+  cannot serve several;
+- when the verification of a keyed request fails, the replay is looked up once
+  more: its twin may have finished meanwhile.
+
+The token is not part of the payload hash. It is refused (`403`) when it is
+missing, invalid, expired, spent, from another hostname (if hostnames are
+configured) or from an action other than `booking`; an absent action passes,
+because the test keys send none. When Cloudflare does not answer, or complains
+about our secret or request, bookings fail closed with `503`; the latter is
+logged as an error. Limits: 3 s to connect, 5 s in total, one repetition, no
+redirects, replies up to 16 KiB. The adapter uses `hyper` with `rustls`, `ring`
+and the root certificates of the system, like `sqlx`. The booking page, the
+site key and the Content-Security-Policy of the widget do not exist yet.
 
 **From slug to tenant.** `business_slugs` holds only a public slug and a
 tenant id. It is the one table without row-level security, because it is read
@@ -250,7 +295,7 @@ ascending order; bookings never take the first one.
 
 **Repeated requests.** The payload hash covers the normalized request, so
 another spelling of the same phone or instant is the same request. A replay is
-looked up before anything is validated: it works after the slot has passed or
+looked up before the start or the service is checked: it works after the slot has passed or
 the service is gone. It never resends the token (`manage_token: null`), so a
 client that loses the first response cannot manage that booking online. When
 the database is lost during the `COMMIT`, nobody knows whether the change was
