@@ -100,11 +100,13 @@ export function createApi(slug) {
 
 /** Not `crypto.randomUUID`: it is missing on plain HTTP, as inside a shop. */
 export const uuid = () =>
-  '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (digit) => {
+  'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => {
     const [random = 0] = crypto.getRandomValues(new Uint8Array(1));
-    // Two bits of the 8 are fixed, and the 4 is not replaced.
-    return (Number(digit) ^ (random & (15 >> (Number(digit) / 4)))).toString(16);
+    return (random % 16).toString(16);
   });
+
+/** The server forgets a key after 24 hours. */
+const KEY_MS = 23 * 3_600_000;
 
 /**
  * The `Idempotency-Key` of a write: the same one while its content is the
@@ -113,7 +115,7 @@ export const uuid = () =>
  * @param {string} name
  */
 export function createAttempt(name) {
-  /** @type {{ what: any, key: string, unsure: boolean } | null} */
+  /** @type {{ what: any, key: string, at: number, unsure: boolean } | null} */
   let last = null;
   /** @param {(storage: Storage) => string | null | void} use */
   const stored = (use) => {
@@ -134,12 +136,18 @@ export function createAttempt(name) {
     stored((s) => s.setItem(name, JSON.stringify(next)));
     return next.key;
   }
+  /** Also without a valid time, or with one to come. */
+  const old = () => !(Math.abs(Date.now() - (last?.at ?? 0)) < KEY_MS);
   return {
-    /** @param {unknown} what */
+    old,
+    /**
+     * A key in doubt is never replaced in silence: ask `old` first.
+     * @param {unknown} what
+     */
     key: (what) =>
-      last?.key && JSON.stringify(last.what) === JSON.stringify(what)
+      last?.key && (last.unsure || !old()) && JSON.stringify(last.what) === JSON.stringify(what)
         ? last.key
-        : save({ what, key: uuid(), unsure: false }),
+        : save({ what, key: uuid(), at: Date.now(), unsure: false }),
     exists: () => last !== null,
     /** The content that may have been carried out, if any. */
     unsure: () => (last?.unsure ? last.what : null),

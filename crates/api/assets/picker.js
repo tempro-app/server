@@ -214,6 +214,13 @@ export function createPicker(data, api, format, chosen) {
     });
   }
 
+  /** @param {number} index */
+  function turnTo(index) {
+    choose(null);
+    showWeek(index);
+    announce($('week').textContent ?? '');
+  }
+
   later.addEventListener('click', () => {
     if (isDisabled(later)) return;
     void run(async (signal) => {
@@ -224,9 +231,7 @@ export function createPicker(data, api, format, chosen) {
         announce(text.no_more);
         return;
       }
-      choose(null);
-      showWeek(index);
-      announce($('week').textContent ?? '');
+      turnTo(index);
     });
   });
 
@@ -240,9 +245,7 @@ export function createPicker(data, api, format, chosen) {
       controller.abort();
       root.setAttribute('aria-busy', 'false');
       tell(note, null);
-      choose(null);
-      showWeek(index);
-      announce($('week').textContent ?? '');
+      turnTo(index);
       return;
     }
   });

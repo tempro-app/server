@@ -11,20 +11,19 @@ import { calendarFile, duration } from './format.js';
  */
 export function showBooking(list, booking, { text, time_zone }, format) {
   const { service, staff, customer } = booking;
-  /** @type {[string, (string | null)[]][]} */
+  /** @type {[string, ...(string | null)[]][]} */
   const facts = [
-    [text.when, [format.moment(booking.start), zoneNote(text, time_zone, format)]],
-    [text.what, [`${service.name}, ${duration(service.duration_minutes)}`]],
-    [text.who, [staff.name]],
-    [text.price, [format.money(service.price)]],
-    [text.contact, [customer.name, customer.phone, customer.email]],
+    [text.when, format.moment(booking.start), zoneNote(text, time_zone, format)],
+    [text.what, `${service.name}, ${duration(service.duration_minutes)}`],
+    [text.who, staff.name],
+    [text.price, format.money(service.price)],
+    [text.contact, customer.name, customer.phone, customer.email],
   ];
   list.replaceChildren(
     ...facts
-      .map(([name, lines]) => ({ name, lines: lines.filter((line) => line !== null) }))
-      .filter(({ lines }) => lines.length)
-      .map(({ name, lines }) =>
-        el('div', {}, el('dt', {}, name), ...lines.map((line) => el('dd', {}, line))),
+      .filter(([, first]) => first)
+      .map(([name, ...lines]) =>
+        el('div', {}, el('dt', {}, name), ...lines.map((line) => (line ? el('dd', {}, line) : ''))),
       ),
   );
 }

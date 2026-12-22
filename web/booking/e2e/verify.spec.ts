@@ -124,6 +124,13 @@ test('a try that may have booked is repeated even without a token', async ({ pag
   await confirm(page);
   await expect(page.getByRole('alert')).toContainText('No connection');
   await expect(page.locator('#widget-note')).toContainText('did not work');
+  // Another one needs a token: it is not sent, and the doubt stays.
+  await page.locator('#name').fill('Other');
+  await confirm(page);
+  await expect(page.getByRole('alert')).toContainText('Ana María López, +34600111222');
+  await page.getByRole('button', { name: 'Book this one anyway' }).click();
+  await expect(page.getByRole('alert')).toContainText('could not check');
+  await page.locator('#name').fill('Ana María López');
   await confirm(page);
   await expect(page.getByRole('heading', { name: 'You are booked' })).toBeVisible();
   expect(sent).toEqual(['token-1', null]);

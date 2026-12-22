@@ -17,7 +17,7 @@ export function createFormat(locale, timeZone) {
   /** @param {Intl.DateTimeFormatOptions} options */
   const inZone = (options) => new Intl.DateTimeFormat(locale, { timeZone, ...options });
   /** @param {Intl.DateTimeFormatOptions} options */
-  const civil = (options) => new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...options });
+  const civil = (options) => inZone({ ...options, timeZone: 'UTC' });
   /** @type {Intl.DateTimeFormatOptions} */
   const long = { weekday: 'long', day: 'numeric', month: 'long' };
   const time = inZone({ hour: 'numeric', minute: '2-digit' });
@@ -40,20 +40,8 @@ export function createFormat(locale, timeZone) {
     weekday: (day) => weekday.format(noon(day)),
     /** @param {string} from @param {string} to */
     range: (from, to) => range.formatRange(noon(from), noon(to)),
-    /** Today at the business. @param {Date} now */
-    today: (now) => {
-      const parts = new Intl.DateTimeFormat('en', {
-        timeZone,
-        calendar: 'iso8601',
-        numberingSystem: 'latn',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).formatToParts(now);
-      /** @param {string} type */
-      const part = (type) => parts.find((p) => p.type === type)?.value ?? '';
-      return `${part('year')}-${part('month')}-${part('day')}`;
-    },
+    /** Today at the business: Swedish dates are `YYYY-MM-DD`. @param {Date} now */
+    today: (now) => now.toLocaleDateString('sv', { timeZone }),
     /** Whether a clock on this device shows another time. @param {Date} now */
     differsFrom: (/** @type {string | undefined} */ device, now = new Date()) => {
       /** @param {string | undefined} zone @param {number} at */

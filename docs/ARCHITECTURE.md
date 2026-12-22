@@ -348,8 +348,10 @@ email are kept there without expiry. "Forget my details" removes everything.
 while the content is the same; `sessionStorage` holds it with the content, so
 with the customer's details, until it succeeds or is forgotten. If the result is
 unknown and the customer confirms something else, the page first offers to
-check the earlier booking, by repeating it with its key, or to book anyway. When
-the answer with the token was lost, the page says that the booking exists but
+check the earlier booking, by repeating it with its key, or to book anyway. A
+key older than 23 hours is not repeated, because the server forgets it after 24:
+then the page sends the customer to the business instead of checking. When the
+answer with the token was lost, the page says that the booking exists but
 has no link.
 
 **Moving.** Availability counts the booking being moved as busy, so times that

@@ -44,11 +44,10 @@ const steps = createSteps(
     step === 'service' ||
     (step === 'done' ? booked !== null : service !== null && (step !== 'details' || start !== null)),
   (step) => {
-    if (step === 'service') showUpcoming();
     if (step !== 'time') picker.stop();
     else openPicker();
     if (step === 'details') void verifier?.start();
-    $('upcoming').hidden = step !== 'service' || !$('upcoming-list').childElementCount;
+    showUpcoming();
     showStored();
     summarize();
   },
@@ -151,6 +150,7 @@ function busy(on) {
   disable(confirm, on);
   $('form').setAttribute('aria-busy', String(on));
   if (on) announce(text.sending);
+  showStored();
 }
 
 /** @param {number} seconds */
@@ -164,6 +164,11 @@ function hold(seconds) {
 
 $('form').addEventListener('submit', (event) => {
   event.preventDefault();
+  submit();
+});
+
+/** @param {boolean} anyway whatever became of an earlier booking */
+function submit(anyway = false) {
   // The history can bring back the form without a start.
   if (sending || isDisabled(confirm) || !service || !start) return;
   const customer = validated();
@@ -175,32 +180,48 @@ $('form').addEventListener('submit', (event) => {
     customer: { ...customer, email: customer.email || null },
   };
   const earlier = attempt.unsure();
-  if (!earlier || JSON.stringify(earlier) === JSON.stringify(what)) return void send(what);
+  const same = !attempt.old() && JSON.stringify(earlier) === JSON.stringify(what);
+  if (anyway || !earlier || same) void send(what, anyway);
+  else ask(earlier);
+}
+
+/** What to do about a booking that may exist. @param {Wanted} earlier */
+function ask(earlier) {
+  const old = attempt.old();
+  const check = button(text.unsure_check, 'button', () => {
+    if (attempt.old()) ask(earlier);
+    else void send(earlier, false, true);
+  });
   alertUser(
-    fill(text.unsure, { when: format.moment(earlier.start) }),
-    button(text.unsure_check, 'button', () => void send(earlier, true)),
-    button(text.unsure_anyway, 'button', () => {
-      attempt.done();
-      confirm.click();
+    fill(old ? text.unsure_old : text.unsure, {
+      when: format.moment(earlier.start),
+      details: Object.values(earlier.customer).filter(Boolean).join(', '),
     }),
+    ...(old ? [] : [check]),
+    button(text.unsure_anyway, 'button', () => submit(true)),
   );
-});
+}
 
 /**
  * @typedef {{ service_id: string, staff_id: string | null, start: string, customer: { name: string, phone: string, email: string | null } }} Wanted
  * @param {Wanted} what
+ * @param {boolean} anyway in the place of an earlier one in doubt
  * @param {boolean} checking whether it is an earlier one, not what the form says
  */
-async function send(what, checking = false) {
+async function send(what, anyway, checking = false) {
   if (sending || isDisabled(confirm)) return;
   alertUser(null);
   busy(true);
-  const key = attempt.key(what);
-  const unsure = attempt.unsure() !== null;
+  let unsure = attempt.unsure() !== null;
   try {
     const turnstile_token = verifier ? await verifier.take() : null;
     // The server repeats the answer to an earlier try before it verifies.
-    if (verifier && !turnstile_token && !unsure) throw new ApiError('verification_failed');
+    if (verifier && !turnstile_token && (anyway || !unsure)) throw new ApiError('verification_failed');
+    if (anyway) {
+      attempt.done();
+      unsure = false;
+    }
+    const key = attempt.key(what);
     // Also if the page is closed before the answer.
     attempt.doubt(true);
     const { booking, manage_token } = await api.book({ ...what, turnstile_token }, key);
@@ -216,7 +237,6 @@ async function send(what, checking = false) {
     else failed(error, what);
   } finally {
     busy(false);
-    showStored();
   }
   if (held) hold(held);
   held = 0;
@@ -258,10 +278,8 @@ function failed(error, what) {
       const link = next && manageUrl(data.slug, next.token);
       return alertUser(problem, ...(link ? [el('a', { href: link }, text.see_booking)] : []));
     }
-    case 'idempotency_key_reused':
-      attempt.done();
-      return alertUser(problem);
     default:
+      if (error.code === 'idempotency_key_reused') attempt.done();
       return alertUser(problem);
   }
 }
@@ -312,11 +330,14 @@ function showUpcoming() {
       );
     }),
   );
+  $('upcoming').hidden = steps.current !== 'service' || !$('upcoming-list').childElementCount;
 }
 
 function showStored() {
   const { bookings, customer } = store.read();
+  // The answer would bring back what is forgotten meanwhile.
   $('stored').hidden =
+    sending ||
     !(bookings.length || customer || attempt.exists()) || !['service', 'details'].includes(steps.current);
 }
 
@@ -333,9 +354,7 @@ async function checkUpcoming() {
       else return; // Not now: what is remembered stays.
     }
   }
-  if (steps.current !== 'service') return;
   showUpcoming();
-  $('upcoming').hidden = !$('upcoming-list').childElementCount;
   showStored();
 }
 
@@ -349,7 +368,7 @@ $('forget').addEventListener('click', () => {
   for (const node of [$('link'), $('alert')]) tell(node, null);
   for (const field of FIELDS) input(field).value = '';
   showPhoneHint();
-  $('upcoming').hidden = true;
+  showUpcoming();
   showStored();
   announce(text.saved_forgotten);
   $(`title-${steps.current}`).focus();

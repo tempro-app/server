@@ -67,6 +67,7 @@ const alert = (page: Page) => page.getByRole('alert');
 async function doubt(page: Page) {
   const start = await reachDetails(page, 'Quien esté disponible');
   await fillDetails(page);
+  await page.locator('#email').fill('ana@mail.example');
   await confirm(page);
   await expect(alert(page)).toContainText('No hay conexión');
   return start;
@@ -95,16 +96,77 @@ test('a booking that may exist is checked before another is made', async ({ page
 test('the new booking can be made anyway, as it is by then', async ({ page }) => {
   const sent = await answer(page, unsent);
   await doubt(page);
+  const phone = await page.locator('#phone').inputValue();
   await page.locator('#name').fill('Otra');
   await confirm(page);
   const anyway = page.getByRole('button', { name: 'Reservar esta de todos modos' });
   await expect(anyway).toBeVisible();
+  // The details it was sent with, not those of the form.
+  for (const detail of ['Ana María López', `+34${phone}`, 'ana@mail.example']) {
+    await expect(alert(page)).toContainText(detail);
+  }
   await expectAccessible(page);
   await page.locator('#name').fill('Otra Persona');
   await anyway.click();
   await expect(page.locator('#title-done')).toBeVisible();
   expect(sent.map(({ name }) => name)).toEqual(['Ana María López', 'Otra Persona']);
   expect(sent[1]?.key).not.toBe(sent[0]?.key);
+});
+
+test('a form with errors does not end the doubt', async ({ page }) => {
+  const sent = await answer(page, unsent);
+  await doubt(page);
+  await page.locator('#name').fill('Otra');
+  await confirm(page);
+  await page.locator('#name').fill('');
+  await page.getByRole('button', { name: 'Reservar esta de todos modos' }).click();
+  await expect(page.locator('#name')).toBeFocused();
+  await page.getByRole('button', { name: 'Confirmar esa cita' }).click();
+  await expect(page.locator('#title-done')).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]?.key).toBe(sent[0]?.key);
+});
+
+test('a booking the server no longer knows by its key is never repeated', async ({ page }) => {
+  await page.clock.install();
+  const sent = await answer(page, unsent);
+  await doubt(page);
+  await page.locator('#name').fill('Otra');
+  await confirm(page);
+  const check = page.getByRole('button', { name: 'Confirmar esa cita' });
+  await expect(check).toBeVisible();
+  // It gets old with the question on the screen.
+  await page.clock.fastForward('23:00:00');
+  await check.click();
+  await expect(alert(page)).toContainText('pregunta al negocio');
+  await expect(check).toBeHidden();
+  // The same content is no plain retry either.
+  await page.locator('#name').fill('Ana María López');
+  await confirm(page);
+  await expect(alert(page)).toContainText('pregunta al negocio');
+  await expect(check).toBeHidden();
+  expect(sent).toHaveLength(1);
+  await page.getByRole('button', { name: 'Reservar esta de todos modos' }).click();
+  await expect(page.locator('#title-done')).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]?.key).not.toBe(sent[0]?.key);
+});
+
+test('nothing can be forgotten while a booking is being sent', async ({ page }) => {
+  const { turn, release } = held(refuse(409, 'too_many_active_bookings'));
+  await answer(page, unsent, turn);
+  await doubt(page);
+  const forget = page.locator('#forget');
+  await expect(forget).toBeVisible();
+  await confirm(page);
+  await expect(forget).toBeHidden();
+  for (let i = 0; i < 3; i += 1) await page.goBack();
+  await expect(title(page)).toHaveText('Elige un servicio');
+  await expect(forget).toBeHidden();
+  release();
+  await expect(alert(page)).toContainText('máximo');
+  await expect(alert(page)).toBeFocused();
+  await expect(forget).toBeVisible();
 });
 
 test('only a definite refusal ends the doubt', async ({ page }) => {

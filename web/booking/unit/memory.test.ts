@@ -121,6 +121,25 @@ test('content that may have been carried out is known until that is settled', ()
   expect(createAttempt('x').exists()).toBe(false);
 });
 
+test('a key is too old before the server forgets it', () => {
+  const HOUR = 3_600_000;
+  vi.useFakeTimers({ now: NOW });
+  const attempt = createAttempt('x');
+  const key = attempt.key(1);
+  vi.setSystemTime(NOW + 22 * HOUR);
+  expect(attempt.old()).toBe(false);
+  expect(attempt.key(1)).toBe(key);
+  vi.setSystemTime(NOW + 23 * HOUR);
+  expect(createAttempt('x').old()).toBe(true);
+  expect(attempt.key(1)).not.toBe(key);
+  expect(attempt.old()).toBe(false);
+  for (const at of [undefined, null, 'x', NOW + 99 * HOUR]) {
+    sessionStorage.setItem('x', JSON.stringify({ what: 1, key, unsure: true, at }));
+    expect(createAttempt('x').old(), String(at)).toBe(true);
+  }
+  vi.useRealTimers();
+});
+
 test('identifiers are random UUIDs', () => {
   const ids = Array.from({ length: 100 }, uuid);
   expect(new Set(ids).size).toBe(100);
