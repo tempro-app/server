@@ -8,6 +8,7 @@
 //! Every connection has `foreign_keys = ON` and a busy timeout.
 
 mod business;
+mod jobs;
 
 use std::str::FromStr;
 use std::time::Duration;

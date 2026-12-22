@@ -7,6 +7,7 @@
 //! non-owner application role (a member of `tempro_app`).
 
 mod business;
+mod jobs;
 
 use std::sync::Arc;
 

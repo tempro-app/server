@@ -8,6 +8,7 @@ mod protection;
 mod serve;
 mod system;
 mod telemetry;
+mod worker;
 
 use std::io::Write as _;
 

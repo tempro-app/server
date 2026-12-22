@@ -29,7 +29,7 @@ pub(super) async fn an_idempotent_retry_returns_the_stored_response<S: Store>(st
     let id = stored.appointment.id;
     let mut cancel = f.cancel(id);
     cancel.idempotency = Some(idempotency(2, business_user(1), 8));
-    let cancelled = store.cancel(cancel).await.expect("cancel");
+    let cancelled = store.cancel(cancel.clone()).await.expect("cancel");
     assert!(!cancelled.replayed);
     let replay = store.cancel(cancel).await.expect("cancel retry");
     assert!(replay.replayed);

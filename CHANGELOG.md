@@ -30,6 +30,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Job queue in the database, run by the `worker` role: work stored in the
+  transaction of a booking command is not lost when the server restarts, and
+  is retried with backoff when it fails. No job exists yet, so the worker does
+  not read the database; there is nothing to configure.
+- Migrations PostgreSQL 0004 and SQLite 0003: the `jobs` table. They only add.
+  Reverting them deletes the jobs that did not run and the record of the
+  failed ones.
 - Booking page at `/b/{slug}`, in the `api` role: a customer books from a phone
   with a name and a phone number, and views, moves or cancels the booking with
   a private link (`/b/{slug}/booking#<token>`). Spanish and English, light and

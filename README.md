@@ -20,12 +20,13 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments, the availability engine (slot listing, single-start validation, "any professional", booking policies), business configuration, customer details and manage tokens. The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
 | `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The same role serves the booking page (`/b/{slug}`) that uses it. The panel API is planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
-| `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency) with embedded, reversible migrations. |
+| `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency, job queue) with embedded, reversible migrations. |
 | `crates/turnstile` | working | Cloudflare Turnstile adapter of the human verification port. |
 | `crates/identity` | planned | Token verification; OIDC issuance on the hub. |
 | `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
-| `crates/notify`, `crates/jobs` | planned | Notifications and the database-backed job queue. |
-| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `--version`. The `api` role serves the public booking API; the `realtime`, `worker` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
+| `crates/jobs` | working | Worker of the database-backed job queue: at-least-once delivery, retries with backoff, leases that survive a crash. No kind of job exists yet. |
+| `crates/notify` | planned | Notifications. |
+| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `--version`. The `api` role serves the public booking API; the `worker` role runs the job queue, which has nothing to do yet; the `realtime` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
 | `web/booking` | working | Browser and unit tests of the booking page. Its templates, scripts and styles are in `crates/api`, embedded in the binary without a build step. |
 | `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
 | `api/openapi.yaml` | working | HTTP contract of the endpoints above. |

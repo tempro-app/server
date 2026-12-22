@@ -16,8 +16,9 @@ use std::time::Duration;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, Executor, Row, SqliteConnection};
-use support::{Fixture, at, fixture, sqlite};
-use tempro_core::{BookingStore, StaffRegistry, StorageError, StorageHealth, TenantId};
+use support::jobs::{claim, job};
+use support::{Fixture, at, fixture, mins, now, sqlite};
+use tempro_core::{BookingStore, JobQueue, StaffRegistry, StorageError, StorageHealth, TenantId};
 use tempro_storage::{BUSY_TIMEOUT, SqliteStore};
 use uuid::Uuid;
 
@@ -339,4 +340,48 @@ async fn reads_do_not_wait_for_the_writer() {
     .expect("agenda");
     assert!(loaded.appointments.is_empty());
     writer.execute("ROLLBACK").await.expect("release");
+}
+
+// ------------------------------------------------------------ the job queue
+
+#[tokio::test]
+async fn an_idle_poll_does_not_need_the_write_lock() {
+    let env = sqlite().await;
+    let f = fixture(&env.store, 0).await;
+    let later = job(now() + mins(1));
+    env.store
+        .enqueue(f.tenant, vec![later])
+        .await
+        .expect("enqueue");
+    let mut writer = env.store.pool().acquire().await.expect("connection");
+    writer.execute("BEGIN IMMEDIATE").await.expect("write lock");
+
+    let polling = env.store.claim(claim(5));
+    let idle = tokio::time::timeout(Duration::from_secs(5), polling)
+        .await
+        .expect("does not wait for the writer")
+        .expect("claim");
+    assert!(idle.jobs.is_empty());
+
+    writer.execute("ROLLBACK").await.expect("release");
+}
+
+#[tokio::test]
+async fn the_index_serves_the_claim_query() {
+    let env = sqlite().await;
+    let plan: Vec<String> = sqlx::query(
+        "EXPLAIN QUERY PLAN SELECT id FROM jobs WHERE failed_at IS NULL AND run_at <= 1 \
+           AND (locked_until IS NULL OR locked_until <= 1) \
+           AND kind IN (SELECT value FROM json_each('[\"test.greet\"]')) \
+         ORDER BY run_at, id LIMIT 5",
+    )
+    .fetch_all(env.store.pool())
+    .await
+    .expect("plan")
+    .iter()
+    .map(|row| row.get::<String, _>("detail"))
+    .collect();
+    let plan = plan.join("\n");
+    assert!(plan.contains("jobs_due_idx (run_at<?)"), "{plan}");
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
 }

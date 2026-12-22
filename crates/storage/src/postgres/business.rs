@@ -14,7 +14,7 @@ use crate::error::{FOREIGN_KEY_VIOLATION, backend, db, sqlstate};
 use crate::session::{EntryRow, KeyClaim, StoredKey};
 
 /// A write whose foreign keys must exist.
-fn known(result: Result<PgQueryResult, sqlx::Error>) -> Result<(), StorageError> {
+pub(super) fn known(result: Result<PgQueryResult, sqlx::Error>) -> Result<(), StorageError> {
     match result {
         Ok(_) => Ok(()),
         Err(e) if sqlstate(&e).as_deref() == Some(FOREIGN_KEY_VIOLATION) => {

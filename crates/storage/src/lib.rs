@@ -19,6 +19,7 @@ mod backend;
 mod business_session;
 mod engine;
 mod error;
+mod job_session;
 mod migrations;
 mod postgres;
 mod session;

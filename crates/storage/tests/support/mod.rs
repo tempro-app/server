@@ -16,6 +16,7 @@
 )]
 
 pub mod business;
+pub mod jobs;
 pub mod proxy;
 
 use std::path::PathBuf;
@@ -31,8 +32,8 @@ use tempro_core::{
     AgendaReader, AppointmentId, BlockStore, BookRequest, BookingDirectory, BookingId,
     BookingPolicy, BookingStore, BufferPolicy, BusinessCalendar, BusinessConfigStore,
     BusinessDirectory, Caller, CancelRequest, DailyInterval, IdempotencyKey, IdempotencyRequest,
-    PayloadHash, RescheduleRequest, ServiceTiming, StaffConfig, StaffId, StaffRegistry, TenantId,
-    TimeRange, UserId, WeeklySchedule,
+    JobQueue, PayloadHash, RescheduleRequest, ServiceTiming, StaffConfig, StaffId, StaffRegistry,
+    TenantId, TimeRange, UserId, WeeklySchedule,
 };
 use tempro_storage::{PostgresStore, SqliteStore, migrate_postgres};
 use uuid::Uuid;
@@ -46,7 +47,9 @@ pub trait Store:
     + BusinessDirectory
     + BusinessConfigStore
     + BookingDirectory
+    + JobQueue
     + Probe
+    + jobs::JobProbe
     + Clone
     + Send
     + Sync
@@ -62,7 +65,9 @@ impl<T> Store for T where
         + BusinessDirectory
         + BusinessConfigStore
         + BookingDirectory
+        + JobQueue
         + Probe
+        + jobs::JobProbe
         + Clone
         + Send
         + Sync
@@ -223,6 +228,7 @@ impl Fixture {
             candidates: who.iter().map(|&i| self.staff[i].clone()).collect(),
             record: None,
             idempotency: None,
+            jobs: Vec::new(),
         }
     }
 
@@ -233,6 +239,7 @@ impl Fixture {
             now: now(),
             customer_policy: None,
             idempotency: None,
+            jobs: Vec::new(),
         }
     }
 
@@ -252,6 +259,7 @@ impl Fixture {
             start,
             customer_policy: None,
             idempotency: None,
+            jobs: Vec::new(),
         }
     }
 

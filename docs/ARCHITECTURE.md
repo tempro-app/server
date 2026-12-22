@@ -8,10 +8,11 @@ Short overview of the server.
 > PostgreSQL (see [Persistence implementation notes](#persistence-implementation-notes));
 > `tempro-api` serves the [public booking API](#public-booking-api) and the
 > [booking page](#booking-page) over them;
-> `tempro-turnstile` verifies new bookings with Cloudflare.
-> The panel API, sign-in, the `Notifier` port, realtime, jobs and the `hub`,
-> `hub-client`, `identity`, `jobs` and `notify` crates are not implemented
-> yet. See the crate status table in the [README](../README.md).
+> `tempro-turnstile` verifies new bookings with Cloudflare;
+> `tempro-jobs` runs the [job queue](#job-queue), for which no kind of job
+> exists yet.
+> The panel API, sign-in, the `Notifier` port, realtime and the `hub`,
+> `hub-client`, `identity` and `notify` crates are not implemented yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
 
@@ -50,7 +51,7 @@ replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
 - `tempro-core` has **no** IO, async runtime, HTTP or database dependency.
   It defines value objects (`TimeRange`, `WeeklySchedule`, ...), domain
   services (availability) and **ports** (traits) such as `BookingStore`,
-  `HumanVerifier`, `Notifier`, `Clock`.
+  `JobQueue`, `HumanVerifier`, `Notifier`, `Clock`.
 - Adapters implement ports and depend on core, never the other way around.
 - All time logic uses `jiff`: civil times in the business time zone are
   converted to absolute instants with explicit DST handling.
@@ -361,6 +362,85 @@ overlap it are not offered.
 inline, no framing. `challenges.cloudflare.com` is allowed for scripts and
 frames only with the Turnstile keys. Pages are `no-store`; those that manage a
 booking are also `noindex`.
+
+## Job queue
+
+Work that must happen after a command, such as an email, is a row of `jobs`
+written in the transaction of that command. It exists if and only if the
+command does, and a restart does not lose it. The `worker` role runs it. There
+is no other service to operate, on SQLite or on PostgreSQL.
+
+**Status.** The queue and the worker are complete, but no kind of job has a
+handler and the API stores none. Without handlers the worker logs it once and
+never reads the database.
+
+**Pieces.** `tempro-core` has the values (`NewJob`, `JobKind`, `JobPayload`),
+the retry policy (a pure function) and the port `JobQueue`; `tempro-storage`
+implements it; `tempro-jobs` has the worker, over the port only.
+`BookRequest`, `RescheduleRequest` and `CancelRequest` carry the `jobs` to
+store. A command that fails or replays stores none, nor does cancelling an
+appointment that was already cancelled.
+
+**Payloads** hold identifiers only, never a name, a phone, an email or a
+token. `JobPayload::of_ids` is the only way to make a new one, `Debug` redacts
+it and logs never show it. Handlers read the current rows. Error codes are
+constants of the source, so `last_error` has no personal data either.
+
+**Life of a job**
+
+| Step | Effect on the row |
+|---|---|
+| Claim | Due (`run_at`), not failed, not held: `attempts + 1` and `locked_until`, ordered by `run_at` and `id`, committed before the handler runs |
+| Done | Deleted |
+| Failed, attempts left | `run_at` moves (exponential backoff with a cap and jitter), the lease is freed |
+| Failed for good, or last attempt | `failed_at` and `last_error`; the row stays |
+| No answer | Claimed again when the lease ends; if that was the last attempt, marked as failed with `lease_expired` |
+
+**Guarantees**
+
+- *At least once.* A handler may run again after it did its work, if the
+  process stops or the database is lost before the row is deleted. Handlers
+  pass the job id, the same in every attempt, as the idempotency key.
+- *One holder.* The result of an attempt is accepted only with its id and its
+  attempt number. A worker that lost its lease is told so and changes nothing.
+- *No endless loop.* An attempt counts when it is claimed, so a job that kills
+  the process is given up after its last attempt.
+- *Blue/green.* A worker claims only the kinds it has handlers for, so the old
+  version never takes, or fails, a kind that only the new one knows.
+
+**The worker** claims only as many jobs as it can start. Each handler has a
+time limit shorter than the lease by at least 10 seconds, checked when the
+settings are built; it is stopped when it takes longer. Errors of the storage
+are logged and waited out. If the result of a job cannot be stored, it insists
+until the lease ends. Defaults: a poll every 2 seconds, 4 jobs at a time, 1
+minute per attempt, leases of 2 minutes, retries from 30 seconds to 1 hour.
+
+**Shutdown.** The first signal stops claiming at once; running jobs may go on
+for the drain delay plus the timeout of the server, and are then dropped until
+their lease ends. A second signal drops them immediately.
+
+**PostgreSQL.** `FOR UPDATE SKIP LOCKED`. The worker serves every tenant, so
+besides the tenant policy `jobs` has policies to select, update and delete
+that apply while `app.job_worker` is `on`, set with `set_config(..., true)`
+by the operations of the worker only. It opens no other table and cannot
+insert. With neither setting no row is visible. The application role can
+update the columns of the progress, not the kind, the payload or the tenant.
+
+**SQLite.** `BEGIN IMMEDIATE`, after a read that finds something due: an idle
+worker never takes the write lock.
+
+**Limits**
+
+- The shipped binary is built with `panic = "abort"`: a handler that panics
+  ends the whole process, API included when it shares it. The job runs again
+  after its lease and is given up after its last attempt. Only in builds that
+  unwind does the worker contain the panic and retry with backoff.
+- A job whose process died waits for its lease (2 minutes), and jobs dropped
+  at a shutdown too.
+- Leases compare the clocks of the workers; keep them synchronized.
+- There is no order between jobs, no priority and no notification: a job
+  waits up to one poll interval.
+- Failed jobs are never deleted, and are only visible in the logs and with SQL.
 
 ## Persistence decisions
 

@@ -235,3 +235,22 @@ fn clients_behind_a_trusted_proxy_have_a_limit_each() {
         assert_eq!(write_as(&server, &format!("198.51.100.8, {client}")), 429);
     }
 }
+
+/// No kind of job has a handler yet: an idle worker must cost nothing.
+#[test]
+fn the_worker_role_leaves_the_database_alone_without_handlers() {
+    let database = [("TEMPRO_DATABASE_URL", "sqlite://data/tempro.db?mode=rwc")];
+    let server = Server::start(&database);
+    // More than one poll interval.
+    std::thread::sleep(Duration::from_secs(3));
+    let logs = server.logs();
+    let lines = |text: &str| logs.lines().filter(|line| line.contains(text)).count();
+    assert_eq!(lines("the job queue is not polled"), 1, "{logs}");
+    assert_eq!(lines("FROM jobs") + lines("UPDATE jobs"), 0, "{logs}");
+    // The other roles still say so.
+    let missing = "role selected but not implemented yet";
+    assert_eq!(lines(missing), 2, "{logs}");
+    for line in logs.lines().filter(|line| line.contains(missing)) {
+        assert!(!line.contains("worker"), "{line}");
+    }
+}

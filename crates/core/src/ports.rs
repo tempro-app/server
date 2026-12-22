@@ -31,6 +31,7 @@
 //! the same lock and bumps the version, so changes and bookings race safely.
 
 mod business;
+mod jobs;
 mod verification;
 
 use core::future::Future;
@@ -41,10 +42,12 @@ use crate::appointment::Appointment;
 use crate::availability::{BusinessCalendar, ProfessionalAgenda, Rejection, ServiceTiming};
 use crate::booking::{BookingRecord, CustomerPolicy};
 use crate::ids::{AppointmentId, BlockId, BookingId, IdempotencyKey, StaffId, TenantId, UserId};
+use crate::job::NewJob;
 use crate::schedule::WeeklySchedule;
 use crate::time_range::TimeRange;
 
 pub use business::{BookingDirectory, BusinessConfigStore, BusinessDirectory, StorageHealth};
+pub use jobs::{ClaimRequest, ClaimedJobs, JobQueue, Settlement};
 pub use verification::{
     HumanVerifier, Verification, VerificationError, VerificationFuture, VerificationToken,
 };
@@ -214,6 +217,9 @@ pub struct BookRequest {
     pub record: Option<BookingRecord>,
     /// Idempotency key of the command, if the client sent one.
     pub idempotency: Option<IdempotencyRequest>,
+    /// Jobs to store in the same transaction. A command that fails or replays
+    /// stores none.
+    pub jobs: Vec<NewJob>,
 }
 
 /// Moves an active appointment to a new start, keeping its duration and
@@ -239,11 +245,13 @@ pub struct RescheduleRequest {
     pub customer_policy: Option<CustomerPolicy>,
     /// Idempotency key of the command, if the client sent one.
     pub idempotency: Option<IdempotencyRequest>,
+    /// Jobs to store in the same transaction, as in [`BookRequest::jobs`].
+    pub jobs: Vec<NewJob>,
 }
 
 /// Cancels an appointment (`Active` to `Cancelled`); cancelling twice is not
 /// an error.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct CancelRequest {
     /// The tenant.
     pub tenant: TenantId,
@@ -257,6 +265,9 @@ pub struct CancelRequest {
     pub customer_policy: Option<CustomerPolicy>,
     /// Idempotency key of the command, if the client sent one.
     pub idempotency: Option<IdempotencyRequest>,
+    /// Jobs to store in the same transaction, as in [`BookRequest::jobs`]. An
+    /// appointment that was already cancelled stores none.
+    pub jobs: Vec<NewJob>,
 }
 
 /// Blocks `range` of a professional, merging overlapping blocks.

@@ -24,6 +24,7 @@ macro_rules! require_pg {
 }
 
 mod isolation;
+mod jobs;
 mod network;
 
 use std::time::Duration;

@@ -2315,6 +2315,7 @@ dependencies = [
  "sqlx",
  "tempro-api",
  "tempro-core",
+ "tempro-jobs",
  "tempro-storage",
  "tempro-turnstile",
  "tokio",
@@ -2375,6 +2376,17 @@ version = "0.1.0"
 [[package]]
 name = "tempro-jobs"
 version = "0.1.0"
+dependencies = [
+ "jiff",
+ "sqlx",
+ "tempro-core",
+ "tempro-storage",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
 
 [[package]]
 name = "tempro-notify"
