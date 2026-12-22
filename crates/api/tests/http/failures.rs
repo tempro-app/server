@@ -1,5 +1,6 @@
 //! Failures of the server, and an adapter that provokes a rare one.
 
+use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -48,20 +49,51 @@ where
     assert_eq!(body["status"], "not_ready");
 }
 
-/// Closes the pool, so every later statement fails.
+pub(super) async fn a_busy_pool_is_not_an_outage<S>(store: S)
+where
+    S: Store + BusinessStore + Closable,
+{
+    let api = Api::new(store.clone(), 1).await;
+    let _held = store.saturate().await;
+    let ready = Request::get("/readyz").body(Body::empty());
+    send(&api.router, ready.expect("request")).await.ok(200);
+    let reply = api.get("").await;
+    assert_eq!(reply.code(), (503, "temporarily_unavailable"));
+}
+
+/// Control over the connections of an adapter.
 pub(super) trait Closable {
+    /// Closes them, so every later statement fails.
     fn close(&self) -> impl Future<Output = ()> + Send;
+    /// Takes every connection of the pool.
+    fn saturate(&self) -> impl Future<Output = Vec<Box<dyn Any + Send>>> + Send;
 }
 
 impl Closable for tempro_storage::SqliteStore {
     async fn close(&self) {
-        self.pool().close().await;
+        self.close().await;
+    }
+
+    async fn saturate(&self) -> Vec<Box<dyn Any + Send>> {
+        let mut held: Vec<Box<dyn Any + Send>> = Vec::new();
+        for _ in 0..self.pool().options().get_max_connections() {
+            held.push(Box::new(self.pool().acquire().await.expect("connection")));
+        }
+        held
     }
 }
 
 impl Closable for tempro_storage::PostgresStore {
     async fn close(&self) {
-        self.pool().close().await;
+        self.close().await;
+    }
+
+    async fn saturate(&self) -> Vec<Box<dyn Any + Send>> {
+        let mut held: Vec<Box<dyn Any + Send>> = Vec::new();
+        for _ in 0..self.pool().options().get_max_connections() {
+            held.push(Box::new(self.pool().acquire().await.expect("connection")));
+        }
+        held
     }
 }
 

@@ -360,6 +360,10 @@ pub enum StorageError {
     /// A stored row violates a domain invariant.
     #[error("corrupt stored data: {0}")]
     Corrupt(String),
+    /// The database cannot answer right now: no free connection, a lock held
+    /// too long or a lost connection. Trying again later can work.
+    #[error("storage temporarily unavailable: {0}")]
+    Unavailable(String),
     /// The database failed. The message never includes connection details.
     #[error("storage backend failure: {0}")]
     Backend(String),

@@ -103,6 +103,7 @@ contract_tests!(
     customers::the_booking_row_and_the_appointment_are_stored_together,
     customers::a_failed_booking_row_rolls_back_the_appointment,
     customers::one_phone_holds_a_limited_number_of_future_bookings,
+    customers::an_unbookable_start_does_not_reveal_the_phone_limit,
     customers::the_phone_limit_holds_across_professionals_under_concurrency,
     customers::staff_and_phone_locks_never_deadlock,
     customers::customers_need_the_minimum_notice,

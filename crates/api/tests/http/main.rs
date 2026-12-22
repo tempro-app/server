@@ -63,5 +63,6 @@ api_tests! {
     manage::repeated_changes_replay,
     requests::invalid_bodies_are_refused_in_one_shape,
     requests::invalid_queries_and_headers_are_refused,
+    failures::a_busy_pool_is_not_an_outage,
     failures::a_closed_database_reveals_nothing,
 }

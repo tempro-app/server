@@ -29,10 +29,11 @@ use std::time::Duration;
 
 use sqlx::postgres::PgQueryResult;
 use sqlx::{Connection, PgConnection};
+use support::business::{business, professional};
 use support::{Fixture, PostgresEnv, Probe, at, fixture, postgres};
 use tempro_core::{
-    AgendaReader, BlockId, BlockRequest, BlockStore, BookingStore, Rejection, StaffRegistry,
-    StorageError,
+    AgendaReader, BlockId, BlockRequest, BlockStore, BookingStore, BusinessConfigStore, Rejection,
+    StaffRegistry, StorageError, StorageHealth,
 };
 use uuid::Uuid;
 
@@ -495,4 +496,72 @@ async fn a_configuration_change_in_flight_makes_the_booking_wait_and_fail_as_sta
             .expect("version"),
         1
     );
+}
+
+/// Without the configuration lock the second writer finishes while the first,
+/// which did not see its change, is still going to commit: the first would
+/// change a service without bumping a professional who now performs it.
+#[tokio::test]
+async fn configuration_writers_take_turns() {
+    let env = require_pg!();
+    let b = business(&env.store, 1).await;
+    let (tenant, service) = (b.fixture.tenant, b.service.clone());
+    let added = support::add_staff(&env.store, tenant).await.staff;
+    // Stops the first writer at the only professional it knows of.
+    let mut gate = env.admin.begin().await.expect("tx");
+    sqlx::query("SELECT 1 FROM staff WHERE id = $1 FOR UPDATE")
+        .bind(b.fixture.id(0).as_uuid())
+        .execute(&mut *gate)
+        .await
+        .expect("lock");
+
+    let (store, id) = (env.store.clone(), service.id);
+    let first = tokio::spawn(async move { store.save_service(tenant, service).await });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let store = env.store.clone();
+    let member = professional(added, "Luis", &[id]);
+    let second = tokio::spawn(async move { store.save_professional(tenant, member).await });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!first.is_finished(), "the first writer is stopped");
+    assert!(!second.is_finished(), "the second writer waits its turn");
+
+    gate.commit().await.expect("release");
+    assert_eq!(first.await.expect("task"), Ok(()));
+    assert_eq!(second.await.expect("task"), Ok(()));
+}
+
+#[tokio::test]
+async fn a_lost_server_fails_the_ping_and_running_commands_as_unavailable() {
+    let env = require_pg!();
+    let f = fixture(&env.store, 1).await;
+    assert_eq!(env.store.ping().await, Ok(()));
+    let mut gate = env.admin.begin().await.expect("tx");
+    sqlx::query("SELECT 1 FROM staff WHERE id = $1 FOR UPDATE")
+        .bind(f.id(0).as_uuid())
+        .execute(&mut *gate)
+        .await
+        .expect("lock");
+    let (store, request) = (env.store.clone(), f.book(at(9, 0), &[0]));
+    let booking = tokio::spawn(async move { store.book(request).await });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    // The server drops every connection of the application and takes no more.
+    // PostgreSQL only allows that from another database.
+    let (server, name) = env.admin_url.rsplit_once('/').expect("database");
+    let mut server = PgConnection::connect(&format!("{server}/postgres"))
+        .await
+        .expect("server");
+    for statement in [
+        format!("ALTER DATABASE {name} ALLOW_CONNECTIONS false"),
+        format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE usename = 'tempro_app' AND datname = '{name}'"
+        ),
+    ] {
+        let statement = sqlx::query(sqlx::AssertSqlSafe(statement));
+        statement.execute(&mut server).await.expect("disconnect");
+    }
+    let lost = booking.await.expect("task").expect_err("lost");
+    assert!(matches!(lost, StorageError::Unavailable(_)), "{lost:?}");
+    assert!(env.store.ping().await.is_err());
 }

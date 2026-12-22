@@ -117,6 +117,21 @@ pub(super) async fn one_phone_holds_a_limited_number_of_future_bookings<S: Store
     store.book(later).await.expect("one already started");
 }
 
+pub(super) async fn an_unbookable_start_does_not_reveal_the_phone_limit<S: Store>(store: S) {
+    let b = business(&store, 1).await;
+    b.book_for(&store, ANA, at(9, 0), &[0]).await;
+    b.book_for(&store, ANA, at(10, 0), &[0]).await;
+    // Taken, off the grid, closed and in the past.
+    for start in [at(9, 0), at(11, 1), at(23, 0), now() - mins(60)] {
+        let limited = b.try_book(&store, ANA, start, &[0]).await;
+        assert!(matches!(limited, Err(StorageError::Rejected(_))), "{start}");
+        assert_eq!(limited, b.try_book(&store, EVA, start, &[0]).await);
+    }
+    let bookable = b.try_book(&store, ANA, at(11, 0), &[0]).await;
+    assert_eq!(bookable, Err(StorageError::PhoneLimitReached));
+    assert_eq!(store.count_entries(b.fixture.tenant).await, 2);
+}
+
 /// Books every request at once; returns how many were accepted. The others
 /// must have been refused for the phone limit, not by a deadlock.
 async fn race<S: Store>(store: &S, requests: Vec<BookRequest>) -> usize {

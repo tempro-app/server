@@ -25,7 +25,8 @@ Short overview of the server.
   data written since the up.
 
 Every role exposes `/healthz` (liveness) and `/readyz` (readiness: it also
-fails while the database does not answer a ping within 2 seconds). Only the
+fails while the database does not answer a ping within 2 seconds; the ping has
+a connection of its own, so a busy pool is not an outage). Only the
 `api` role serves the business endpoints.
 Pods are stateless: tokens for sessions, PostgreSQL `LISTEN/NOTIFY` between
 replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
@@ -240,7 +241,9 @@ and the maximum of future active bookings per phone (2 by default). On
 PostgreSQL two professionals are two different locks, so the phone has an
 advisory transaction lock of its own. Locks are always taken in the order
 idempotency key, staff rows by ascending id, phone; nothing is locked after
-the phone, so commands cannot deadlock each other. Writes of the configuration
+the phone, so commands cannot deadlock each other. The phone is checked only
+once a professional can really take the start: any other start gets the same
+answer whether or not the phone is at its limit. Writes of the configuration
 lock the tenant's configuration first and then the staff rows, in the same
 ascending order; bookings never take the first one.
 
@@ -268,9 +271,10 @@ What the storage and API layers implement on top of `check_start`,
   query ignore cancelled rows, so the interval is freed in the same
   transaction and is bookable immediately.
 - Who may cancel: the business (owner, admin, the staff member for their own
-  agenda) and the customer through the `manage_token` link sent by email
-  (only the hash is stored). The customer link respects the business's
-  cancellation policy (minimum notice); the business can always cancel.
+  agenda) and the customer with the `manage_token` returned once by the
+  booking request (only the hash is stored; no email is sent yet). Customers
+  are bound by the minimum notice of the business; the business can always
+  cancel. Only the customer side has an endpoint today.
 - Cancelling an already cancelled appointment succeeds without changes
   (naturally idempotent); the update is guarded by `status = 'active'`.
 - Status transitions are one-way (`active` → `cancelled`). There is no
@@ -296,7 +300,7 @@ row); only an explicit service change takes the service's current timing.
 
 Booking, reschedule and cancel commands accept an `Idempotency-Key` header
 (client-generated UUID). Keys are unique per `(tenant_id, scope, key)`, where
-`scope` is the caller (business user or customer manage link), and stored
+`scope` is the caller (business user, or the booking a manage token opened), and stored
 with a hash of the request payload, the resulting appointment id and
 response, and an expiry (24 h).
 
@@ -309,8 +313,8 @@ response, and an expiry (24 h).
   same key with a different payload returns `422`.
 - Failed outcomes are not stored: the transaction rolls back, releasing the
   key, so a retry runs the command again.
-- The stored response never contains secrets: no plaintext `manage_token`
-  or manage link. Store only what the response needs (ids and times); the
+- The stored response never contains secrets: no plaintext `manage_token`.
+  Store only what the response needs (ids and times); the
   token stays hashed, and a replay does not resend it.
 
 ### Schedule, duration, buffer and step changes with existing bookings

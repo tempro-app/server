@@ -9,10 +9,10 @@ use jiff::civil::Date;
 use tempro_core::{
     Appointment, AppointmentId, AppointmentView, BookRequest, BookingDetails, BookingId,
     BookingRecord, BookingSource, Business, BusinessTimeZone, Caller, CancelRequest, Candidate,
-    Customer, DayOpenings, IdempotencyKey, IdempotencyRequest, ManageToken, Operation, PayloadHash,
-    Rejection, RescheduleRequest, Service, ServiceId, ServiceTiming, Slug, StaffConfig, StaffId,
-    StaffMember, StorageError, TenantId, book_payload_hash, cancel_payload_hash, openings,
-    reschedule_payload_hash,
+    Customer, DayOpenings, EntryStatus, IdempotencyKey, IdempotencyRequest, ManageToken, Operation,
+    PayloadHash, Rejection, RescheduleRequest, Service, ServiceId, ServiceTiming, Slug,
+    StaffConfig, StaffId, StaffMember, StorageError, TenantId, book_payload_hash,
+    cancel_payload_hash, openings, reschedule_payload_hash,
 };
 use uuid::{Builder, Uuid};
 
@@ -461,6 +461,14 @@ impl<S: BusinessStore> BusinessApi<S> {
                 except: Some(current.appointment),
             };
             let Some(member) = wanted.staff.first() else {
+                // No command runs, so its first two checks are made here.
+                if current.status == EntryStatus::Cancelled {
+                    return Err(ApiError::BOOKING_CANCELLED);
+                }
+                let policy = business.settings.customer_policy;
+                if !policy.allows_change(now, current.appointment.start()) {
+                    return Err(ApiError::NOTICE_TOO_SHORT);
+                }
                 let taken = Rejection::Taken;
                 return Err(self.rejected(taken, &business, &wanted, start, now).await);
             };

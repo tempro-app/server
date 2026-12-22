@@ -122,6 +122,10 @@ fn errors_describe_themselves() {
             "corrupt stored data: bad row",
         ),
         (
+            StorageError::Unavailable("busy".into()),
+            "storage temporarily unavailable: busy",
+        ),
+        (
             StorageError::Backend("down".into()),
             "storage backend failure: down",
         ),

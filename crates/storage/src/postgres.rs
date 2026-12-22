@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
 use crate::error::{
-    DEADLOCK_DETECTED, EXCLUSION_VIOLATION, FOREIGN_KEY_VIOLATION, SERIALIZATION_FAILURE, backend,
-    db, sqlstate,
+    ACQUIRE_TIMEOUT, DEADLOCK_DETECTED, EXCLUSION_VIOLATION, FOREIGN_KEY_VIOLATION,
+    SERIALIZATION_FAILURE, backend, db, sqlstate,
 };
 use crate::migrations::{RevertError, check_target, revert};
 use crate::session::{
@@ -92,6 +92,7 @@ impl PostgresStore {
     pub async fn connect(url: &str, max_connections: u32) -> Result<Self, StorageError> {
         let pool = db(PgPoolOptions::new()
             .max_connections(max_connections)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
             .connect(url)
             .await)?;
         Ok(Self::from_pool(pool))
@@ -99,10 +100,14 @@ impl PostgresStore {
 
     /// Wraps an existing pool of application-role connections.
     #[must_use]
-    pub const fn from_pool(pool: PgPool) -> Self {
+    pub fn from_pool(pool: PgPool) -> Self {
+        let options = pool.connect_options().as_ref().clone();
+        let probe = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with(options);
         Self {
             engine: Engine {
-                backend: PgBackend { pool },
+                backend: PgBackend { pool, probe },
                 block_attempts: DEFAULT_BLOCK_ATTEMPTS,
             },
         }
@@ -114,6 +119,12 @@ impl PostgresStore {
     pub const fn with_block_attempts(mut self, attempts: u32) -> Self {
         self.engine.block_attempts = attempts;
         self
+    }
+
+    /// Closes every connection, waiting for those in use.
+    pub async fn close(&self) {
+        self.engine.backend.probe.close().await;
+        self.engine.backend.pool.close().await;
     }
 
     /// The underlying pool.
@@ -128,6 +139,8 @@ impl_ports!(PostgresStore);
 #[derive(Debug, Clone)]
 pub(crate) struct PgBackend {
     pool: PgPool,
+    /// One connection of its own for `ping`, opened by the first one.
+    probe: PgPool,
 }
 
 impl Backend for PgBackend {
@@ -146,8 +159,9 @@ impl Backend for PgBackend {
     }
 
     async fn ping(&self) -> Result<(), StorageError> {
-        db(sqlx::query("SELECT 1").execute(&self.pool).await)?;
-        Ok(())
+        // Acquiring is the round trip: the pool pings an idle connection and
+        // replaces a dead one.
+        db(self.probe.acquire().await).map(drop)
     }
 }
 

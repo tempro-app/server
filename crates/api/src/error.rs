@@ -128,6 +128,10 @@ impl From<StorageError> for ApiError {
             StorageError::PhoneLimitReached => Self::TOO_MANY_ACTIVE_BOOKINGS,
             StorageError::NoticeTooShort => Self::NOTICE_TOO_SHORT,
             StorageError::NotActive => Self::BOOKING_CANCELLED,
+            StorageError::Unavailable(_) => {
+                tracing::warn!(%error, "storage temporarily unavailable");
+                Self::TEMPORARILY_UNAVAILABLE
+            }
             other => Self::internal(&other),
         }
     }

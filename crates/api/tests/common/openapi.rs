@@ -2,6 +2,8 @@
 //!
 //! A deliberately small JSON Schema reader: it knows the keywords the
 //! contract uses and fails on any other, so none is silently ignored.
+//! Response schemas are open, because clients must accept new fields, but a
+//! field the contract does not list fails here: the server documents it.
 
 use std::sync::LazyLock;
 
@@ -61,7 +63,6 @@ pub fn reference(schema: &str) -> Value {
 pub fn validate(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
     let schema = schema.as_object().ok_or(format!("{at}: no schema"))?;
     let mut properties = None;
-    let mut closed = false;
     for (keyword, rule) in schema {
         let valid = match keyword.as_str() {
             "description" | "examples" | "example" | "default" => true,
@@ -95,7 +96,6 @@ pub fn validate(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
             }
             "additionalProperties" => {
                 assert_eq!(rule, &Value::Bool(false), "{at}: unsupported");
-                closed = true;
                 true
             }
             other => return Err(format!("{at}: unsupported keyword {other}")),
@@ -107,8 +107,9 @@ pub fn validate(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
     for (name, item) in value.as_object().into_iter().flatten() {
         match properties.and_then(|p| p.get(name)) {
             Some(schema) => validate(schema, item, &format!("{at}.{name}"))?,
-            None if closed => return Err(format!("{at}: undocumented field {name}")),
-            None => {}
+            // The fields are those of the referenced schema, checked above.
+            None if schema.contains_key("$ref") => {}
+            None => return Err(format!("{at}: undocumented field {name}")),
         }
     }
     Ok(())

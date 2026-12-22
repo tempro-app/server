@@ -177,8 +177,15 @@ where
     let reply = api.reschedule(&token, THREE).await;
     assert_eq!(reply.code(), (409, "slot_unavailable"));
     assert_eq!(reply.body["error"]["openings"]["starts"], json!([]));
+    // What is wrong with the booking itself comes first.
+    api.clock.set(at(10, 1));
+    let late = api.reschedule(&token, THREE).await;
+    assert_eq!(late.code(), (409, "notice_too_short"));
     // It can still be cancelled.
+    api.clock.set(at(0, 0));
     api.cancel(&token).await.ok(200);
+    let cancelled = api.reschedule(&token, THREE).await;
+    assert_eq!(cancelled.code(), (409, "booking_cancelled"));
 }
 
 pub(super) async fn repeated_changes_replay<S: Store + BusinessStore>(store: S) {

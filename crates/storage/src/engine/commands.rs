@@ -55,6 +55,10 @@ fn check_notice(
     }
 }
 
+fn count_of(raw: i64) -> Result<u64, StorageError> {
+    u64::try_from(raw).map_err(|_| corrupt("negative number of bookings"))
+}
+
 fn booking_row(id: BookingId, record: &BookingRecord) -> BookingRow {
     BookingRow {
         id: id.as_uuid(),
@@ -118,7 +122,6 @@ impl<B: Backend> Engine<B> {
                 });
             }
         }
-        Self::check_phone_limit(session, request).await?;
         let (date, from, to) = window(&request.calendar, request.start, &request.service)?;
         let mut first_rejection = None;
         let mut taken = false;
@@ -133,6 +136,9 @@ impl<B: Backend> Engine<B> {
             }
             match attempt {
                 Attempt::Booked(view) => {
+                    // Only now, so that a start nobody can take says nothing
+                    // about the phone. An error rolls the appointment back.
+                    Self::check_phone_limit(session, request).await?;
                     if let Some(record) = &request.record {
                         let row = booking_row(request.booking, record);
                         session.insert_booking(&row).await?;
@@ -176,7 +182,7 @@ impl<B: Backend> Engine<B> {
         let active = session
             .count_future_bookings(phone, request.now.as_second())
             .await?;
-        if !record.policy.allows_another(version_of(active)) {
+        if !record.policy.allows_another(count_of(active)?) {
             return Err(StorageError::PhoneLimitReached);
         }
         Ok(())
@@ -359,5 +365,16 @@ impl<B: Backend> Engine<B> {
             appointment: view,
             replayed: false,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_negative_count_is_corrupt() {
+        assert_eq!(count_of(2), Ok(2));
+        assert!(matches!(count_of(-1), Err(StorageError::Corrupt(_))));
     }
 }

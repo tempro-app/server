@@ -128,7 +128,7 @@ impl CustomerPolicy {
 }
 
 /// What the booking command stores next to the appointment, in the same
-/// transaction.
+/// transaction, and the policy it is accepted under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BookingRecord {
     /// Service and price snapshot.
@@ -139,7 +139,8 @@ pub struct BookingRecord {
     pub source: BookingSource,
     /// The hash of the token that manages it.
     pub manage_token: ManageTokenHash,
-    /// The policy whose phone limit is enforced inside the transaction.
+    /// The policy whose phone limit is enforced inside the transaction. Not
+    /// stored with the booking.
     pub policy: CustomerPolicy,
 }
 

@@ -2,9 +2,9 @@
 
 use axum::body::Body;
 use axum::http::Request;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::common::openapi::{CONTRACT, validate};
+use super::common::openapi::{CONTRACT, reference, validate};
 use super::common::support::sqlite;
 use super::common::{Api, send};
 
@@ -60,4 +60,17 @@ fn every_example_follows_its_schema() {
     assert_eq!(checked, 11);
     let error = &CONTRACT["components"]["schemas"]["Error"];
     validate(error, &error["example"], "$").expect("error example");
+}
+
+#[test]
+fn only_requests_are_closed_and_undocumented_response_fields_are_noticed() {
+    let schemas = CONTRACT["components"]["schemas"].as_object().expect("map");
+    for (name, schema) in schemas {
+        let request = ["NewBooking", "Reschedule"].contains(&name.as_str());
+        let closed = schema.to_string().contains("additionalProperties");
+        assert_eq!(closed, request, "{name}");
+    }
+    let day = json!({ "date": "2030-03-04", "starts": [], "surprise": 1 });
+    let error = validate(&reference("Day"), &day, "$").expect_err("undocumented");
+    assert!(error.contains("surprise"), "{error}");
 }

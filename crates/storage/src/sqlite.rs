@@ -21,7 +21,7 @@ use tempro_core::StorageError;
 use uuid::Uuid;
 
 use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
-use crate::error::{backend, db};
+use crate::error::{ACQUIRE_TIMEOUT, backend, db};
 use crate::migrations::{RevertError, check_target, revert};
 use crate::session::{
     Backend, Claim, EntryRow, KeyClaim, Kind, Session, StoredKey, Write, parse_status,
@@ -106,11 +106,16 @@ impl SqliteStore {
         let options = contract_options(options).create_if_missing(true);
         let pool = db(SqlitePoolOptions::new()
             .max_connections(max_connections)
-            .connect_with(options)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
+            .connect_with(options.clone())
             .await)?;
+        // A probe must notice a missing file, not create it.
+        let probe = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with(options.create_if_missing(false));
         Ok(Self {
             engine: Engine {
-                backend: SqliteBackend { pool },
+                backend: SqliteBackend { pool, probe },
                 block_attempts: DEFAULT_BLOCK_ATTEMPTS,
             },
         })
@@ -134,6 +139,12 @@ impl SqliteStore {
         self
     }
 
+    /// Closes every connection, waiting for those in use.
+    pub async fn close(&self) {
+        self.engine.backend.probe.close().await;
+        self.engine.backend.pool.close().await;
+    }
+
     /// The underlying pool.
     #[must_use]
     pub const fn pool(&self) -> &SqlitePool {
@@ -146,6 +157,8 @@ impl_ports!(SqliteStore);
 #[derive(Debug, Clone)]
 pub(crate) struct SqliteBackend {
     pool: SqlitePool,
+    /// One connection of its own for `ping`, opened by the first one.
+    probe: SqlitePool,
 }
 
 impl Backend for SqliteBackend {
@@ -168,8 +181,9 @@ impl Backend for SqliteBackend {
     }
 
     async fn ping(&self) -> Result<(), StorageError> {
-        db(sqlx::query("SELECT 1").execute(&self.pool).await)?;
-        Ok(())
+        // Acquiring is the round trip: the pool pings an idle connection and
+        // replaces a dead one.
+        db(self.probe.acquire().await).map(drop)
     }
 }
 

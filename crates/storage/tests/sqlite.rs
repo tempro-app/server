@@ -16,7 +16,7 @@ use std::time::Duration;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Executor, Row, SqliteConnection};
 use support::{Fixture, at, fixture, sqlite};
-use tempro_core::{BookingStore, StorageError};
+use tempro_core::{BookingStore, StaffRegistry, StorageError, TenantId};
 use tempro_storage::{BUSY_TIMEOUT, SqliteStore};
 use uuid::Uuid;
 
@@ -107,6 +107,24 @@ async fn an_invalid_url_is_a_backend_error_without_echoing_it() {
         .expect_err("invalid");
     assert!(matches!(error, StorageError::Backend(_)));
     assert!(!error.to_string().contains("secret"), "{error}");
+}
+
+#[tokio::test]
+async fn a_write_lock_held_too_long_is_unavailable() {
+    let env = sqlite().await;
+    let mut writer = env.store.pool().acquire().await.expect("connection");
+    writer.execute("BEGIN IMMEDIATE").await.expect("lock");
+    let options = SqliteConnectOptions::new().filename(&env.path);
+    let store = SqliteStore::connect_with(options, 1)
+        .await
+        .expect("connect");
+    let impatient = store.pool().execute("PRAGMA busy_timeout = 1").await;
+    impatient.expect("pragma");
+    let error = store
+        .create_tenant(TenantId::new(Uuid::new_v4()))
+        .await
+        .expect_err("busy");
+    assert!(matches!(error, StorageError::Unavailable(_)), "{error:?}");
 }
 
 #[tokio::test]

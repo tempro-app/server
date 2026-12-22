@@ -34,6 +34,8 @@ impl Write for Capture {
 /// must not be logged.
 async fn exercise<S: Store + BusinessStore>(store: S) -> Vec<String> {
     let api = Api::new(store.clone(), 1).await;
+    api.get("").await.ok(200);
+    api.availability("&from=2030-03-04").await.ok(200);
     let (_, token) = api.booked(PHONE, "2030-03-04T09:00:00Z").await;
     let key = Some(Uuid::new_v4());
     let body = api.booking(OTHER_PHONE, "2030-03-04T10:00:00Z");

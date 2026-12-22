@@ -5,6 +5,8 @@ info:
   description: |
     Public HTTP contract of a tempro server. The API is versioned under `/v1`;
     within a major version fields are only ever added, never removed.
+    Clients must ignore response fields they do not know. Requests are
+    strict: a field that is not documented is refused.
 
     **Booking without an account.** Under `/v1/businesses/{slug}` a customer
     sees a business and its openings, books with a name and a phone, and
@@ -117,6 +119,13 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/businesses/{slug}/availability:
     get:
       operationId: getAvailability
@@ -178,6 +187,13 @@ paths:
         "500":
           description: The server failed. Nothing internal is revealed.
           x-error-codes: [internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
           content:
             application/json:
               schema:
@@ -283,7 +299,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "503":
-          description: The business is being reconfigured. Try again.
+          description: The server or its database is busy. Try again.
           x-error-codes: [temporarily_unavailable]
           content:
             application/json:
@@ -336,6 +352,13 @@ paths:
         "500":
           description: The server failed. Nothing internal is revealed.
           x-error-codes: [internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
           content:
             application/json:
               schema:
@@ -405,6 +428,13 @@ paths:
         "500":
           description: The server failed. Nothing internal is revealed.
           x-error-codes: [internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
           content:
             application/json:
               schema:
@@ -512,7 +542,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "503":
-          description: The business is being reconfigured. Try again.
+          description: The server or its database is busy. Try again.
           x-error-codes: [temporarily_unavailable]
           content:
             application/json:
@@ -547,12 +577,10 @@ components:
     Error:
       type: object
       required: [error]
-      additionalProperties: false
       properties:
         error:
           type: object
           required: [code, message]
-          additionalProperties: false
           properties:
             code:
               type: string
@@ -594,7 +622,6 @@ components:
     Price:
       type: object
       required: [amount_minor, currency]
-      additionalProperties: false
       properties:
         amount_minor:
           type: integer
@@ -606,7 +633,6 @@ components:
     Service:
       type: object
       required: [id, name, duration_minutes, price]
-      additionalProperties: false
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -616,7 +642,6 @@ components:
     Business:
       type: object
       required: [slug, name, time_zone, currency, locale, services, staff]
-      additionalProperties: false
       properties:
         slug: { type: string }
         name: { type: string }
@@ -638,7 +663,6 @@ components:
           items:
             type: object
             required: [id, name, service_ids]
-            additionalProperties: false
             properties:
               id: { type: string, format: uuid }
               name: { type: string }
@@ -649,7 +673,6 @@ components:
     Day:
       type: object
       required: [date, starts]
-      additionalProperties: false
       properties:
         date:
           type: string
@@ -661,7 +684,6 @@ components:
     Availability:
       type: object
       required: [service_id, staff_id, time_zone, days]
-      additionalProperties: false
       properties:
         service_id: { type: string, format: uuid }
         staff_id: { type: [string, "null"], format: uuid }
@@ -713,7 +735,6 @@ components:
         - staff
         - customer
         - manage_token_expires_at
-      additionalProperties: false
       properties:
         id: { type: string, format: uuid }
         status:
@@ -728,14 +749,12 @@ components:
         staff:
           type: object
           required: [id, name]
-          additionalProperties: false
           properties:
             id: { type: string, format: uuid }
             name: { type: [string, "null"] }
         customer:
           type: object
           required: [name, phone, email]
-          additionalProperties: false
           properties:
             name: { type: string }
             phone:
@@ -746,7 +765,6 @@ components:
     CreatedBooking:
       type: object
       required: [booking, manage_token]
-      additionalProperties: false
       properties:
         booking:
           $ref: "#/components/schemas/Booking"

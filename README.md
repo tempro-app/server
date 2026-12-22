@@ -211,7 +211,9 @@ docker compose up -d    # profile from COMPOSE_PROFILES: sqlite, postgres, proxy
 ```
 
 Choose exactly one of `sqlite` or `postgres` (they share the published port
-and the data volume); `proxy` adds Caddy with automatic HTTPS. The
+and the data volume); `proxy` adds Caddy with automatic HTTPS. Its
+`Caddyfile` has **no rate limiting**, so this profile alone is not enough to
+expose the booking API publicly. The
 `postgres` profile refuses to start until `POSTGRES_PASSWORD` and
 `TEMPRO_APP_DB_PASSWORD` are set, differ, and use only URL-safe characters
 (`openssl rand -hex 32` produces suitable values). tempro applies pending

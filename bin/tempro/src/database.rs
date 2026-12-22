@@ -8,6 +8,7 @@
 //!   of the non-owner `tempro_app` role so row-level security holds.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::Context as _;
 use tempro_storage::{
@@ -21,6 +22,9 @@ use crate::demo::{self, Seeded};
 /// or a short transaction, and two servers overlap during a deployment, so
 /// this stays far below the default limit of PostgreSQL (100).
 const MAX_CONNECTIONS: u32 = 10;
+
+/// How long [`Database::close`] waits for the connections in use.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// An open storage adapter for the configured backend.
 #[derive(Debug)]
@@ -142,11 +146,17 @@ impl Database {
         Ok(seeded)
     }
 
-    /// Closes the connection pool.
+    /// Closes the connections, giving those in use [`CLOSE_TIMEOUT`]: a
+    /// request stuck in the database must not keep the process alive.
     pub(crate) async fn close(self) {
-        match self {
-            Self::Sqlite(store) => store.pool().close().await,
-            Self::Postgres(store) => store.pool().close().await,
+        let closing = async {
+            match self {
+                Self::Sqlite(store) => store.close().await,
+                Self::Postgres(store) => store.close().await,
+            }
+        };
+        if tokio::time::timeout(CLOSE_TIMEOUT, closing).await.is_err() {
+            tracing::warn!("dropping database connections still in use");
         }
     }
 }
@@ -251,6 +261,16 @@ pub(crate) mod tests {
 
         assert!(root.join("nested").join("tempro.db").is_file());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn closing_does_not_wait_for_a_stuck_request() {
+        let db = TempSqlite::new().await;
+        let _stuck = db.store.pool().acquire().await.expect("connection");
+        let closing = Database::Sqlite(db.store.clone()).close();
+        tokio::time::timeout(Duration::from_secs(5), closing)
+            .await
+            .expect("closing is bounded");
     }
 
     #[tokio::test]
