@@ -65,6 +65,7 @@
 //! so there are no overnight shifts.
 
 mod any_professional;
+mod openings;
 mod rules;
 
 use jiff::civil::{Date, Time};
@@ -81,6 +82,7 @@ use crate::time_range::TimeRange;
 const MAX_STARTS_PER_DAY: usize = 25 * 60;
 
 pub use any_professional::{AnyProfessionalError, Candidate, OpenSlot, any_professional_slots};
+pub use openings::{DayOpenings, openings};
 pub use rules::{BookingPolicy, BufferPolicy, RuleError, ServiceTiming};
 
 /// What a business contributes to availability: its time zone, opening hours
@@ -101,6 +103,29 @@ impl BusinessCalendar {
     #[must_use]
     pub fn date_of(&self, instant: Timestamp) -> Date {
         self.time_zone.to_datetime(instant).date()
+    }
+
+    /// The query window for booking `service` on any date from `first` to
+    /// `last` (inclusive): their calendar days in the business time zone plus
+    /// the reach of the service past the end of the last one. Load every
+    /// active item intersecting it (see [`ProfessionalAgenda::appointments`]).
+    ///
+    /// # Errors
+    /// [`ScheduleError::Unresolvable`] when a date cannot be resolved or
+    /// `last` is before `first`.
+    pub fn agenda_window(
+        &self,
+        first: Date,
+        last: Date,
+        service: &ServiceTiming,
+    ) -> Result<TimeRange, ScheduleError> {
+        let (start, _) = calendar_day(first, &self.time_zone)?;
+        let (_, end) = calendar_day(last, &self.time_zone)?;
+        let reach = service.duration().saturating_add(service.buffer_after());
+        TimeRange::new(start, add_or_max(end, reach)).map_err(|err| ScheduleError::Unresolvable {
+            date: first,
+            reason: err.to_string(),
+        })
     }
 }
 

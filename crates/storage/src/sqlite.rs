@@ -7,6 +7,8 @@
 //! then writes. Bookings, moves and block inserts all run that `SELECT`.
 //! Every connection has `foreign_keys = ON` and a busy timeout.
 
+mod business;
+
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -14,14 +16,16 @@ use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteRow,
     SqliteSynchronous,
 };
-use sqlx::{Connection, Row, Sqlite, SqliteConnection, Transaction};
+use sqlx::{Connection, Executor, Row, Sqlite, SqliteConnection, Transaction};
 use tempro_core::StorageError;
 use uuid::Uuid;
 
 use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
-use crate::error::{backend, db};
+use crate::error::{ACQUIRE_TIMEOUT, backend, committed, db};
 use crate::migrations::{RevertError, check_target, revert};
-use crate::session::{Backend, Claim, EntryRow, KeyClaim, Kind, Session, Write, parse_status};
+use crate::session::{
+    Backend, Claim, EntryRow, KeyClaim, Kind, Session, StoredKey, Write, parse_status,
+};
 
 pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations/sqlite");
 
@@ -70,6 +74,8 @@ macro_rules! entry_columns {
     };
 }
 
+use entry_columns;
+
 /// SQLite storage. Implements the core storage ports.
 #[derive(Debug, Clone)]
 pub struct SqliteStore {
@@ -82,7 +88,8 @@ impl SqliteStore {
     /// would otherwise see its own in-memory database.
     ///
     /// # Errors
-    /// [`StorageError::Backend`] for an invalid URL or a failed connection.
+    /// [`StorageError::Backend`] for an invalid URL, otherwise as
+    /// [`SqliteStore::connect_with`].
     pub async fn connect(url: &str, max_connections: u32) -> Result<Self, StorageError> {
         Self::connect_with(parse_url(url)?, max_connections).await
     }
@@ -92,14 +99,20 @@ impl SqliteStore {
     /// `foreign_keys = ON`, a busy timeout, WAL and `create_if_missing`.
     ///
     /// # Errors
-    /// [`StorageError::Backend`] when the connection fails.
+    /// [`StorageError::Unavailable`] when the file stays locked,
+    /// [`StorageError::Backend`] when it cannot be opened.
     pub async fn connect_with(
         options: SqliteConnectOptions,
         max_connections: u32,
     ) -> Result<Self, StorageError> {
         let options = contract_options(options).create_if_missing(true);
+        // Changing the file to WAL can wait for a lock as long as the busy
+        // timeout, longer than the pool lets a request wait.
+        let first = db(SqliteConnection::connect_with(&options).await)?;
+        db(first.close().await)?;
         let pool = db(SqlitePoolOptions::new()
             .max_connections(max_connections)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
             .connect_with(options)
             .await)?;
         Ok(Self {
@@ -128,6 +141,11 @@ impl SqliteStore {
         self
     }
 
+    /// Closes every connection, waiting for those in use.
+    pub async fn close(&self) {
+        self.engine.backend.pool.close().await;
+    }
+
     /// The underlying pool.
     #[must_use]
     pub const fn pool(&self) -> &SqlitePool {
@@ -154,6 +172,24 @@ impl Backend for SqliteBackend {
             db(self.pool.begin().await)?
         };
         Ok(SqliteSession { tx, tenant })
+    }
+
+    async fn begin_snapshot(&self, tenant: Uuid) -> Result<SqliteSession, StorageError> {
+        // In WAL mode a read transaction keeps the snapshot of its first read.
+        self.begin(tenant, false).await
+    }
+
+    async fn ping(&self) -> Result<(), StorageError> {
+        if self.pool.is_closed() {
+            return db(Err(sqlx::Error::PoolClosed));
+        }
+        // Reads the header of the file. A new connection each time: an open
+        // one can answer from its cache or from a file that was deleted. A
+        // missing file is an error, not a new database.
+        let options = self.pool.connect_options().as_ref().clone();
+        let mut conn = db(SqliteConnection::connect_with(&options.create_if_missing(false)).await)?;
+        db(conn.execute("PRAGMA schema_version").await)?;
+        db(conn.close().await)
     }
 }
 
@@ -382,10 +418,10 @@ impl Session for SqliteSession {
         .bind(claim.key)
         .fetch_one(&mut *self.tx)
         .await)?;
-        Ok(Claim::Existing {
+        Ok(Claim::Existing(StoredKey {
             payload_hash: db(row.try_get(0))?,
             response: db(row.try_get(1))?,
-        })
+        }))
     }
 
     async fn complete_key(
@@ -450,7 +486,7 @@ impl Session for SqliteSession {
     }
 
     async fn commit(self) -> Result<(), StorageError> {
-        db(self.tx.commit().await)
+        committed(self.tx.commit().await)
     }
 
     async fn rollback(self) -> Result<(), StorageError> {

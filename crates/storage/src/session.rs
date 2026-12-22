@@ -10,6 +10,8 @@ use std::future::Future;
 use tempro_core::{EntryStatus, StorageError};
 use uuid::Uuid;
 
+use crate::business_session::BusinessSession;
+
 /// The kind of an agenda entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -84,11 +86,15 @@ pub(crate) struct KeyClaim {
 pub(crate) enum Claim {
     /// The key was free (or expired and reclaimed in the same statement).
     Claimed,
-    /// A live claim exists: its payload hash and stored response.
-    Existing {
-        payload_hash: Vec<u8>,
-        response: Option<String>,
-    },
+    /// A live claim exists.
+    Existing(StoredKey),
+}
+
+/// What a live idempotency key holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoredKey {
+    pub(crate) payload_hash: Vec<u8>,
+    pub(crate) response: Option<String>,
 }
 
 /// An open transaction scoped to one tenant.
@@ -180,7 +186,7 @@ pub(crate) trait Session: Send + Sized {
 
 /// Opens sessions.
 pub(crate) trait Backend: Send + Sync {
-    type Session: Session;
+    type Session: BusinessSession;
 
     /// Starts a transaction for `tenant`. `write` selects `BEGIN IMMEDIATE`
     /// on SQLite.
@@ -189,4 +195,14 @@ pub(crate) trait Backend: Send + Sync {
         tenant: Uuid,
         write: bool,
     ) -> impl Future<Output = Result<Self::Session, StorageError>> + Send;
+
+    /// Starts a read-only transaction whose statements all see the same
+    /// snapshot of the database.
+    fn begin_snapshot(
+        &self,
+        tenant: Uuid,
+    ) -> impl Future<Output = Result<Self::Session, StorageError>> + Send;
+
+    /// A round trip to the database.
+    fn ping(&self) -> impl Future<Output = Result<(), StorageError>> + Send;
 }

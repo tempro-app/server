@@ -93,8 +93,8 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - name: Test the SQLite and PostgreSQL adapters
-        run: cargo test --package tempro-storage --locked
+      - name: Test the adapters, the HTTP API and the server on both databases
+        run: cargo test --package tempro-storage --package tempro-api --package tempro --locked
 
   docker:
     name: docker build (no push)

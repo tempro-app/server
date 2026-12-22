@@ -6,18 +6,25 @@
 //! true)`, so row-level security scopes it, and the connection must use the
 //! non-owner application role (a member of `tempro_app`).
 
+mod business;
+
+use std::sync::Arc;
+
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 use tempro_core::StorageError;
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
 use crate::error::{
-    DEADLOCK_DETECTED, EXCLUSION_VIOLATION, FOREIGN_KEY_VIOLATION, SERIALIZATION_FAILURE, backend,
-    db, sqlstate,
+    ACQUIRE_TIMEOUT, DEADLOCK_DETECTED, EXCLUSION_VIOLATION, FOREIGN_KEY_VIOLATION,
+    SERIALIZATION_FAILURE, backend, committed, db, sqlstate,
 };
 use crate::migrations::{RevertError, check_target, revert};
-use crate::session::{Backend, Claim, EntryRow, KeyClaim, Kind, Session, Write, parse_status};
+use crate::session::{
+    Backend, Claim, EntryRow, KeyClaim, Kind, Session, StoredKey, Write, parse_status,
+};
 
 pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations/postgres");
 
@@ -26,7 +33,8 @@ pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("migrations
 /// `tempro_app` role if missing, the grants and the row-level security.
 ///
 /// # Errors
-/// [`StorageError::Backend`] when connecting or migrating fails.
+/// [`StorageError::Unavailable`] when the server cannot be reached, and
+/// [`StorageError::Backend`] when it refuses the connection or migrating fails.
 pub async fn migrate_postgres(owner_url: &str) -> Result<(), StorageError> {
     let pool = db(PgPoolOptions::new()
         .max_connections(1)
@@ -71,6 +79,8 @@ macro_rules! entry_columns {
     };
 }
 
+use entry_columns;
+
 /// PostgreSQL storage. Implements the core storage ports.
 #[derive(Debug, Clone)]
 pub struct PostgresStore {
@@ -81,11 +91,19 @@ impl PostgresStore {
     /// Connects as the application role. The role must not own the tables, be
     /// a superuser or have `BYPASSRLS`, or row-level security would not hold.
     ///
+    /// Waits up to 30 seconds for a server that is still starting.
+    ///
     /// # Errors
-    /// [`StorageError::Backend`] when the connection fails.
+    /// [`StorageError::Unavailable`] when the server cannot be reached in
+    /// time, [`StorageError::Backend`] when it refuses the connection.
     pub async fn connect(url: &str, max_connections: u32) -> Result<Self, StorageError> {
+        // The timeout of a pool also limits its first connection, so the
+        // wait uses a pool with the default one, not the one for requests.
+        let startup = PgPoolOptions::new().max_connections(1);
+        db(startup.connect(url).await)?.close().await;
         let pool = db(PgPoolOptions::new()
             .max_connections(max_connections)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
             .connect(url)
             .await)?;
         Ok(Self::from_pool(pool))
@@ -93,10 +111,11 @@ impl PostgresStore {
 
     /// Wraps an existing pool of application-role connections.
     #[must_use]
-    pub const fn from_pool(pool: PgPool) -> Self {
+    pub fn from_pool(pool: PgPool) -> Self {
+        let probe = Arc::default();
         Self {
             engine: Engine {
-                backend: PgBackend { pool },
+                backend: PgBackend { pool, probe },
                 block_attempts: DEFAULT_BLOCK_ATTEMPTS,
             },
         }
@@ -108,6 +127,12 @@ impl PostgresStore {
     pub const fn with_block_attempts(mut self, attempts: u32) -> Self {
         self.engine.block_attempts = attempts;
         self
+    }
+
+    /// Closes every connection, waiting for those in use.
+    pub async fn close(&self) {
+        self.engine.backend.pool.close().await;
+        self.engine.backend.probe.lock().await.take();
     }
 
     /// The underlying pool.
@@ -122,25 +147,63 @@ impl_ports!(PostgresStore);
 #[derive(Debug, Clone)]
 pub(crate) struct PgBackend {
     pool: PgPool,
+    /// The connection of `ping`, opened by the first one. Not a pool: sqlx
+    /// pings a returned connection in the background without a time limit, so
+    /// a silent network would keep it from the next ping.
+    probe: Arc<Mutex<Option<PgConnection>>>,
 }
 
 impl Backend for PgBackend {
     type Session = PgSession;
 
     async fn begin(&self, tenant: Uuid, _write: bool) -> Result<PgSession, StorageError> {
-        let mut tx = db(self.pool.begin().await)?;
-        // Transaction-local: a pooled connection never carries a tenant over.
-        db(sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
-            .bind(tenant.to_string())
-            .execute(&mut *tx)
-            .await)?;
-        Ok(PgSession { tx, tenant })
+        let tx = db(self.pool.begin().await)?;
+        PgSession::scoped(tx, tenant).await
+    }
+
+    async fn begin_snapshot(&self, tenant: Uuid) -> Result<PgSession, StorageError> {
+        // The default READ COMMITTED takes a new snapshot per statement.
+        let begin = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+        let tx = db(self.pool.begin_with(begin).await)?;
+        PgSession::scoped(tx, tenant).await
+    }
+
+    async fn ping(&self) -> Result<(), StorageError> {
+        let mut probe = self.probe.lock().await;
+        if self.pool.is_closed() {
+            return db(Err(sqlx::Error::PoolClosed));
+        }
+        // Taken out while in use: a ping that fails, or that the caller gives
+        // up on, drops the connection.
+        if let Some(mut conn) = probe.take()
+            && conn.ping().await.is_ok()
+        {
+            *probe = Some(conn);
+            return Ok(());
+        }
+        let options = self.pool.connect_options();
+        *probe = Some(db(PgConnection::connect_with(&options).await)?);
+        Ok(())
     }
 }
 
 pub(crate) struct PgSession {
     tx: Transaction<'static, Postgres>,
     tenant: Uuid,
+}
+
+impl PgSession {
+    async fn scoped(
+        mut tx: Transaction<'static, Postgres>,
+        tenant: Uuid,
+    ) -> Result<Self, StorageError> {
+        // Transaction-local: a pooled connection never carries a tenant over.
+        db(sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+            .bind(tenant.to_string())
+            .execute(&mut *tx)
+            .await)?;
+        Ok(Self { tx, tenant })
+    }
 }
 
 fn entry_of(row: &sqlx::postgres::PgRow) -> Result<EntryRow, StorageError> {
@@ -354,10 +417,10 @@ impl Session for PgSession {
         .bind(claim.key)
         .fetch_one(&mut *self.tx)
         .await)?;
-        Ok(Claim::Existing {
+        Ok(Claim::Existing(StoredKey {
             payload_hash: db(row.try_get(0))?,
             response: db(row.try_get(1))?,
-        })
+        }))
     }
 
     async fn complete_key(
@@ -417,12 +480,10 @@ impl Session for PgSession {
     }
 
     async fn commit(self) -> Result<(), StorageError> {
-        db(self.tx.commit().await)
+        committed(self.tx.commit().await)
     }
 
     async fn rollback(self) -> Result<(), StorageError> {
         db(self.tx.rollback().await)
     }
 }
-
-// `EntryStatus` is part of the row type returned above.

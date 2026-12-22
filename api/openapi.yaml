@@ -5,6 +5,24 @@ info:
   description: |
     Public HTTP contract of a tempro server. The API is versioned under `/v1`;
     within a major version fields are only ever added, never removed.
+    Clients must ignore response fields they do not know. Requests are
+    strict: a field that is not documented is refused.
+
+    **Booking without an account.** Under `/v1/businesses/{slug}` a customer
+    sees a business and its openings, books with a name and a phone, and
+    manages the booking with the secret `manage_token` returned once by the
+    booking request. These endpoints are served by processes with the `api`
+    role and always answer `Cache-Control: no-store`.
+
+    **Instants** are RFC 3339 with an offset. Responses use the offset of the
+    business at that moment; requests may use any offset.
+
+    **Errors** share one shape (`Error`). `code` is stable and meant for
+    programs; `message` is meant for developers and may change. Each response
+    lists the codes it can carry in `x-error-codes`.
+
+    **Not included yet:** there is no rate limiting per client address. Put a
+    proxy that provides it in front before exposing a server to the internet.
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -39,7 +57,9 @@ paths:
                 $ref: "#/components/schemas/Probe"
               example: { status: ready }
         "503":
-          description: The process is still starting or is shutting down.
+          description: |
+            The process is still starting, is shutting down, or its database
+            does not answer.
           content:
             application/json:
               schema:
@@ -58,8 +78,705 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Meta"
+  /v1/businesses/{slug}:
+    get:
+      operationId: getBusiness
+      summary: Public profile, services and professionals
+      description: Only active services and professionals are listed.
+      tags: [booking]
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: The business.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Business"
+              example:
+                slug: demo
+                name: Demo Barbershop
+                time_zone: Europe/Madrid
+                currency: EUR
+                locale: es-ES
+                services:
+                  - { id: 00000000-0000-4000-8000-00de00000201, name: Haircut, duration_minutes: 30, price: { amount_minor: 1500, currency: EUR } }
+                staff:
+                  - id: 00000000-0000-4000-8000-00de00000101
+                    name: Marta
+                    service_ids: [00000000-0000-4000-8000-00de00000201]
+        "404":
+          description: The business does not exist.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed. Nothing internal is revealed.
+          x-error-codes: [internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/businesses/{slug}/availability:
+    get:
+      operationId: getAvailability
+      summary: Open starts of a service, by business date
+      description: |
+        Without `staff_id`, a start is open when at least one professional who
+        performs the service can take it. An opening is not a hold: it can be
+        gone when it is booked.
+      tags: [booking]
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - name: service_id
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: staff_id
+          in: query
+          description: Only the openings of this professional.
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          required: true
+          description: First date, in the time zone of the business.
+          schema: { type: string, format: date }
+        - name: days
+          in: query
+          description: How many dates to return.
+          schema: { type: integer, minimum: 1, maximum: 31, default: 7 }
+      responses:
+        "200":
+          description: Every requested date, in order. Dates without openings have no starts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Availability"
+              example:
+                service_id: 00000000-0000-4000-8000-00de00000201
+                staff_id: null
+                time_zone: Europe/Madrid
+                days:
+                  - date: "2030-03-04"
+                    starts: ["2030-03-04T10:00:00+01:00", "2030-03-04T10:15:00+01:00"]
+                  - date: "2030-03-05"
+                    starts: []
+        "404":
+          description: The business, the service or the professional does not exist.
+          x-error-codes: [business_not_found, service_not_found, staff_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: A parameter is missing, unknown or invalid.
+          x-error-codes: [invalid_request]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed. Nothing internal is revealed.
+          x-error-codes: [internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/businesses/{slug}/bookings:
+    post:
+      operationId: createBooking
+      summary: Book an appointment
+      description: |
+        Without `staff_id` the server picks a professional who is free. The
+        response is the only time the `manage_token` is shown: the server
+        keeps just a hash.
+
+        A repeated request with the same `Idempotency-Key` and the same
+        content returns the first booking as it was made, with
+        `manage_token: null`, for 24 hours, even when the start has passed or
+        the service has changed since.
+      tags: [booking]
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewBooking"
+            example:
+              service_id: 00000000-0000-4000-8000-00de00000201
+              start: "2030-03-04T10:00:00+01:00"
+              customer: { name: Ana, phone: "+34 600 111 222" }
+      responses:
+        "201":
+          description: The booking is confirmed (or was already, for a repeated request).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedBooking"
+              example:
+                booking:
+                  id: 7f3c1e0a-5b52-4a3e-9d0f-2f6f0f1c9a11
+                  status: confirmed
+                  start: "2030-03-04T10:00:00+01:00"
+                  end: "2030-03-04T10:30:00+01:00"
+                  time_zone: Europe/Madrid
+                  service: { id: 00000000-0000-4000-8000-00de00000201, name: Haircut, duration_minutes: 30, price: { amount_minor: 1500, currency: EUR } }
+                  staff: { id: 00000000-0000-4000-8000-00de00000101, name: Marta }
+                  customer: { name: Ana, phone: "+34600111222", email: null }
+                  manage_token_expires_at: "2030-03-11T10:30:00+01:00"
+                manage_token: 3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b8550
+        "400":
+          description: The body is not JSON or the `Idempotency-Key` is not a UUID.
+          x-error-codes: [malformed_json, invalid_idempotency_key]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The business, the service or the professional does not exist.
+          x-error-codes: [business_not_found, service_not_found, staff_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: |
+            The start is not available (`openings` has what is left of that
+            date), or the phone holds the maximum of upcoming bookings.
+          x-error-codes: [slot_unavailable, too_many_active_bookings]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: The body is larger than 16 KiB.
+          x-error-codes: [payload_too_large]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: The body is not `application/json`.
+          x-error-codes: [unsupported_media_type]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: |
+            A field is missing, unknown or invalid; the start is too soon or
+            too far ahead; or the `Idempotency-Key` was used with other
+            content.
+          x-error-codes: [invalid_request, invalid_name, invalid_phone, invalid_email, outside_booking_window, idempotency_key_reused]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed. After `outcome_unknown` the change may have been saved; repeat it only with the same `Idempotency-Key`.
+          x-error-codes: [outcome_unknown, internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/businesses/{slug}/booking:
+    get:
+      operationId: getBooking
+      summary: The booking of the manage token
+      tags: [booking]
+      security: [{ manageToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: The booking.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Booking"
+              example:
+                id: 7f3c1e0a-5b52-4a3e-9d0f-2f6f0f1c9a11
+                status: confirmed
+                start: "2030-03-04T10:00:00+01:00"
+                end: "2030-03-04T10:30:00+01:00"
+                time_zone: Europe/Madrid
+                service: { id: 00000000-0000-4000-8000-00de00000201, name: Haircut, duration_minutes: 30, price: { amount_minor: 1500, currency: EUR } }
+                staff: { id: 00000000-0000-4000-8000-00de00000101, name: Marta }
+                customer: { name: Ana, phone: "+34600111222", email: null }
+                manage_token_expires_at: "2030-03-11T10:30:00+01:00"
+        "401":
+          description: |
+            The manage token is missing, malformed, unknown, expired or of
+            another business: all of them get this same answer.
+          x-error-codes: [invalid_manage_token]
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The business does not exist.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed. Nothing internal is revealed.
+          x-error-codes: [internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/businesses/{slug}/booking/cancel:
+    post:
+      operationId: cancelBooking
+      summary: Cancel the booking of the manage token
+      description: |
+        Takes no body. Cancelling a cancelled booking succeeds and changes
+        nothing.
+      tags: [booking]
+      security: [{ manageToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The cancelled booking.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Booking"
+              example:
+                id: 7f3c1e0a-5b52-4a3e-9d0f-2f6f0f1c9a11
+                status: cancelled
+                start: "2030-03-04T10:00:00+01:00"
+                end: "2030-03-04T10:30:00+01:00"
+                time_zone: Europe/Madrid
+                service: { id: 00000000-0000-4000-8000-00de00000201, name: Haircut, duration_minutes: 30, price: { amount_minor: 1500, currency: EUR } }
+                staff: { id: 00000000-0000-4000-8000-00de00000101, name: Marta }
+                customer: { name: Ana, phone: "+34600111222", email: null }
+                manage_token_expires_at: "2030-03-11T10:30:00+01:00"
+        "400":
+          description: The `Idempotency-Key` is not a UUID.
+          x-error-codes: [invalid_idempotency_key]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: |
+            The manage token is missing, malformed, unknown, expired or of
+            another business: all of them get this same answer.
+          x-error-codes: [invalid_manage_token]
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The business does not exist.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The business needs more notice than is left.
+          x-error-codes: [notice_too_short]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed. After `outcome_unknown` the change may have been saved; repeat it only with the same `Idempotency-Key`.
+          x-error-codes: [outcome_unknown, internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/businesses/{slug}/booking/reschedule:
+    post:
+      operationId: rescheduleBooking
+      summary: Move the booking of the manage token
+      description: |
+        Keeps the professional, the duration and the price. The same manage
+        token stays valid, and its expiry follows the new start.
+      tags: [booking]
+      security: [{ manageToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Reschedule"
+            example: { start: "2030-03-05T12:00:00+01:00" }
+      responses:
+        "200":
+          description: The booking at its new start.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Booking"
+              example:
+                id: 7f3c1e0a-5b52-4a3e-9d0f-2f6f0f1c9a11
+                status: confirmed
+                start: "2030-03-05T12:00:00+01:00"
+                end: "2030-03-05T12:30:00+01:00"
+                time_zone: Europe/Madrid
+                service: { id: 00000000-0000-4000-8000-00de00000201, name: Haircut, duration_minutes: 30, price: { amount_minor: 1500, currency: EUR } }
+                staff: { id: 00000000-0000-4000-8000-00de00000101, name: Marta }
+                customer: { name: Ana, phone: "+34600111222", email: null }
+                manage_token_expires_at: "2030-03-12T12:30:00+01:00"
+        "400":
+          description: The body is not JSON or the `Idempotency-Key` is not a UUID.
+          x-error-codes: [malformed_json, invalid_idempotency_key]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: |
+            The manage token is missing, malformed, unknown, expired or of
+            another business: all of them get this same answer.
+          x-error-codes: [invalid_manage_token]
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The business does not exist.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: |
+            The start is not available (`openings` has what is left of that
+            date), the business needs more notice than is left, or the
+            booking is cancelled.
+          x-error-codes: [slot_unavailable, notice_too_short, booking_cancelled]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: The body is larger than 16 KiB.
+          x-error-codes: [payload_too_large]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: The body is not `application/json`.
+          x-error-codes: [unsupported_media_type]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: |
+            The body is invalid, the start is too soon or too far ahead, or
+            the `Idempotency-Key` was used with another start.
+          x-error-codes: [invalid_request, outside_booking_window, idempotency_key_reused]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed. After `outcome_unknown` the change may have been saved; repeat it only with the same `Idempotency-Key`.
+          x-error-codes: [outcome_unknown, internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
+  securitySchemes:
+    manageToken:
+      type: http
+      scheme: bearer
+      description: |
+        The `manage_token` of the booking. It opens one booking of one
+        business and expires 7 days after the appointment ends. Never put it
+        in a URL that reaches a server.
+  parameters:
+    Slug:
+      name: slug
+      in: path
+      required: true
+      description: |
+        The public name of the business: 3 to 63 lower-case letters, digits
+        and single hyphens.
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: |
+        A UUID chosen by the client, the same on every retry of one request,
+        so a retry never acts twice. Remembered for 24 hours.
+        Optional, but always send it: without it, a request whose answer was
+        lost cannot be repeated safely.
+      schema: { type: string, format: uuid }
   schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - not_found
+                - method_not_allowed
+                - business_not_found
+                - service_not_found
+                - staff_not_found
+                - invalid_manage_token
+                - malformed_json
+                - invalid_idempotency_key
+                - unsupported_media_type
+                - payload_too_large
+                - invalid_request
+                - invalid_name
+                - invalid_phone
+                - invalid_email
+                - idempotency_key_reused
+                - outside_booking_window
+                - slot_unavailable
+                - too_many_active_bookings
+                - notice_too_short
+                - booking_cancelled
+                - temporarily_unavailable
+                - outcome_unknown
+                - internal_error
+            message:
+              type: string
+            openings:
+              description: |
+                Only with `slot_unavailable`: what is open now on the business
+                date of the requested start.
+              $ref: "#/components/schemas/Day"
+      example:
+        error:
+          code: slot_unavailable
+          message: The start is no longer available.
+          openings: { date: "2030-03-04", starts: ["2030-03-04T10:15:00+01:00"] }
+    Price:
+      type: object
+      required: [amount_minor, currency]
+      properties:
+        amount_minor:
+          type: integer
+          minimum: 0
+          description: In the minor unit of the currency (cents).
+        currency:
+          type: string
+          description: ISO 4217 code.
+    Service:
+      type: object
+      required: [id, name, duration_minutes, price]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        duration_minutes: { type: integer, minimum: 1 }
+        price:
+          $ref: "#/components/schemas/Price"
+    Business:
+      type: object
+      required: [slug, name, time_zone, currency, locale, services, staff]
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        time_zone:
+          type: string
+          description: IANA name.
+        currency:
+          type: string
+          description: ISO 4217 code.
+        locale:
+          type: string
+          description: BCP 47 language tag.
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/Service"
+        staff:
+          type: array
+          items:
+            type: object
+            required: [id, name, service_ids]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              service_ids:
+                type: array
+                description: The listed services this professional performs.
+                items: { type: string, format: uuid }
+    Day:
+      type: object
+      required: [date, starts]
+      properties:
+        date:
+          type: string
+          format: date
+          description: In the time zone of the business.
+        starts:
+          type: array
+          items: { type: string, format: date-time }
+    Availability:
+      type: object
+      required: [service_id, staff_id, time_zone, days]
+      properties:
+        service_id: { type: string, format: uuid }
+        staff_id: { type: [string, "null"], format: uuid }
+        time_zone: { type: string }
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/Day"
+    NewBooking:
+      type: object
+      required: [service_id, start, customer]
+      additionalProperties: false
+      properties:
+        service_id: { type: string, format: uuid }
+        staff_id:
+          type: [string, "null"]
+          format: uuid
+          description: The chosen professional; anyone free when absent.
+        start: { type: string, format: date-time }
+        customer:
+          type: object
+          required: [name, phone]
+          additionalProperties: false
+          properties:
+            name:
+              type: string
+              description: 1 to 80 characters, no control characters.
+            phone:
+              type: string
+              description: |
+                International number with `+` and country code, 8 to 15
+                digits. Spaces, dashes and parentheses are ignored.
+            email: { type: [string, "null"], format: email }
+    Reschedule:
+      type: object
+      required: [start]
+      additionalProperties: false
+      properties:
+        start: { type: string, format: date-time }
+    Booking:
+      type: object
+      required:
+        - id
+        - status
+        - start
+        - end
+        - time_zone
+        - service
+        - staff
+        - customer
+        - manage_token_expires_at
+      properties:
+        id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [confirmed, cancelled]
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        time_zone: { type: string }
+        service:
+          description: The service and its price as they were when booked.
+          $ref: "#/components/schemas/Service"
+        staff:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: [string, "null"] }
+        customer:
+          type: object
+          required: [name, phone, email]
+          properties:
+            name: { type: string }
+            phone:
+              type: string
+              description: Normalized, for example `+34600111222`.
+            email: { type: [string, "null"], format: email }
+        manage_token_expires_at: { type: string, format: date-time }
+    CreatedBooking:
+      type: object
+      required: [booking, manage_token]
+      properties:
+        booking:
+          $ref: "#/components/schemas/Booking"
+        manage_token:
+          type: [string, "null"]
+          description: |
+            The secret that manages the booking. `null` when the request
+            repeats an earlier one (`Idempotency-Key`): it cannot be shown
+            again.
     Probe:
       type: object
       required: [status]

@@ -10,13 +10,13 @@
 //! - [`PostgresStore`]: an `EXCLUDE` constraint is the guard, row-level
 //!   security scopes every transaction to its tenant.
 //!
-//! Both implement [`tempro_core::BookingStore`], [`tempro_core::BlockStore`],
-//! [`tempro_core::AgendaReader`] and [`tempro_core::StaffRegistry`]. The
+//! Both implement every storage port of [`tempro_core::ports`]. The
 //! command flows (claim the idempotency key, lock, reload, re-validate with
 //! `check_start`, write behind the guard, store the response) are written once
 //! and shared by both adapters.
 
 mod backend;
+mod business_session;
 mod engine;
 mod error;
 mod migrations;

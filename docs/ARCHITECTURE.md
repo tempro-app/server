@@ -3,13 +3,13 @@
 Short overview of the server.
 
 > **Status:** this describes the target design. Today `tempro-core` contains
-> `TimeRange`, `WeeklySchedule`, `Appointment`, the availability engine and
-> the storage ports (`BookingStore`, `BlockStore`, `AgendaReader`,
-> `StaffRegistry`); `tempro-storage` implements them for SQLite and
-> PostgreSQL (see [Persistence implementation notes](#persistence-implementation-notes)).
-> The `Notifier` and `Clock` ports, the HTTP wiring of the storage adapters
-> and the `hub`, `hub-client`, `identity`, `jobs` and `notify` crates are not
-> implemented yet. See the crate status table in the [README](../README.md).
+> the availability engine, the configuration and customer value objects and
+> the ports; `tempro-storage` implements the storage ports for SQLite and
+> PostgreSQL (see [Persistence implementation notes](#persistence-implementation-notes));
+> `tempro-api` serves the [public booking API](#public-booking-api) over them.
+> The panel API, sign-in, the `Notifier` port, realtime, jobs and the `hub`,
+> `hub-client`, `identity`, `jobs` and `notify` crates are not implemented
+> yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
 
@@ -24,7 +24,11 @@ Short overview of the server.
   only by an explicit `tempro migrate --down-to <VERSION>`, which can lose the
   data written since the up.
 
-Every role exposes `/healthz` (liveness) and `/readyz` (readiness).
+Every role exposes `/healthz` (liveness) and `/readyz` (readiness: it also
+fails while the database does not answer a ping within 2 seconds; the ping has
+a connection of its own, so a busy pool is not an outage; on SQLite it reads
+the file). Only the
+`api` role serves the business endpoints.
 Pods are stateless: tokens for sessions, PostgreSQL `LISTEN/NOTIFY` between
 replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
 
@@ -189,10 +193,80 @@ professional" bookings never overlap per professional; the same
 professional id in two tenants never conflicts, and no query reads across
 tenants.
 
-## Next phase: persistence decisions
+## Public booking API
 
-Decisions the storage and API phase must implement. The core above already
-provides `check_start`, `Appointment` and the overlap rule.
+A customer without an account sees a business, books with a name and a phone,
+and manages the booking with a secret token. The endpoints, their fields and
+every error code are in [`api/openapi.yaml`](../api/openapi.yaml).
+
+> **Not ready for public exposure.** There is no rate limiting per client
+> address. Until it exists, a server reachable from the internet needs a
+> proxy that provides it: anyone could otherwise fill an agenda using many
+> phone numbers. The limit of bookings per phone does not prevent that, and
+> phones are not verified.
+
+**Layers.** `tempro-core` holds the value objects (`Slug`, `PhoneNumber`,
+`CustomerName`, `ManageToken`, ...), the policies and the ports. The handlers
+of `tempro-api` only translate HTTP; the use cases (`business/flow.rs`) are
+generic over the ports, and the clock and the randomness are injected (`Clock`,
+`Entropy`), so every test is deterministic.
+
+**From slug to tenant.** `business_slugs` holds only a public slug and a
+tenant id. It is the one table without row-level security, because it is read
+before there is a tenant; the application role can read and insert, not change
+or delete. A slug never changes and is never reused. Everything else is
+tenant-scoped.
+
+**Configuration.** Settings, opening hours, services, professionals and their
+shifts are read in one snapshot together with each `config_version`. Every
+write of the configuration bumps the version of the professionals it affects,
+in the same transaction. A booking command made with an older version fails
+with `StaleConfiguration`; the API reloads and retries a few times, then
+answers `503`. Services are deactivated, never deleted. A professional without
+a public name (created before this API existed) is not listed.
+
+**Bookings.** The `bookings` row is written in the transaction of the agenda
+entry. It snapshots the service, the price and the customer's details, and
+keeps the source and the token hash. Status and times live only in
+`agenda_entries`. There is no customers table yet.
+
+**Manage token.** 32 random bytes, shown once as 64 hexadecimal digits; only
+the SHA-256 is stored, and it is looked up inside the tenant. It travels in the
+`Authorization` header, never in a URL. It expires 7 days after the
+appointment ends (`MANAGE_TOKEN_GRACE`); the expiry is derived from the agenda
+entry, so it follows a reschedule. A missing, malformed, unknown, expired or
+foreign token gets the same `401`.
+
+**Rules checked inside the transaction.** The minimum notice for customers,
+and the maximum of future active bookings per phone (2 by default). On
+PostgreSQL two professionals are two different locks, so the phone has an
+advisory transaction lock of its own. Locks are always taken in the order
+idempotency key, staff rows by ascending id, phone; nothing is locked after
+the phone, so commands cannot deadlock each other. The phone is checked only
+once a professional can really take the start: any other start gets the same
+answer whether or not the phone is at its limit. Writes of the configuration
+lock the tenant's configuration first and then the staff rows, in the same
+ascending order; bookings never take the first one.
+
+**Repeated requests.** The payload hash covers the normalized request, so
+another spelling of the same phone or instant is the same request. A replay is
+looked up before anything is validated: it works after the slot has passed or
+the service is gone. It never resends the token (`manage_token: null`), so a
+client that loses the first response cannot manage that booking online. When
+the database is lost during the `COMMIT`, nobody knows whether the change was
+stored: the answer is `500 outcome_unknown`, not a `503` that invites a retry,
+and only the same key makes repeating it safe.
+
+**Privacy.** Types with personal data or secrets redact their `Debug`. Error
+messages never echo the request and `5xx` never say what failed. A test runs
+every endpoint at the `TRACE` level and searches the logs, those of the
+database drivers included, for tokens, names, phones and emails. Every
+response of these endpoints is `Cache-Control: no-store`.
+
+## Persistence decisions
+
+What the storage and API layers implement on top of `check_start`,
+`Appointment` and the overlap rule.
 
 ### Cancellation
 
@@ -201,9 +275,10 @@ provides `check_start`, `Appointment` and the overlap rule.
   query ignore cancelled rows, so the interval is freed in the same
   transaction and is bookable immediately.
 - Who may cancel: the business (owner, admin, the staff member for their own
-  agenda) and the customer through the `manage_token` link sent by email
-  (only the hash is stored). The customer link respects the business's
-  cancellation policy (minimum notice); the business can always cancel.
+  agenda) and the customer with the `manage_token` returned once by the
+  booking request (only the hash is stored; no email is sent yet). Customers
+  are bound by the minimum notice of the business; the business can always
+  cancel. Only the customer side has an endpoint today.
 - Cancelling an already cancelled appointment succeeds without changes
   (naturally idempotent); the update is guarded by `status = 'active'`.
 - Status transitions are one-way (`active` → `cancelled`). There is no
@@ -229,7 +304,7 @@ row); only an explicit service change takes the service's current timing.
 
 Booking, reschedule and cancel commands accept an `Idempotency-Key` header
 (client-generated UUID). Keys are unique per `(tenant_id, scope, key)`, where
-`scope` is the caller (business user or customer manage link), and stored
+`scope` is the caller (business user, or the booking a manage token opened), and stored
 with a hash of the request payload, the resulting appointment id and
 response, and an expiry (24 h).
 
@@ -242,8 +317,8 @@ response, and an expiry (24 h).
   same key with a different payload returns `422`.
 - Failed outcomes are not stored: the transaction rolls back, releasing the
   key, so a retry runs the command again.
-- The stored response never contains secrets: no plaintext `manage_token`
-  or manage link. Store only what the response needs (ids and times); the
+- The stored response never contains secrets: no plaintext `manage_token`.
+  Store only what the response needs (ids and times); the
   token stays hashed, and a replay does not resend it.
 
 ### Schedule, duration, buffer and step changes with existing bookings
@@ -360,8 +435,7 @@ closed).
   ascending id order to avoid lock cycles. A deadlock victim (`40P01`) of a
   writer that bypasses the lock is rolled back to the savepoint and
   re-validated; a rescheduling victim is reported as `Taken`.
-- *Configuration versions.* Schedules, services and policy are not stored
-  yet, so `staff.config_version` implements the "lock the staff/configuration
+- *Configuration versions.* `staff.config_version` implements the "lock the staff/configuration
   row the change also locks" option: callers pass the version they read, a
   stale one fails with `StaleConfiguration`, and `bump_config_version` takes
   the same lock.
@@ -382,13 +456,14 @@ closed).
   trigger on both backends forbids restoring a cancelled entry. The
   idempotency table is `(tenant_id, operation, caller, idempotency_key)`;
   its response column holds a typed record of identifiers and times, and the
-  manage token never reaches storage (the bookings and token tables are a
-  later phase).
+  manage token never reaches storage: `bookings` holds its hash.
 - *Block merge* joins overlapping blocks only; touching blocks stay separate.
   Merged blocks are cancelled (never deleted) and a new block holds the union.
 - *"Any professional" exhaustion* returns `Rejection::Taken`; the caller
-  recomputes slots with `AgendaReader`. The customer cancellation notice
-  policy and the manage-token check belong to the API phase.
+  recomputes slots with `BusinessDirectory::load_agendas`.
+- *Expand only.* The migration of the public API adds tables, and to `staff`
+  a nullable `name` and a defaulted `active`: the previous binary keeps
+  working on the new schema.
 - *Tests.* The PostgreSQL tests read `TEMPRO_TEST_POSTGRES_URL` (a superuser
   URL; each test creates and drops its own database and connects as
   `tempro_app`). When it is unset they are skipped, unless
@@ -398,7 +473,7 @@ closed).
   `docker run -d --name tempro-pg-test -e POSTGRES_PASSWORD=test -p
   55432:5432 postgres:18-alpine`, then
   `TEMPRO_TEST_POSTGRES_URL=postgres://postgres:test@localhost:55432/postgres
-  cargo test -p tempro-storage`.
+  cargo test --workspace`.
 - *TLS.* `sqlx` uses `tls-rustls-ring-native-roots`: the bundled
   `webpki-roots` are licensed CDLA-Permissive-2.0, which `deny.toml` does not
   allow.
@@ -408,7 +483,7 @@ closed).
 | Layer | Gate |
 |---|---|
 | `tempro-core` | 100% line coverage (CI fails below), property tests, mutation tests (`cargo-mutants`, CI fails if a mutant survives) |
-| Adapters | Integration tests against real SQLite and PostgreSQL |
+| Adapters | Integration tests against real SQLite and PostgreSQL; every response in the API tests is checked against `api/openapi.yaml`; the real binary runs a whole booking on both databases |
 | Panel | Vitest + Testing Library, Playwright end-to-end tests planned |
 | Everything | `rustfmt`, `clippy -D warnings` (pedantic), `cargo-deny`, at most 600 lines per source file (shared `file-length` workflow, settings in `.file-length.json`) |
 

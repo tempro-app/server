@@ -15,6 +15,9 @@
     clippy::panic
 )]
 
+pub mod business;
+pub mod proxy;
+
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -25,17 +28,29 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, PgConnection, PgPool, Row};
 use tempro_core::{
-    AgendaReader, AppointmentId, BlockStore, BookRequest, BookingId, BookingPolicy, BookingStore,
-    BufferPolicy, BusinessCalendar, Caller, CancelRequest, DailyInterval, IdempotencyKey,
-    IdempotencyRequest, PayloadHash, RescheduleRequest, ServiceTiming, StaffConfig, StaffId,
-    StaffRegistry, TenantId, TimeRange, UserId, WeeklySchedule,
+    AgendaReader, AppointmentId, BlockStore, BookRequest, BookingDirectory, BookingId,
+    BookingPolicy, BookingStore, BufferPolicy, BusinessCalendar, BusinessConfigStore,
+    BusinessDirectory, Caller, CancelRequest, DailyInterval, IdempotencyKey, IdempotencyRequest,
+    PayloadHash, RescheduleRequest, ServiceTiming, StaffConfig, StaffId, StaffRegistry, TenantId,
+    TimeRange, UserId, WeeklySchedule,
 };
 use tempro_storage::{PostgresStore, SqliteStore, migrate_postgres};
 use uuid::Uuid;
 
 /// Everything the contract tests need from an adapter.
 pub trait Store:
-    BookingStore + BlockStore + AgendaReader + StaffRegistry + Probe + Clone + Send + Sync + 'static
+    BookingStore
+    + BlockStore
+    + AgendaReader
+    + StaffRegistry
+    + BusinessDirectory
+    + BusinessConfigStore
+    + BookingDirectory
+    + Probe
+    + Clone
+    + Send
+    + Sync
+    + 'static
 {
 }
 
@@ -44,6 +59,9 @@ impl<T> Store for T where
         + BlockStore
         + AgendaReader
         + StaffRegistry
+        + BusinessDirectory
+        + BusinessConfigStore
+        + BookingDirectory
         + Probe
         + Clone
         + Send
@@ -56,6 +74,8 @@ impl<T> Store for T where
 pub trait Probe {
     /// Every agenda row of the tenant, cancelled ones included.
     fn count_entries(&self, tenant: TenantId) -> impl Future<Output = i64> + Send;
+    /// Every booking row of the tenant.
+    fn count_bookings(&self, tenant: TenantId) -> impl Future<Output = i64> + Send;
     /// Every idempotency key row of the tenant.
     fn count_keys(&self, tenant: TenantId) -> impl Future<Output = i64> + Send;
     /// The stored response of the tenant's only idempotency key.
@@ -201,6 +221,7 @@ impl Fixture {
             booking: BookingId::new(Uuid::new_v4()),
             appointment: AppointmentId::new(Uuid::new_v4()),
             candidates: who.iter().map(|&i| self.staff[i].clone()).collect(),
+            record: None,
             idempotency: None,
         }
     }
@@ -210,6 +231,7 @@ impl Fixture {
             tenant: self.tenant,
             appointment,
             now: now(),
+            customer_policy: None,
             idempotency: None,
         }
     }
@@ -228,6 +250,7 @@ impl Fixture {
             service: None,
             now: now(),
             start,
+            customer_policy: None,
             idempotency: None,
         }
     }
@@ -293,6 +316,14 @@ pub async fn sqlite_unmigrated() -> SqliteEnv {
 impl Probe for SqliteStore {
     async fn count_entries(&self, tenant: TenantId) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM agenda_entries WHERE tenant_id = ?1")
+            .bind(tenant.as_uuid())
+            .fetch_one(self.pool())
+            .await
+            .expect("count")
+    }
+
+    async fn count_bookings(&self, tenant: TenantId) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM bookings WHERE tenant_id = ?1")
             .bind(tenant.as_uuid())
             .fetch_one(self.pool())
             .await
@@ -489,6 +520,14 @@ async fn scoped_scalar(
 impl Probe for PostgresStore {
     async fn count_entries(&self, tenant: TenantId) -> i64 {
         scoped_scalar(self, tenant, "SELECT count(*)::text FROM agenda_entries")
+            .await
+            .expect("count")
+            .parse()
+            .expect("number")
+    }
+
+    async fn count_bookings(&self, tenant: TenantId) -> i64 {
+        scoped_scalar(self, tenant, "SELECT count(*)::text FROM bookings")
             .await
             .expect("count")
             .parse()

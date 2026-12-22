@@ -5,6 +5,7 @@ mod config;
 mod database;
 mod demo;
 mod serve;
+mod system;
 mod telemetry;
 
 use std::io::Write as _;
@@ -35,14 +36,14 @@ async fn main() -> anyhow::Result<()> {
             } else {
                 Migrations::Skip
             };
-            // The API does not use the store yet: prepare the database (and
-            // fail fast when it is unreachable), then release it.
+            // Fails fast when the database is unreachable.
             let db = database::open(&config, migrations).await?;
             if config.seed_demo {
                 db.seed_demo().await?;
             }
+            let served = serve::run(config, roles, &db).await;
             db.close().await;
-            serve::run(config, roles).await
+            served
         }
         Command::SchemaVersion => unreachable!("handled above"),
         Command::Migrate {

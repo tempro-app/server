@@ -20,7 +20,7 @@ uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 jiff.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 uuid = { workspace = true, features = ["v4"] }
 serde_json.workspace = true
 sqlx.workspace = true
