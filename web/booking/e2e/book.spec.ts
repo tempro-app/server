@@ -52,6 +52,20 @@ test('a guest books with a name and a phone', async ({ page }) => {
   expect((await download).suggestedFilename()).toBe('demo.ics');
 });
 
+test('a page opened from the printed code books like any other', async ({ page }) => {
+  await page.goto(`${PAGE}?src=qr`);
+  await chooseService(page);
+  await chooseStaff(page, 'Marta');
+  const start = await chooseTime(page);
+  await next(page);
+  await fillDetails(page);
+  await confirm(page);
+  await expect(page.locator('#title-done')).toBeFocused();
+  await page.locator('#view').click();
+  await expect(page).toHaveURL(/\/b\/demo\/booking#[0-9a-f]{64}$/);
+  await expect(page.locator('#booking')).toContainText(clock(start));
+});
+
 test('the booking and the details are remembered until they are forgotten', async ({ page }) => {
   const { start, phone } = await book(page);
   await page.reload();

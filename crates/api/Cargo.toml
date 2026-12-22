@@ -14,6 +14,7 @@ axum.workspace = true
 governor.workspace = true
 ipnet.workspace = true
 jiff.workspace = true
+qrcodegen.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -26,6 +27,7 @@ uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 http-body-util.workspace = true
+rqrr.workspace = true
 serde-saphyr.workspace = true
 sqlx.workspace = true
 tempro-storage.workspace = true

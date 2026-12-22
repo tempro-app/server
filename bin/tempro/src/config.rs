@@ -32,6 +32,9 @@ pub(crate) struct Config {
     /// Insert the demo business (idempotent) when `serve` starts. For local
     /// development and evaluation only.
     pub(crate) seed_demo: bool,
+    /// The address visitors open the server at, such as
+    /// `https://book.example`: the QR codes of the booking pages contain it.
+    pub(crate) public_url: Option<String>,
     /// Logging options.
     pub(crate) log: LogConfig,
     /// Graceful shutdown options.
@@ -138,6 +141,7 @@ impl Default for Config {
             migration_database_url: None,
             migrate_on_start: true,
             seed_demo: false,
+            public_url: None,
             log: LogConfig {
                 filter: "info".to_owned(),
                 format: LogFormat::Pretty,
@@ -158,12 +162,20 @@ const ENV_PREFIX: &str = "TEMPRO_";
 
 /// Whether a blank variable for `key` is the same as none. Compose passes a
 /// variable that is not set as an empty string: that must not hide a limit,
-/// a proxy or a secret key of the file.
+/// a proxy, a secret key or the public address of the file.
 fn blank_means_unset(key: &str) -> bool {
-    key == "trusted_proxies" || key.starts_with("rate_limit__") || key.starts_with("turnstile__")
+    ["public_url", "trusted_proxies"].contains(&key)
+        || key.starts_with("rate_limit__")
+        || key.starts_with("turnstile__")
 }
 
 impl Config {
+    /// The public address, or `None` when it is blank. Not checked yet.
+    pub(crate) fn public_url(&self) -> Option<&str> {
+        let url = self.public_url.as_deref().map(str::trim);
+        url.filter(|url| !url.is_empty())
+    }
+
     /// Loads configuration from defaults, the optional file and the environment.
     ///
     /// # Errors
@@ -360,6 +372,29 @@ mod tests {
             let owner = config.migration_database_url.expect("set");
             assert_eq!(owner.expose(), OWNER_URL);
             assert!(!format!("{owner:?}").contains("s3cr3t-pass"));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn the_public_address_comes_from_the_file_or_the_environment() {
+        const FILE: &str = "https://file.example";
+        Jail::expect_with(|jail| {
+            assert_eq!(load(None).expect("valid").public_url(), None);
+            jail.create_file("tempro.toml", &format!("public_url = '{FILE}'"))?;
+            jail.create_file("blank.toml", "public_url = ' '")?;
+            let file = Some(Path::new("tempro.toml"));
+            assert_eq!(load(file).expect("valid").public_url(), Some(FILE));
+            for blank in ["", "  "] {
+                jail.set_env(var("PUBLIC_URL"), blank);
+                assert_eq!(load(None).expect("valid").public_url(), None);
+                assert_eq!(load(file).expect("valid").public_url(), Some(FILE));
+                let blank_file = load(Some(Path::new("blank.toml"))).expect("valid");
+                assert_eq!(blank_file.public_url(), None);
+            }
+            jail.set_env(var("PUBLIC_URL"), " http://localhost:8080 ");
+            let config = load(file).expect("valid");
+            assert_eq!(config.public_url(), Some("http://localhost:8080"));
             Ok(())
         });
     }

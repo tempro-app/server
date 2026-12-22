@@ -30,6 +30,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- QR code of the booking page at `/b/{slug}/qr.svg`, to print. It needs the
+  new setting `TEMPRO_PUBLIC_URL`, the address visitors use.
 - Booking page at `/b/{slug}`, in the `api` role: a customer books from a phone
   with a name and a phone number, and views, moves or cancels the booking with
   a private link (`/b/{slug}/booking#<token>`). Spanish and English, light and

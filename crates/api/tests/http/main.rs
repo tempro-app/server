@@ -13,6 +13,7 @@ mod contract;
 mod failures;
 mod manage;
 mod pages;
+mod qr;
 mod rate_limit;
 mod requests;
 mod verification;

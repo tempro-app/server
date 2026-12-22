@@ -22,6 +22,9 @@
 #                      turns unavailable on shutdown (default 0)
 #   TEMPRO_SHUTDOWN__TIMEOUT_SECS      upper bound for in-flight requests once
 #                      the listener closes (default 20)
+#   TEMPRO_PUBLIC_URL  the address visitors use, e.g. https://book.example.
+#                      Needed for the QR code of the booking page. Set the
+#                      final domain before printing it (README, "QR code")
 #   TEMPRO_TRUSTED_PROXIES  proxies whose X-Forwarded-For is believed, IP
 #                      addresses or CIDR ranges separated by commas. Set it
 #                      with the proxy profile: without it every visitor counts
@@ -66,6 +69,7 @@ services:
       TEMPRO_LOG__FORMAT: ${TEMPRO_LOG__FORMAT:-json}
       TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS: ${TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS:-0}
       TEMPRO_SHUTDOWN__TIMEOUT_SECS: ${TEMPRO_SHUTDOWN__TIMEOUT_SECS:-20}
+      TEMPRO_PUBLIC_URL: ${TEMPRO_PUBLIC_URL:-}
       TEMPRO_TRUSTED_PROXIES: ${TEMPRO_TRUSTED_PROXIES:-}
       TEMPRO_RATE_LIMIT__READ_BURST: ${TEMPRO_RATE_LIMIT__READ_BURST:-60}
       TEMPRO_RATE_LIMIT__READ_PER_MINUTE: ${TEMPRO_RATE_LIMIT__READ_PER_MINUTE:-120}
@@ -90,6 +94,7 @@ services:
       TEMPRO_LOG__FORMAT: ${TEMPRO_LOG__FORMAT:-json}
       TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS: ${TEMPRO_SHUTDOWN__DRAIN_DELAY_SECS:-0}
       TEMPRO_SHUTDOWN__TIMEOUT_SECS: ${TEMPRO_SHUTDOWN__TIMEOUT_SECS:-20}
+      TEMPRO_PUBLIC_URL: ${TEMPRO_PUBLIC_URL:-}
       TEMPRO_TRUSTED_PROXIES: ${TEMPRO_TRUSTED_PROXIES:-}
       TEMPRO_RATE_LIMIT__READ_BURST: ${TEMPRO_RATE_LIMIT__READ_BURST:-60}
       TEMPRO_RATE_LIMIT__READ_PER_MINUTE: ${TEMPRO_RATE_LIMIT__READ_PER_MINUTE:-120}
