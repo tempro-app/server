@@ -20,6 +20,20 @@ macro_rules! due {
     };
 }
 
+/// Expressions read the values from before the update.
+pub const CLAIM: &str = concat!(
+    "UPDATE jobs SET \
+       attempts = attempts + (attempts < max_attempts), \
+       locked_until = CASE WHEN attempts < max_attempts THEN ?3 END, \
+       failed_at = CASE WHEN attempts < max_attempts THEN NULL ELSE ?2 END, \
+       last_error = CASE WHEN attempts < max_attempts THEN last_error ELSE ?4 END \
+     WHERE id IN (SELECT id ",
+    due!(),
+    " ORDER BY run_at, id LIMIT ?5) \
+     RETURNING id, tenant_id, kind, payload, run_at, attempts, max_attempts, \
+               failed_at IS NOT NULL"
+);
+
 impl JobSession for SqliteSession {
     async fn insert_job(&mut self, job: &JobRow) -> Result<(), StorageError> {
         known(
@@ -54,26 +68,14 @@ impl JobBackend for SqliteBackend {
             return Ok(Vec::new());
         }
         let mut tx = db(self.pool.begin_with("BEGIN IMMEDIATE").await)?;
-        // Expressions read the values from before the update.
-        let rows = db(sqlx::query(concat!(
-            "UPDATE jobs SET \
-               attempts = attempts + (attempts < max_attempts), \
-               locked_until = CASE WHEN attempts < max_attempts THEN ?3 END, \
-               failed_at = CASE WHEN attempts < max_attempts THEN NULL ELSE ?2 END, \
-               last_error = CASE WHEN attempts < max_attempts THEN last_error ELSE ?4 END \
-             WHERE id IN (SELECT id ",
-            due!(),
-            " ORDER BY run_at, id LIMIT ?5) \
-             RETURNING id, tenant_id, kind, payload, run_at, attempts, max_attempts, \
-                       failed_at IS NOT NULL"
-        ))
-        .bind(&kinds)
-        .bind(query.now)
-        .bind(query.leased_until)
-        .bind(query.abandoned)
-        .bind(query.limit)
-        .fetch_all(&mut *tx)
-        .await)?;
+        let rows = db(sqlx::query(CLAIM)
+            .bind(&kinds)
+            .bind(query.now)
+            .bind(query.leased_until)
+            .bind(query.abandoned)
+            .bind(query.limit)
+            .fetch_all(&mut *tx)
+            .await)?;
         let claimed = rows.iter().map(|row| claimed_row!(row)).collect();
         committed(tx.commit().await)?;
         claimed

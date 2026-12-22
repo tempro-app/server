@@ -41,6 +41,16 @@ impl TestClock {
     pub fn set(&self, now: Timestamp) {
         *self.0.lock().expect("clock") = now;
     }
+
+    /// From now on, asking for the time panics.
+    pub fn break_down(&self) {
+        let clock = self.0.clone();
+        let broken = std::thread::spawn(move || {
+            let _held = clock.lock();
+            panic!("expected by this test");
+        });
+        broken.join().expect_err("panics");
+    }
 }
 
 impl Clock for TestClock {

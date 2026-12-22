@@ -51,9 +51,11 @@ pub enum Settlement {
 ///
 /// - A job runs **at least once**: it is deleted only by
 ///   [`JobQueue::complete`], so a worker that dies after doing the work and
-///   before that call leaves it to be done again.
+///   before that call leaves it to be done again, unless that was its last
+///   attempt: then the next claim marks it as failed.
 /// - One attempt holds a job at a time, from the claim until its lease ends.
-///   Claiming counts the attempt, before anything runs.
+///   Claiming counts the attempt, before anything runs: also when the answer
+///   of the claim is lost and nothing ever runs.
 /// - The outcome of an attempt is accepted only from the attempt that holds
 ///   the job ([`JobClaim`]).
 /// - Failed jobs are kept, never claimed again.
@@ -77,7 +79,8 @@ pub trait JobQueue: Send + Sync {
     ///
     /// # Errors
     /// A backend failure. After [`StorageError::OutcomeUnknown`] the jobs may
-    /// stay held, with the attempt counted, until the lease ends.
+    /// stay held, with the attempt counted, until the lease ends. The same
+    /// holds for a call dropped before it answered.
     fn claim(
         &self,
         request: ClaimRequest,

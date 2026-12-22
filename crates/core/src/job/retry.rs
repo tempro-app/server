@@ -21,7 +21,8 @@ pub struct RetryPolicy {
 }
 
 impl Default for RetryPolicy {
-    /// From half a minute to an hour.
+    /// From half a minute to an hour, before the jitter: the first retry
+    /// comes after 15 to 30 seconds and the longest waits take 30 to 60 minutes.
     fn default() -> Self {
         Self {
             base: Duration::from_secs(30),

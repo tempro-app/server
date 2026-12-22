@@ -24,13 +24,22 @@ async fn visible(conn: &mut PgConnection) -> i64 {
 }
 
 async fn insert(conn: &mut PgConnection, tenant: TenantId) -> Result<(), sqlx::Error> {
+    insert_payload(conn, tenant, "{}").await
+}
+
+async fn insert_payload(
+    conn: &mut PgConnection,
+    tenant: TenantId,
+    payload: &str,
+) -> Result<(), sqlx::Error> {
     let NewJob { id, .. } = job(now());
     sqlx::query(
         "INSERT INTO jobs (id, tenant_id, kind, payload, run_at, max_attempts) \
-         VALUES ($1, $2, 'test.greet', '{}', now(), 1)",
+         VALUES ($1, $2, 'test.greet', $3, now(), 1)",
     )
     .bind(id.as_uuid())
     .bind(tenant.as_uuid())
+    .bind(payload)
     .execute(conn)
     .await
     .map(|_| ())
@@ -189,6 +198,19 @@ async fn a_locked_job_is_skipped() {
     assert_eq!(batch.jobs.len(), 1);
 }
 
+/// Producers cannot build such a job; the table refuses it as well.
+#[tokio::test]
+async fn a_payload_that_is_no_object_is_refused() {
+    let env = require_pg!();
+    let tenant = fixture(&env.store, 0).await.tenant;
+    let mut conn = super::admin_conn(&env).await;
+    insert_payload(&mut conn, tenant, "{}")
+        .await
+        .expect("object");
+    let refused = insert_payload(&mut conn, tenant, "[]").await;
+    assert_eq!(code(&refused.expect_err("array")), "23514");
+}
+
 #[tokio::test]
 async fn the_index_serves_the_claim_query() {
     let env = require_pg!();
@@ -197,15 +219,16 @@ async fn the_index_serves_the_claim_query() {
     for sql in ["SET enable_seqscan = off", "SET enable_bitmapscan = off"] {
         sqlx::query(sql).execute(&mut conn).await.expect(sql);
     }
-    let plan: Vec<String> = sqlx::query_scalar(
-        "EXPLAIN SELECT id FROM jobs WHERE failed_at IS NULL AND run_at <= now() \
-           AND (locked_until IS NULL OR locked_until <= now()) \
-           AND kind = ANY(ARRAY['test.greet']) \
-         ORDER BY run_at, id LIMIT 5 FOR UPDATE SKIP LOCKED",
-    )
-    .fetch_all(&mut conn)
-    .await
-    .expect("plan");
+    let explain = format!("EXPLAIN {}", tempro_storage::POSTGRES_CLAIM);
+    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(explain))
+        .bind(vec!["test.greet"])
+        .bind(1_i64)
+        .bind(2_i64)
+        .bind("lease_expired")
+        .bind(5_i64)
+        .fetch_all(&mut conn)
+        .await
+        .expect("plan");
     let plan = plan.join("\n");
     assert!(plan.contains("jobs_due_idx"), "{plan}");
     assert!(!plan.contains("Sort"), "{plan}");

@@ -52,7 +52,7 @@ pub use ids::{
 };
 pub use job::{
     ClaimedJob, JobClaim, JobError, JobErrorCode, JobKind, JobPayload, MAX_JOB_NAME_LEN, NewJob,
-    RetryPolicy, RetryPolicyError,
+    RetryPolicy, RetryPolicyError, StoredPayload,
 };
 pub use manage_token::{MANAGE_TOKEN_GRACE, ManageToken, ManageTokenHash, manage_token_expiry};
 pub use ports::{

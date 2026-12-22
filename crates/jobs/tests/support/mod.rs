@@ -17,7 +17,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use tempro_core::{
     ClaimRequest, ClaimedJob, ClaimedJobs, Clock, Entropy, EntropyError, JobClaim, JobErrorCode,
-    JobId, JobKind, JobPayload, JobQueue, NewJob, RetryPolicy, Settlement, StorageError, TenantId,
+    JobId, JobKind, JobQueue, NewJob, RetryPolicy, Settlement, StorageError, StoredPayload,
+    TenantId,
 };
 use tempro_jobs::{HandlerFuture, JobHandler, JobRegistry, Worker, WorkerOptions, WorkerSettings};
 use tokio::sync::oneshot;
@@ -54,6 +55,12 @@ pub enum Fault {
     Slow,
     /// Every call waits forever.
     Silent,
+    /// The next call never reaches the database, and waits forever.
+    RequestLost,
+    /// The next result is stored, but the call waits forever.
+    AnswerLost,
+    /// The next call panics.
+    Broken,
 }
 
 #[derive(Clone, Default)]
@@ -69,7 +76,7 @@ impl FakeQueue {
                 id: JobId::new(Uuid::new_v4()),
                 tenant: TenantId::new(Uuid::nil()),
                 kind: GREET,
-                payload: JobPayload::from_stored("{\"secret\":\"payload\"}".to_owned()),
+                payload: StoredPayload::new("{\"secret\":\"payload\"}".to_owned()),
                 run_at: Timestamp::UNIX_EPOCH,
                 attempt: 0,
                 max_attempts,
@@ -88,13 +95,28 @@ impl FakeQueue {
     async fn network(&self) -> Result<(), StorageError> {
         let fault = *self.fault.lock().unwrap();
         match fault {
-            Fault::None => Ok(()),
+            Fault::None | Fault::AnswerLost => Ok(()),
             Fault::Down => Err(StorageError::Unavailable("down".to_owned())),
             Fault::Slow => {
                 tokio::time::sleep(secs(3)).await;
                 Ok(())
             }
             Fault::Silent => std::future::pending().await,
+            Fault::RequestLost => {
+                self.set(Fault::None);
+                std::future::pending().await
+            }
+            Fault::Broken => {
+                self.set(Fault::None);
+                panic!("secret of a panic")
+            }
+        }
+    }
+
+    /// Another worker takes the held jobs, as if their leases had ended.
+    pub fn steal(&self) {
+        for (job, _) in &mut self.state.lock().unwrap().held {
+            job.attempt += 1;
         }
     }
 
@@ -111,7 +133,17 @@ impl FakeQueue {
         self.state.lock().unwrap().held.len()
     }
 
-    fn settle(&self, claim: JobClaim, end: End) -> Settlement {
+    async fn settle(&self, claim: JobClaim, end: End) -> Result<Settlement, StorageError> {
+        self.network().await?;
+        let settled = self.store(claim, end);
+        if *self.fault.lock().unwrap() == Fault::AnswerLost {
+            self.set(Fault::None);
+            std::future::pending::<()>().await;
+        }
+        Ok(settled)
+    }
+
+    fn store(&self, claim: JobClaim, end: End) -> Settlement {
         let mut state = self.state.lock().unwrap();
         let found = state.held.iter().position(|(job, _)| job.claim() == claim);
         let Some(index) = found else {
@@ -161,8 +193,7 @@ impl JobQueue for FakeQueue {
     }
 
     async fn complete(&self, claim: JobClaim) -> Result<Settlement, StorageError> {
-        self.network().await?;
-        Ok(self.settle(claim, End::Done))
+        self.settle(claim, End::Done).await
     }
 
     async fn retry(
@@ -171,8 +202,7 @@ impl JobQueue for FakeQueue {
         run_at: Timestamp,
         error: JobErrorCode,
     ) -> Result<Settlement, StorageError> {
-        self.network().await?;
-        Ok(self.settle(claim, End::Retry(error.as_str(), run_at)))
+        self.settle(claim, End::Retry(error.as_str(), run_at)).await
     }
 
     async fn fail(
@@ -181,8 +211,7 @@ impl JobQueue for FakeQueue {
         _: Timestamp,
         error: JobErrorCode,
     ) -> Result<Settlement, StorageError> {
-        self.network().await?;
-        Ok(self.settle(claim, End::Failed(error.as_str())))
+        self.settle(claim, End::Failed(error.as_str())).await
     }
 }
 
@@ -280,13 +309,13 @@ pub fn size(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).expect("positive")
 }
 
-/// Polls every 2 s, two jobs at a time, 10 s each, leased for 30 s.
+/// Polls every 2 s, two jobs at a time, 10 s each, leased for 70 s.
 pub fn options() -> WorkerOptions {
     WorkerOptions {
         poll_interval: secs(2),
         concurrency: size(2),
         handler_timeout: secs(10),
-        lease: secs(30),
+        lease: secs(70),
         storage_pause: secs(7),
         shutdown_timeout: secs(5),
         retry: RetryPolicy::new(secs(60), secs(600)).expect("policy"),

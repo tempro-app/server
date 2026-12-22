@@ -18,8 +18,10 @@ use jiff::{SignedDuration, Timestamp};
 use support::jobs::{GREET, JobProbe, job};
 use support::{Store, fixture};
 use tempro_core::{ClaimedJob, Clock, Entropy, EntropyError, JobQueue};
-use tempro_jobs::{HandlerFuture, JobHandler, JobRegistry, Worker, WorkerOptions, WorkerSettings};
-use tempro_storage::{PostgresStore, SqliteStore};
+use tempro_jobs::{
+    CALL_TIMEOUT, HandlerFuture, JobHandler, JobRegistry, Worker, WorkerOptions, WorkerSettings,
+};
+use tempro_storage::{ACQUIRE_TIMEOUT, BUSY_TIMEOUT, PostgresStore, SqliteStore};
 use tokio::sync::Notify;
 
 const DATABASE: &str = "TEMPRO_JOBS_TEST_DATABASE";
@@ -166,7 +168,12 @@ async fn a_killed_process_loses_no_job<S: Store>(store: S, url: &str) {
     );
 
     let mut second = start(url, &journal, true);
-    let status = second.0.wait().expect("wait");
+    let mut ended = None;
+    wait_for("end", || {
+        ended = second.0.try_wait().expect("wait");
+        ended.is_some()
+    });
+    let status = ended.expect("ended");
     assert!(status.success(), "{status}");
     assert_eq!(
         lines(),
@@ -190,4 +197,10 @@ async fn on_postgres() {
         return;
     };
     a_killed_process_loses_no_job(env.store.clone(), &env.app_url).await;
+}
+
+/// Otherwise the worker would give up calls that are only waiting their turn.
+#[test]
+fn a_call_may_wait_as_long_as_the_storage_does() {
+    assert!(CALL_TIMEOUT > ACQUIRE_TIMEOUT + BUSY_TIMEOUT);
 }

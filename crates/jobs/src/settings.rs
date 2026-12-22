@@ -5,9 +5,15 @@ use std::time::Duration;
 
 use tempro_core::RetryPolicy;
 
-/// What a lease must last beyond the time limit of a handler: enough to store
-/// the result, so that nobody else takes the job meanwhile.
-pub const LEASE_MARGIN: Duration = Duration::from_secs(10);
+/// How long one call to the queue may take. Longer than an adapter may wait
+/// for a connection and a lock (20 seconds on SQLite): it only ends calls that
+/// a silent network would keep forever.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// What a lease must last beyond the time limit of a handler and one storage
+/// pause: two calls, so that a result whose first call hangs is still stored
+/// before anybody else takes the job.
+pub const LEASE_MARGIN: Duration = Duration::from_secs(2 * CALL_TIMEOUT.as_secs());
 
 /// The options of a worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,7 +25,8 @@ pub struct WorkerOptions {
     /// The time limit of one attempt.
     pub handler_timeout: Duration,
     /// How long a claimed job is held. At least `handler_timeout` plus
-    /// [`LEASE_MARGIN`]. A job whose process died waits for this.
+    /// `storage_pause` plus [`LEASE_MARGIN`]. A job whose process died waits
+    /// for this.
     pub lease: Duration,
     /// The pause after an error of the storage.
     pub storage_pause: Duration,
@@ -43,6 +50,13 @@ impl Default for WorkerOptions {
     }
 }
 
+impl WorkerOptions {
+    /// The end of the lease that is kept to store the result.
+    pub(crate) const fn reserve(&self) -> Duration {
+        self.storage_pause.saturating_add(LEASE_MARGIN)
+    }
+}
+
 /// Why options cannot work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsError {
@@ -50,7 +64,7 @@ pub enum SettingsError {
     #[error("the poll interval, the handler timeout and the storage pause must not be zero")]
     ZeroDuration,
     /// A job could be taken by another worker while it still runs.
-    #[error("the lease must last at least 10 seconds longer than the handler timeout")]
+    #[error("the lease must outlast the handler timeout and the storage pause by 50 seconds")]
     LeaseTooShort,
 }
 
@@ -72,7 +86,7 @@ impl WorkerSettings {
         if pauses.iter().any(Duration::is_zero) {
             return Err(SettingsError::ZeroDuration);
         }
-        if options.lease < options.handler_timeout.saturating_add(LEASE_MARGIN) {
+        if options.lease < options.handler_timeout.saturating_add(options.reserve()) {
             return Err(SettingsError::LeaseTooShort);
         }
         Ok(Self(options))

@@ -70,6 +70,7 @@ api_tests! {
     verification::a_repeated_request_needs_no_new_token,
     verification::simultaneous_repeated_requests_with_one_token_make_one_booking,
     verification::a_request_that_lost_its_token_to_its_twin_replays,
+    failures::a_panic_is_an_answer_and_reveals_nothing,
     failures::a_busy_pool_is_not_an_outage,
     failures::a_closed_database_reveals_nothing,
 }

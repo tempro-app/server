@@ -4,8 +4,9 @@
 //! The first shutdown signal stops claiming at once, while the server still
 //! drains. Running jobs may go on for as long as the server may take to shut
 //! down (the drain delay plus the timeout), so the worker never makes a
-//! shutdown longer. A second signal ends both immediately; whatever was
-//! running runs again when its lease ends.
+//! shutdown longer. A second signal ends both immediately; when their lease
+//! ends, the jobs that were running run again, or are given up if that was
+//! their last attempt.
 
 use std::io;
 use std::sync::Arc;
@@ -228,5 +229,15 @@ mod tests {
         let failure = timeout(LIMIT, run).await.expect("ends");
         let failure = failure.expect_err("reported").to_string();
         assert_eq!(failure, "job worker failed");
+    }
+
+    /// Tests always unwind, so only the profile itself can tell. With `abort`
+    /// one panicking handler would end the API too.
+    #[test]
+    fn the_released_binary_unwinds() {
+        use figment::providers::{Format as _, Toml};
+        let workspace = Toml::string(include_str!("../../../Cargo.toml"));
+        let panic = figment::Figment::from(workspace).extract_inner("profile.release.panic");
+        assert_eq!(panic, Ok("unwind".to_owned()));
     }
 }

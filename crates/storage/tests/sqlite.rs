@@ -366,21 +366,40 @@ async fn an_idle_poll_does_not_need_the_write_lock() {
     writer.execute("ROLLBACK").await.expect("release");
 }
 
+/// Producers cannot build such a job; the table refuses it as well.
+#[tokio::test]
+async fn a_payload_that_is_no_object_is_refused() {
+    let env = sqlite().await;
+    let tenant = fixture(&env.store, 0).await.tenant.as_uuid();
+    for (payload, accepted) in [("{}", true), ("[]", false)] {
+        let insert = "INSERT INTO jobs (id, tenant_id, kind, payload, run_at, max_attempts) \
+                      VALUES (?1, ?2, 'test.greet', ?3, 1, 1)";
+        let done = sqlx::query(insert)
+            .bind(job(now()).id.as_uuid())
+            .bind(tenant)
+            .bind(payload)
+            .execute(env.store.pool())
+            .await;
+        assert_eq!(done.is_ok(), accepted, "{payload}: {done:?}");
+    }
+}
+
 #[tokio::test]
 async fn the_index_serves_the_claim_query() {
     let env = sqlite().await;
-    let plan: Vec<String> = sqlx::query(
-        "EXPLAIN QUERY PLAN SELECT id FROM jobs WHERE failed_at IS NULL AND run_at <= 1 \
-           AND (locked_until IS NULL OR locked_until <= 1) \
-           AND kind IN (SELECT value FROM json_each('[\"test.greet\"]')) \
-         ORDER BY run_at, id LIMIT 5",
-    )
-    .fetch_all(env.store.pool())
-    .await
-    .expect("plan")
-    .iter()
-    .map(|row| row.get::<String, _>("detail"))
-    .collect();
+    let explain = format!("EXPLAIN QUERY PLAN {}", tempro_storage::SQLITE_CLAIM);
+    let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(explain))
+        .bind("[\"test.greet\"]")
+        .bind(1_i64)
+        .bind(2_i64)
+        .bind("lease_expired")
+        .bind(5_i64)
+        .fetch_all(env.store.pool())
+        .await
+        .expect("plan")
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect();
     let plan = plan.join("\n");
     assert!(plan.contains("jobs_due_idx (run_at<?)"), "{plan}");
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");

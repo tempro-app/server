@@ -128,7 +128,7 @@ pub struct JobPayload(String);
 
 impl JobPayload {
     /// A payload of named identifiers. There is no way to put anything else
-    /// into a new job, on purpose. The last one wins when a name repeats.
+    /// into a [`NewJob`], on purpose. The last one wins when a name repeats.
     ///
     /// # Errors
     /// [`JobError::InvalidName`].
@@ -145,12 +145,6 @@ impl JobPayload {
         Ok(Self(format!("{{{}}}", fields.join(","))))
     }
 
-    /// A payload as stored, for the storage adapters.
-    #[must_use]
-    pub const fn from_stored(json: String) -> Self {
-        Self(json)
-    }
-
     /// The JSON text.
     #[must_use]
     pub fn as_json(&self) -> &str {
@@ -161,6 +155,32 @@ impl JobPayload {
 impl fmt::Debug for JobPayload {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("JobPayload(redacted)")
+    }
+}
+
+/// The payload of a job read from the queue. A type of its own, so that text
+/// that comes from anywhere else cannot get into a new job. `Debug` never
+/// shows it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StoredPayload(String);
+
+impl StoredPayload {
+    /// The JSON text as stored.
+    #[must_use]
+    pub const fn new(json: String) -> Self {
+        Self(json)
+    }
+
+    /// The JSON text.
+    #[must_use]
+    pub fn as_json(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for StoredPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("StoredPayload(redacted)")
     }
 }
 
@@ -190,7 +210,7 @@ pub struct ClaimedJob {
     /// What to do.
     pub kind: JobKind,
     /// With which rows.
-    pub payload: JobPayload,
+    pub payload: StoredPayload,
     /// When it was due.
     pub run_at: Timestamp,
     /// The number of this attempt; the first is 1.

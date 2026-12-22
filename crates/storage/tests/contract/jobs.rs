@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 
 use jiff::SignedDuration;
 use tempro_core::{
-    ClaimedJob, JobErrorCode, JobId, JobKind, JobPayload, NewJob, Settlement, StorageError,
+    ClaimedJob, JobErrorCode, JobId, JobKind, NewJob, Settlement, StorageError, StoredPayload,
     TenantId,
 };
 use uuid::Uuid;
@@ -39,7 +39,7 @@ pub(super) async fn a_job_survives_a_restart_and_is_deleted_when_done<S: Store>(
         id: new.id,
         tenant: f.tenant,
         kind: GREET,
-        payload: new.payload,
+        payload: StoredPayload::new(new.payload.as_json().to_owned()),
         run_at: now(),
         attempt: 1,
         max_attempts: 3,
@@ -244,8 +244,12 @@ pub(super) async fn concurrent_workers_take_each_job_once<S: Store>(store: S) {
         taken.extend(worker.await.expect("worker"));
     }
     // A worker stops early if the others hold every row at that moment.
-    while let Some(job) = store.claim(claim(9)).await.expect("claim").jobs.pop() {
-        taken.push(job.id);
+    loop {
+        let batch = store.claim(claim(9)).await.expect("claim");
+        if batch.jobs.is_empty() {
+            break;
+        }
+        taken.extend(ids(&batch.jobs));
     }
     assert_eq!(taken.len(), 100, "none twice");
     assert_eq!(taken.into_iter().collect::<BTreeSet<_>>(), expected);
@@ -256,13 +260,6 @@ pub(super) async fn a_refused_batch_stores_no_job<S: Store>(store: S) {
     let twin = job(now());
     let repeated = vec![job(now()), twin.clone(), twin];
     let refused = store.enqueue(f.tenant, repeated).await;
-    assert!(matches!(refused, Err(StorageError::Backend(_))));
-    // Producers cannot build this one; the table refuses it as well.
-    let text = NewJob {
-        payload: JobPayload::from_stored("[]".to_owned()),
-        ..job(now())
-    };
-    let refused = store.enqueue(f.tenant, vec![text]).await;
     assert!(matches!(refused, Err(StorageError::Backend(_))));
     assert!(store.stored_jobs(f.tenant).await.is_empty());
 

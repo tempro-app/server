@@ -2,8 +2,8 @@
 
 use jiff::Timestamp;
 use tempro_core::{
-    ClaimRequest, ClaimedJob, ClaimedJobs, JobClaim, JobErrorCode, JobId, JobKind, JobPayload,
-    NewJob, Settlement, StorageError, TenantId,
+    ClaimRequest, ClaimedJob, ClaimedJobs, JobClaim, JobErrorCode, JobId, JobKind, NewJob,
+    Settlement, StorageError, StoredPayload, TenantId,
 };
 
 use super::{Engine, Step, conclude, corrupt, instant};
@@ -44,7 +44,7 @@ fn job_of(row: ClaimedRow) -> Result<ClaimedJob, StorageError> {
         id: JobId::new(row.id),
         tenant: TenantId::new(row.tenant),
         kind: JobKind::parse(row.kind).map_err(|e| corrupt(e.to_string()))?,
-        payload: JobPayload::from_stored(row.payload),
+        payload: StoredPayload::new(row.payload),
         run_at: instant(row.run_at)?,
         attempt: count(row.attempts)?,
         max_attempts: count(row.max_attempts)?,

@@ -127,6 +127,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A panic no longer ends the server (`panic = "unwind"` in release builds): the
+  request gets a `500` in the usual shape, `outcome_unknown` if it could have
+  changed something, and a job counts as a failed attempt.
 - `/readyz` answers `503` while the database does not answer within 2 seconds,
   in every role. Unknown addresses and methods answer with the JSON error
   shape.

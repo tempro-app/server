@@ -8,7 +8,8 @@
 //! # Delivery is at least once
 //!
 //! A job is deleted after its handler succeeded. If the process stops, or the
-//! database is lost, between the two, the job runs again. So a handler:
+//! database is lost, between the two, the job runs again, or is given up if
+//! that was its last attempt. So a handler:
 //!
 //! - passes [`tempro_core::ClaimedJob::id`], the same in every attempt, as the
 //!   idempotency key of whatever it calls, or checks whether the work is
@@ -24,12 +25,13 @@
 //! A handler returns `Ok`, [`JobFailure::Retry`] or [`JobFailure::Permanent`].
 //! Taking too long and panicking count as `Retry`. A retry waits according to
 //! the [`tempro_core::RetryPolicy`]; after the last attempt the job is kept
-//! as failed. An attempt counts when it starts, so a job that takes the
-//! process down with it is given up too.
+//! as failed. An attempt counts when it is claimed, so a job that takes the
+//! process down with it is given up too, and a claim whose answer is lost uses
+//! an attempt although nothing ran.
 //!
-//! **Panics are only isolated where they unwind.** The release profile of
-//! this workspace aborts: there, a panic ends the process, and the job runs
-//! again when its lease ends, up to its last attempt.
+//! Containing panics needs `panic = "unwind"`, which the release profile of
+//! this workspace sets. A stack overflow or a lack of memory still ends the
+//! process.
 //!
 //! # Limits
 //!
@@ -44,5 +46,5 @@ mod settings;
 mod worker;
 
 pub use handler::{HandlerFuture, JobFailure, JobHandler, JobRegistry, RegistryError};
-pub use settings::{LEASE_MARGIN, SettingsError, WorkerOptions, WorkerSettings};
+pub use settings::{CALL_TIMEOUT, LEASE_MARGIN, SettingsError, WorkerOptions, WorkerSettings};
 pub use worker::{PANIC, TIMEOUT, Worker};

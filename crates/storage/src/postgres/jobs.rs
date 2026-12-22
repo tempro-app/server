@@ -27,6 +27,27 @@ impl PgBackend {
     }
 }
 
+/// `SKIP LOCKED`: rows that another worker is claiming right now are not waited
+/// for. Expressions read the values from before the update.
+pub const CLAIM: &str = "WITH due AS ( \
+        SELECT id FROM jobs \
+        WHERE failed_at IS NULL AND run_at <= to_timestamp($2::bigint) \
+          AND (locked_until IS NULL OR locked_until <= to_timestamp($2::bigint)) \
+          AND kind = ANY($1) \
+        ORDER BY run_at, id LIMIT $5 \
+        FOR UPDATE SKIP LOCKED \
+    ) \
+    UPDATE jobs j SET \
+      attempts = CASE WHEN attempts < max_attempts THEN attempts + 1 ELSE attempts END, \
+      locked_until = CASE WHEN attempts < max_attempts \
+                          THEN to_timestamp($3::bigint) END, \
+      failed_at = CASE WHEN attempts < max_attempts \
+                       THEN NULL ELSE to_timestamp($2::bigint) END, \
+      last_error = CASE WHEN attempts < max_attempts THEN last_error ELSE $4 END \
+    FROM due WHERE j.id = due.id \
+    RETURNING j.id, tenant_id, kind, payload, EXTRACT(EPOCH FROM run_at)::bigint, \
+              attempts, max_attempts, failed_at IS NOT NULL";
+
 impl JobSession for PgSession {
     async fn insert_job(&mut self, job: &JobRow) -> Result<(), StorageError> {
         known(
@@ -49,35 +70,14 @@ impl JobSession for PgSession {
 impl JobBackend for PgBackend {
     async fn claim_jobs(&self, query: &ClaimQuery) -> Result<Vec<ClaimedRow>, StorageError> {
         let mut tx = self.begin_worker().await?;
-        // `SKIP LOCKED`: rows that another worker is claiming right now are
-        // not waited for. Expressions read the values from before the update.
-        let rows = db(sqlx::query(
-            "WITH due AS ( \
-                 SELECT id FROM jobs \
-                 WHERE failed_at IS NULL AND run_at <= to_timestamp($2::bigint) \
-                   AND (locked_until IS NULL OR locked_until <= to_timestamp($2::bigint)) \
-                   AND kind = ANY($1) \
-                 ORDER BY run_at, id LIMIT $5 \
-                 FOR UPDATE SKIP LOCKED \
-             ) \
-             UPDATE jobs j SET \
-               attempts = CASE WHEN attempts < max_attempts THEN attempts + 1 ELSE attempts END, \
-               locked_until = CASE WHEN attempts < max_attempts \
-                                   THEN to_timestamp($3::bigint) END, \
-               failed_at = CASE WHEN attempts < max_attempts \
-                                THEN NULL ELSE to_timestamp($2::bigint) END, \
-               last_error = CASE WHEN attempts < max_attempts THEN last_error ELSE $4 END \
-             FROM due WHERE j.id = due.id \
-             RETURNING j.id, tenant_id, kind, payload, EXTRACT(EPOCH FROM run_at)::bigint, \
-                       attempts, max_attempts, failed_at IS NOT NULL",
-        )
-        .bind(&query.kinds)
-        .bind(query.now)
-        .bind(query.leased_until)
-        .bind(query.abandoned)
-        .bind(query.limit)
-        .fetch_all(&mut *tx)
-        .await)?;
+        let rows = db(sqlx::query(CLAIM)
+            .bind(&query.kinds)
+            .bind(query.now)
+            .bind(query.leased_until)
+            .bind(query.abandoned)
+            .bind(query.limit)
+            .fetch_all(&mut *tx)
+            .await)?;
         let claimed = rows.iter().map(|row| claimed_row!(row)).collect();
         committed(tx.commit().await)?;
         claimed

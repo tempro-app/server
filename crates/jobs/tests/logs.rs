@@ -40,15 +40,78 @@ impl<'a> MakeWriter<'a> for Logs {
     }
 }
 
+impl Logs {
+    /// Captures what this thread logs while the guard lives.
+    fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
+        let logs = Self::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(logs.clone())
+            .finish();
+        (logs, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).expect("text")
+    }
+}
+
+/// What is logged about one job when the database fails with `fault` while
+/// its result is stored.
+async fn logs_of(max_attempts: u32, fault: impl Fn(&FakeQueue) + Send + Sync + 'static) -> String {
+    let (logs, _guard) = Logs::capture();
+    let queue = FakeQueue::default();
+    queue.add(1, max_attempts);
+    let handler = Handler::new({
+        let queue = queue.clone();
+        move |_| {
+            fault(&queue);
+            async { Ok(()) }
+        }
+    });
+    let worker = start(&queue, &handler);
+    sleep(secs(71)).await;
+    worker.stop().await;
+    logs.text()
+}
+
+#[tokio::test(start_paused = true)]
+async fn logs_say_what_is_known_about_a_result() {
+    let stolen = logs_of(3, FakeQueue::steal).await;
+    let line = |text: &str, what: &str| {
+        let found = text.lines().find(|line| line.contains(what));
+        found
+            .unwrap_or_else(|| panic!("no {what:?}: {text}"))
+            .to_owned()
+    };
+    assert!(line(&stolen, "this attempt no longer holds the job").contains("WARN job{"));
+    assert!(!stolen.contains("earlier call"), "{stolen}");
+
+    // It was stored: saying that the job was lost would be false.
+    let unanswered = logs_of(3, |queue| queue.set(Fault::AnswerLost)).await;
+    line(&unanswered, "an earlier call stored the result, or");
+
+    let down = |queue: &FakeQueue| queue.set(Fault::Down);
+    let again = logs_of(3, down).await;
+    line(&again, "unless it was stored, the job runs again");
+    let given_up = logs_of(1, down).await;
+    line(&given_up, "unless it was stored, the job is given up");
+    assert!(!given_up.contains("runs again"), "{given_up}");
+
+    let abandoned = logs_of(0, |_| ()).await;
+    let abandoned = line(&abandoned, "job given up");
+    assert!(abandoned.contains("lease_expired"), "{abandoned}");
+
+    // A bug of the adapter ends the attempt, not in silence.
+    let broken = logs_of(3, |queue| queue.set(Fault::Broken)).await;
+    line(&broken, "an attempt panicked outside its handler");
+    assert!(!broken.contains("secret"), "{broken}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn logs_identify_the_job_and_never_show_its_payload() {
-    let logs = Logs::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(logs.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let (logs, _guard) = Logs::capture();
 
     let queue = FakeQueue::default();
     let ids = queue.add(4, 2);
@@ -74,7 +137,7 @@ async fn logs_identify_the_job_and_never_show_its_payload() {
     sleep(secs(10)).await;
     worker.stop().await;
 
-    let text = String::from_utf8(logs.0.lock().unwrap().clone()).expect("text");
+    let text = logs.text();
     for id in ids {
         let id = id.as_uuid().to_string();
         let about = |line: &&str| line.contains(&id);

@@ -3,28 +3,23 @@
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::Duration;
 
 use jiff::Timestamp;
 use tempro_core::{
     ClaimRequest, ClaimedJob, Clock, Entropy, JobErrorCode, JobQueue, Settlement, StorageError,
 };
 use tokio::sync::oneshot;
-use tokio::task::JoinSet;
+use tokio::task::{JoinError, JoinSet};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use tracing::Instrument as _;
 
 use crate::handler::{JobFailure, JobHandler, JobRegistry};
-use crate::settings::{LEASE_MARGIN, WorkerOptions, WorkerSettings};
+use crate::settings::{CALL_TIMEOUT, WorkerOptions, WorkerSettings};
 
 /// The attempt took longer than the time limit.
 pub const TIMEOUT: JobErrorCode = JobErrorCode::new("timeout");
 /// The handler panicked.
 pub const PANIC: JobErrorCode = JobErrorCode::new("panic");
-
-/// How long a claim may take. Longer than the storage waits for a connection
-/// or a lock: it only ends calls that a silent network would keep forever.
-const CLAIM_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Runs the jobs of a queue.
 pub struct Worker<Q> {
@@ -71,10 +66,11 @@ impl<Q: JobQueue + 'static> Worker<Q> {
 
     /// Works until `stop` completes. From then on nothing else is claimed
     /// and running jobs have the shutdown timeout to finish; the rest are
-    /// dropped and run again, here or elsewhere, when their lease ends.
+    /// dropped. When their lease ends they run again, here or elsewhere, or
+    /// are given up if that was their last attempt.
     ///
-    /// Without handlers it returns at once and never reads the queue. No
-    /// failure of a job or of the storage ends it.
+    /// Without handlers it returns at once and never reads the queue. Neither
+    /// an error of the storage nor a handler that fails or panics ends it.
     pub async fn run(self, stop: impl Future<Output = ()> + Send) {
         if self.shared.registry.is_empty() {
             tracing::info!("no job handlers registered: the job queue is not polled");
@@ -94,7 +90,8 @@ impl<Q: JobQueue + 'static> Worker<Q> {
             // Dropping the work also stops the handlers.
             () = give_up => tracing::warn!(
                 timeout = ?limit,
-                "job worker stopped before its jobs ended; they run again when their lease ends"
+                "job worker stopped before its jobs ended; when their lease ends they run again, \
+                 or are given up after their last attempt"
             ),
         }
     }
@@ -106,12 +103,14 @@ impl<Q: JobQueue + 'static> Worker<Q> {
         let mut running = JoinSet::new();
         let mut next_poll = Instant::now();
         loop {
-            while running.try_join_next().is_some() {}
+            while let Some(ended) = running.try_join_next() {
+                check(&ended);
+            }
             let free = self.shared.options.concurrency.get() - running.len();
             tokio::select! {
                 biased;
                 _ = &mut stopped => break,
-                Some(_) = running.join_next() => {}
+                Some(ended) = running.join_next() => check(&ended),
                 () = sleep_until(next_poll), if free > 0 => {
                     // Not interrupted by a stop: the jobs it takes would be
                     // held by nobody until their lease ends.
@@ -121,7 +120,9 @@ impl<Q: JobQueue + 'static> Worker<Q> {
                 }
             }
         }
-        while running.join_next().await.is_some() {}
+        while let Some(ended) = running.join_next().await {
+            check(&ended);
+        }
     }
 
     /// Claims up to `free` jobs and starts them. Returns when to look again.
@@ -137,8 +138,7 @@ impl<Q: JobQueue + 'static> Worker<Q> {
             now,
             leased_until: now.checked_add(options.lease).unwrap_or(Timestamp::MAX),
         };
-        let claim = timeout(CLAIM_TIMEOUT, shared.queue.claim(request)).await;
-        let batch = match claim.unwrap_or_else(|_| Err(no_answer())) {
+        let batch = match limited(shared.queue.claim(request)).await {
             Ok(batch) => batch,
             Err(error) => {
                 tracing::error!(%error, "cannot claim jobs");
@@ -167,8 +167,21 @@ impl<Q: JobQueue + 'static> Worker<Q> {
     }
 }
 
-fn no_answer() -> StorageError {
-    StorageError::Unavailable("no answer in time".to_owned())
+/// Limits one call to the queue. Whether a call without an answer changed
+/// anything is not known.
+async fn limited<T>(
+    call: impl Future<Output = Result<T, StorageError>>,
+) -> Result<T, StorageError> {
+    let no_answer = |_| Err(StorageError::OutcomeUnknown("no answer in time".to_owned()));
+    timeout(CALL_TIMEOUT, call).await.unwrap_or_else(no_answer)
+}
+
+/// Handlers are contained on their own: only a bug of the storage or of this
+/// crate gets here. Without the error, which quotes the message of the panic.
+fn check(ended: &Result<(), JoinError>) {
+    if ended.is_err() {
+        tracing::error!("an attempt panicked outside its handler; its job stays held");
+    }
 }
 
 /// What is left to store about an attempt.
@@ -193,13 +206,17 @@ impl<Q: JobQueue + 'static> Shared<Q> {
         let lease_end = claimed_at + self.options.lease;
         // A slow claim used up part of the lease.
         let deadline =
-            (Instant::now() + self.options.handler_timeout).min(lease_end - LEASE_MARGIN);
+            (Instant::now() + self.options.handler_timeout).min(lease_end - self.options.reserve());
         async {
             let result = run(handler, job.clone(), deadline).await;
             let verdict = self.judge(&job, result);
             let settling = self.settle(&job, verdict);
             if timeout_at(lease_end, settling).await.is_err() {
-                tracing::error!("cannot store the result of the job; it runs again");
+                if job.is_last_attempt() {
+                    tracing::error!("lease over: unless it was stored, the job is given up");
+                } else {
+                    tracing::error!("lease over: unless it was stored, the job runs again");
+                }
             }
         }
         .instrument(span)
@@ -230,19 +247,30 @@ impl<Q: JobQueue + 'static> Shared<Q> {
     /// and would be repeated otherwise. The caller limits how long.
     async fn settle(&self, job: &ClaimedJob, verdict: Verdict) {
         let claim = job.claim();
+        // An earlier call may have stored it without us knowing.
+        let mut unsure = false;
         loop {
             let settled = match verdict {
-                Verdict::Done => self.queue.complete(claim).await,
-                Verdict::Retry(at, code) => self.queue.retry(claim, at, code).await,
-                Verdict::GiveUp(code) => self.queue.fail(claim, self.clock.now(), code).await,
+                Verdict::Done => limited(self.queue.complete(claim)).await,
+                Verdict::Retry(at, code) => limited(self.queue.retry(claim, at, code)).await,
+                Verdict::GiveUp(code) => {
+                    limited(self.queue.fail(claim, self.clock.now(), code)).await
+                }
             };
             match settled {
                 Ok(Settlement::Applied) => return report(verdict),
-                // Also after an unknown outcome that was stored after all.
+                Ok(Settlement::LeaseLost) if unsure => {
+                    return tracing::warn!(
+                        "an earlier call stored the result, or this attempt no longer holds the job"
+                    );
+                }
                 Ok(Settlement::LeaseLost) => {
                     return tracing::warn!("this attempt no longer holds the job");
                 }
-                Err(error) => tracing::error!(%error, "cannot store the result of the job yet"),
+                Err(error) => {
+                    unsure |= matches!(error, StorageError::OutcomeUnknown(_));
+                    tracing::error!(%error, "the result of the job is not known to be stored yet");
+                }
             }
             sleep(self.options.storage_pause).await;
         }

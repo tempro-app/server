@@ -12,6 +12,9 @@ mod worker;
 
 use std::io::Write as _;
 
+#[cfg(not(panic = "unwind"))]
+compile_error!("the API and the worker contain panics, which needs panic = \"unwind\"");
+
 use clap::Parser;
 
 use crate::cli::{Cli, Command};

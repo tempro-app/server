@@ -173,6 +173,10 @@ Row-level security scopes every row by `tenant_id`, and only holds when:
   `set_config('app.tenant_id', ..., true)`), never per session, so a pooled
   connection cannot carry another tenant's context.
 
+The one exception is the job worker, which serves every tenant: its
+transactions set `app.job_worker` instead of a tenant, and only `jobs` has
+policies for it (see [Job queue](#job-queue)).
+
 SQLSTATE `23P01` (exclusion violation) maps to the domain error "slot
 taken".
 
@@ -382,9 +386,10 @@ store. A command that fails or replays stores none, nor does cancelling an
 appointment that was already cancelled.
 
 **Payloads** hold identifiers only, never a name, a phone, an email or a
-token. `JobPayload::of_ids` is the only way to make a new one, `Debug` redacts
-it and logs never show it. Handlers read the current rows. Error codes are
-constants of the source, so `last_error` has no personal data either.
+token. `JobPayload::of_ids` is the only way to make a new one; what is read
+back is another type, `StoredPayload`, which a new job does not accept. `Debug`
+redacts both and logs never show them. Handlers read the current rows. Error
+codes are constants of the source, so `last_error` has no personal data either.
 
 **Life of a job**
 
@@ -399,25 +404,33 @@ constants of the source, so `last_error` has no personal data either.
 **Guarantees**
 
 - *At least once.* A handler may run again after it did its work, if the
-  process stops or the database is lost before the row is deleted. Handlers
-  pass the job id, the same in every attempt, as the idempotency key.
+  process stops or the database is lost before the row is deleted. After its
+  last attempt it is marked as failed instead, even if the work was done.
+  Handlers pass the job id, the same in every attempt, as the idempotency key.
 - *One holder.* The result of an attempt is accepted only with its id and its
   attempt number. A worker that lost its lease is told so and changes nothing.
 - *No endless loop.* An attempt counts when it is claimed, so a job that kills
-  the process is given up after its last attempt.
+  the process is given up after its last attempt. A claim whose answer is lost
+  uses an attempt too, although nothing ran.
 - *Blue/green.* A worker claims only the kinds it has handlers for, so the old
   version never takes, or fails, a kind that only the new one knows.
 
 **The worker** claims only as many jobs as it can start. Each handler has a
-time limit shorter than the lease by at least 10 seconds, checked when the
-settings are built; it is stopped when it takes longer. Errors of the storage
-are logged and waited out. If the result of a job cannot be stored, it insists
-until the lease ends. Defaults: a poll every 2 seconds, 4 jobs at a time, 1
-minute per attempt, leases of 2 minutes, retries from 30 seconds to 1 hour.
+time limit; it is stopped when it takes longer. A handler that panics fails
+that attempt only. Errors of the storage are logged and waited out. Every call
+to the queue has 25 seconds, more than SQLite may wait for a connection (5) and
+the write lock (15). If the result of a job cannot be stored, the worker insists
+until the lease ends, so the lease must outlast the time limit by two calls and
+the pause between them (55 seconds), checked when the settings are built. A
+call without an answer may have worked: the next one then changes nothing.
+Defaults: a poll every 2 seconds, 4 jobs at a time, 1 minute per attempt, leases
+of 2 minutes. Retries wait 30 seconds, then twice as long each time up to 1
+hour, minus a random part of up to half: the first comes after 15 to 30 seconds.
 
 **Shutdown.** The first signal stops claiming at once; running jobs may go on
-for the drain delay plus the timeout of the server, and are then dropped until
-their lease ends. A second signal drops them immediately.
+for the drain delay plus the timeout of the server, and are then dropped. A
+second signal drops them immediately. When their lease ends they run again, or
+are marked as failed if that was their last attempt.
 
 **PostgreSQL.** `FOR UPDATE SKIP LOCKED`. The worker serves every tenant, so
 besides the tenant policy `jobs` has policies to select, update and delete
@@ -431,10 +444,11 @@ worker never takes the write lock.
 
 **Limits**
 
-- The shipped binary is built with `panic = "abort"`: a handler that panics
-  ends the whole process, API included when it shares it. The job runs again
-  after its lease and is given up after its last attempt. Only in builds that
-  unwind does the worker contain the panic and retry with backoff.
+- Panics are contained because the binary is built with `panic = "unwind"`;
+  it does not compile otherwise. A stack overflow or a lack of memory still
+  ends the whole process, API included when it shares it.
+- The message of a panic goes to the standard error output as plain text, not
+  through the logs. It must not hold personal data.
 - A job whose process died waits for its lease (2 minutes), and jobs dropped
   at a shutdown too.
 - Leases compare the clocks of the workers; keep them synchronized.

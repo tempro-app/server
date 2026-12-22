@@ -66,14 +66,16 @@ fn a_payload_is_a_json_object_of_identifiers() {
 
 #[test]
 fn debug_output_never_shows_a_payload() {
-    let payload = JobPayload::from_stored("{\"name\":\"Ana\"}".to_owned());
+    let new = JobPayload::of_ids(&[("booking_id", Uuid::from_u128(1))]).expect("valid");
+    assert_eq!(format!("{new:?}"), "JobPayload(redacted)");
+    let payload = StoredPayload::new("{\"name\":\"Ana\"}".to_owned());
     assert_eq!(payload.as_json(), "{\"name\":\"Ana\"}");
-    assert_eq!(format!("{payload:?}"), "JobPayload(redacted)");
+    assert_eq!(format!("{payload:?}"), "StoredPayload(redacted)");
     let job = claimed(1, 3, payload);
     assert!(!format!("{job:?}").contains("Ana"), "{job:?}");
 }
 
-fn claimed(attempt: u32, max_attempts: u32, payload: JobPayload) -> ClaimedJob {
+fn claimed(attempt: u32, max_attempts: u32, payload: StoredPayload) -> ClaimedJob {
     ClaimedJob {
         id: JobId::new(Uuid::from_u128(7)),
         tenant: TenantId::new(Uuid::from_u128(8)),
@@ -87,7 +89,7 @@ fn claimed(attempt: u32, max_attempts: u32, payload: JobPayload) -> ClaimedJob {
 
 #[test]
 fn a_claimed_job_knows_its_fence_and_its_last_attempt() {
-    let payload = JobPayload::of_ids(&[]).expect("empty");
+    let payload = StoredPayload::new("{}".to_owned());
     let job = claimed(2, 3, payload.clone());
     let fence = JobClaim {
         id: job.id,

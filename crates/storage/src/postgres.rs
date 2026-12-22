@@ -4,10 +4,12 @@
 //! SQLSTATE `23P01` maps to [`tempro_core::Rejection::Taken`] in the flows.
 //! Every transaction sets its tenant with `set_config('app.tenant_id', ...,
 //! true)`, so row-level security scopes it, and the connection must use the
-//! non-owner application role (a member of `tempro_app`).
+//! non-owner application role (a member of `tempro_app`). The exception are
+//! the transactions of the job worker: they set `app.job_worker` instead,
+//! which opens the jobs of every tenant and nothing else.
 
 mod business;
-mod jobs;
+pub(crate) mod jobs;
 
 use std::sync::Arc;
 
