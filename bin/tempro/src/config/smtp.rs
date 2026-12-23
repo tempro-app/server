@@ -145,7 +145,7 @@ mod tests {
             "ñ#",
         ] {
             let vars = [("PASSWORD", password), ("USERNAME", "007")];
-            let smtp = load(&vars, "").expect(password);
+            let smtp = load(&vars, "").expect("valid");
             assert_eq!(smtp.password(), Some(password));
             assert_eq!(smtp.username(), Some("007"));
         }
