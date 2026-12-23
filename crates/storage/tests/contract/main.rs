@@ -24,6 +24,7 @@ mod idempotency;
 mod job_atomicity;
 mod jobs;
 mod lifecycle;
+mod panel;
 mod tenants;
 
 use support::{Fixture, at, range};
@@ -141,4 +142,25 @@ contract_tests!(
     emails::a_reminder_that_is_too_early_waits_for_its_time,
     emails::several_moves_end_in_one_reminder,
     emails::a_reminder_that_was_begun_is_finished,
+    panel::a_code_opens_one_session_once,
+    panel::signing_in_replaces_what_the_browser_had,
+    panel::five_wrong_codes_close_a_request,
+    panel::simultaneous_guesses_are_all_counted,
+    panel::simultaneous_right_codes_open_one_session,
+    panel::only_the_last_code_works,
+    panel::no_code_is_written_when_it_would_not_work,
+    panel::an_email_of_nobody_gets_the_same_answers,
+    panel::simultaneous_requests_do_not_exceed_the_limit,
+    panel::a_stranger_cannot_lock_a_member_out,
+    panel::a_limited_request_leaves_the_last_code_alone,
+    panel::a_session_lives_while_it_is_used_up_to_a_month,
+    panel::signing_out_ends_one_session_or_all,
+    panel::what_ended_is_removed_by_later_requests,
+    panel::a_business_has_one_owner_and_each_email_once,
+    panel::one_email_may_belong_to_several_businesses,
+    panel::a_configured_business_sends_the_code,
+    panel::signing_in_returns_what_the_session_opens,
+    panel::signing_out_everywhere_closes_the_codes_too,
+    panel::a_limited_request_cleans_too,
+    panel::simultaneous_operations_do_not_block_each_other,
 );

@@ -15,6 +15,15 @@ info:
     sends them, carry other tokens that are equally valid for it. These endpoints are served by processes with the `api`
     role and always answer `Cache-Control: no-store`.
 
+    **The panel.** A member of a business signs in under `/v1/panel` with a
+    code sent by email, and the session is a cookie. Every request there but
+    `GET` must come from a page of this server (`Sec-Fetch-Site: same-origin`,
+    or its `Origin`) and declare `Content-Type: application/json`, also without
+    a body; otherwise it is `403` or `415`. These endpoints are served by the
+    `api` role too and always answer `Cache-Control: no-store`. In a business
+    the caller is no member of the answer is `404`, as if it did not exist; a
+    role that is not enough is `403` with `forbidden`.
+
     **Instants** are RFC 3339 with an offset. Responses use the offset of the
     business at that moment; requests may use any offset.
 
@@ -22,8 +31,8 @@ info:
     programs; `message` is meant for developers and may change. Each response
     lists the codes it can carry in `x-error-codes`.
 
-    **Limits.** Under `/v1/businesses/` each client address has an allowance
-    for reading and another one for booking and changing bookings. Beyond it
+    **Limits.** Under `/v1/businesses/` and `/v1/panel/` each client address has
+    an allowance for reading and another one for everything else. Beyond it
     the answer is `429` with `Retry-After`; an IPv6 /64 counts as one address.
 
     **Verification.** A server may require proof of a person to create a
@@ -634,6 +643,370 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /v1/panel/sign-in/code:
+    post:
+      operationId: requestSignInCode
+      summary: Send a code by email to sign in to the panel
+      description: |
+        The answer is the same whether or not the email belongs to a member,
+        and so are the limits. The code goes to a member only; it works for 10
+        minutes, once, together with the `challenge` of this answer, and until
+        another one is asked for.
+
+        Per email: 5 codes an hour and 15 a day. A browser that signed in
+        before with that email has an allowance of its own, and its codes are
+        not replaced by those of others. In a browser that several members
+        share, that is only for the last one who signed in.
+      tags: [panel]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeRequest"
+            example: { email: owner@salon.example }
+      responses:
+        "202":
+          description: If the email belongs to a member, a code is on its way.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeSent"
+              example:
+                challenge: 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+                expires_at: "2030-03-04T09:10:00Z"
+        "400":
+          description: The body is not valid JSON.
+          x-error-codes: [malformed_json]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: The request does not come from a page of this server.
+          x-error-codes: [cross_site_request]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: The body is too large.
+          x-error-codes: [payload_too_large]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: The request does not declare `application/json`.
+          x-error-codes: [unsupported_media_type]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: The email is not valid, or a field is missing or unknown.
+          x-error-codes: [invalid_request, invalid_email]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address, or too many codes for this email.
+          x-error-codes: [rate_limited, too_many_codes]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed, or cannot tell whether the change was saved.
+          x-error-codes: [internal_error, outcome_unknown]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server cannot send emails (`sign_in_unavailable`, until its operator sets up a mail server), or it is busy.
+          x-error-codes: [sign_in_unavailable, temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/panel/sign-in:
+    post:
+      operationId: signIn
+      summary: Sign in with a code
+      description: |
+        Always opens a new session and ends the one the browser had. After 5
+        wrong codes no code works for that `challenge`.
+      tags: [panel]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignIn"
+            example:
+              challenge: 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+              code: "012345"
+      responses:
+        "200":
+          description: Signed in. The session is in the cookies.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/PanelCookies"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PanelSession"
+              example:
+                email: owner@salon.example
+                businesses:
+                  - { slug: demo, name: Demo Barbershop, role: owner, staff_id: null }
+        "400":
+          description: The body is not valid JSON.
+          x-error-codes: [malformed_json]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: There is no session, or it ended.
+          x-error-codes: [not_signed_in]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: The request does not come from a page of this server.
+          x-error-codes: [cross_site_request]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: The body is too large.
+          x-error-codes: [payload_too_large]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: The request does not declare `application/json`.
+          x-error-codes: [unsupported_media_type]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: The code is wrong, expired, used or replaced, or had too many attempts. All look the same.
+          x-error-codes: [invalid_request, invalid_sign_in_code]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed, or cannot tell whether the change was saved.
+          x-error-codes: [internal_error, outcome_unknown]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/panel/session:
+    get:
+      operationId: getPanelSession
+      summary: Who is signed in, and to which businesses
+      description: |
+        Read again on every request, so a member who was removed, or whose role
+        changed, sees it at once. A session ends after 7 days without use, and
+        30 days after signing in.
+      tags: [panel]
+      security:
+        - panelSession: []
+      responses:
+        "200":
+          description: The session. Without any business when the email is no longer a member of one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PanelSession"
+              example:
+                email: owner@salon.example
+                businesses:
+                  - { slug: demo, name: Demo Barbershop, role: owner, staff_id: null }
+        "401":
+          description: There is no session, or it ended.
+          x-error-codes: [not_signed_in]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed. Nothing internal is revealed.
+          x-error-codes: [internal_error]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/panel/sign-out:
+    post:
+      operationId: signOut
+      summary: End this session
+      description: Also succeeds without a session.
+      tags: [panel]
+      responses:
+        "200":
+          description: There is no session any more.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/PanelCookies"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignedOut"
+              example:
+                signed_in: false
+        "403":
+          description: The request does not come from a page of this server.
+          x-error-codes: [cross_site_request]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: The request does not declare `application/json`.
+          x-error-codes: [unsupported_media_type]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed, or cannot tell whether the change was saved.
+          x-error-codes: [internal_error, outcome_unknown]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/panel/sign-out/everywhere:
+    post:
+      operationId: signOutEverywhere
+      summary: End every session of this email
+      description: |
+        Also forgets the browsers that signed in before, and the codes already
+        sent stop working.
+      tags: [panel]
+      security:
+        - panelSession: []
+      responses:
+        "200":
+          description: There is no session any more, in any browser.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/PanelCookies"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignedOut"
+              example:
+                signed_in: false
+        "401":
+          description: There is no session, or it ended.
+          x-error-codes: [not_signed_in]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: The request does not come from a page of this server.
+          x-error-codes: [cross_site_request]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: The request does not declare `application/json`.
+          x-error-codes: [unsupported_media_type]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Too many requests from this address.
+          x-error-codes: [rate_limited]
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed, or cannot tell whether the change was saved.
+          x-error-codes: [internal_error, outcome_unknown]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The server or its database is busy. Try again.
+          x-error-codes: [temporarily_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   securitySchemes:
     manageToken:
@@ -644,7 +1017,23 @@ components:
         about it, equally valid. It opens one booking of one business and
         expires 7 days after the appointment ends. Never put it in a URL that
         reaches a server.
+    panelSession:
+      type: apiKey
+      in: cookie
+      name: __Host-tempro_session
+      description: |
+        Set by `POST /v1/panel/sign-in`. On a server whose public address is
+        `http://` on the same machine the name is `tempro_session`.
   headers:
+    PanelCookies:
+      description: |
+        `__Host-tempro_session`, the session, and `__Host-tempro_device`, which
+        only marks a browser that signed in before. Both `HttpOnly`, `Secure`,
+        `SameSite=Strict`. Signing in sets both, signing out removes the first
+        one, and signing out everywhere removes both. On a server whose public
+        address is `http://` on the same machine they have neither the prefix
+        `__Host-` nor `Secure`.
+      schema: { type: string }
     RetryAfter:
       description: Whole seconds to wait before trying again, at least 1.
       schema: { type: integer, minimum: 1 }
@@ -684,6 +1073,9 @@ components:
                 - service_not_found
                 - staff_not_found
                 - invalid_manage_token
+                - not_signed_in
+                - forbidden
+                - cross_site_request
                 - verification_failed
                 - malformed_json
                 - invalid_idempotency_key
@@ -693,6 +1085,7 @@ components:
                 - invalid_name
                 - invalid_phone
                 - invalid_email
+                - invalid_sign_in_code
                 - idempotency_key_reused
                 - outside_booking_window
                 - slot_unavailable
@@ -700,6 +1093,8 @@ components:
                 - notice_too_short
                 - booking_cancelled
                 - rate_limited
+                - too_many_codes
+                - sign_in_unavailable
                 - verification_unavailable
                 - temporarily_unavailable
                 - outcome_unknown
@@ -878,6 +1273,67 @@ components:
             The secret that manages the booking. `null` when the request
             repeats an earlier one (`Idempotency-Key`): it cannot be shown
             again.
+    CodeRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          description: Upper and lower case are the same.
+    CodeSent:
+      type: object
+      required: [challenge, expires_at]
+      properties:
+        challenge:
+          type: string
+          description: |
+            A secret of this browser, 64 hexadecimal characters. Keep it in
+            memory until the code is written, and never show or log it.
+        expires_at: { type: string, format: date-time }
+    SignIn:
+      type: object
+      required: [challenge, code]
+      additionalProperties: false
+      properties:
+        challenge:
+          type: string
+          description: That of the request the code belongs to.
+        code:
+          type: string
+          description: The six digits. White space around them is ignored.
+    PanelSession:
+      type: object
+      required: [email, businesses]
+      properties:
+        email: { type: string, format: email }
+        businesses:
+          type: array
+          description: By name.
+          items:
+            type: object
+            required: [slug, name, role, staff_id]
+            properties:
+              slug: { type: string }
+              name: { type: string }
+              role:
+                type: string
+                enum: [owner, admin, professional]
+                description: |
+                  `professional`: only their own agenda. `admin`: manages the
+                  business. `owner`: everything, also naming admins.
+              staff_id:
+                type: [string, "null"]
+                format: uuid
+                description: The professional the member is, if any.
+    SignedOut:
+      type: object
+      required: [signed_in]
+      properties:
+        signed_in:
+          type: boolean
+          const: false
     Probe:
       type: object
       required: [status]

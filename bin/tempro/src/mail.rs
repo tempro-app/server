@@ -10,7 +10,7 @@ use tempro_notify::{Credentials, SetupError, SmtpSender, SmtpSettings, SmtpTls};
 
 use crate::config::{Config, SmtpConfig};
 
-/// What it takes to write to customers.
+/// What it takes to write to customers and members.
 #[derive(Clone)]
 pub(crate) struct Mail {
     pub(crate) sender: Arc<dyn EmailSender>,
@@ -29,7 +29,10 @@ pub(crate) fn build(
     public_url: Option<&PublicUrl>,
 ) -> anyhow::Result<Option<Mail>> {
     let Some(settings) = settings(&config.smtp)? else {
-        tracing::info!("no mail server (TEMPRO_SMTP__HOST): customers get no emails");
+        tracing::info!(
+            "no mail server (TEMPRO_SMTP__HOST): customers get no emails and nobody can sign in \
+             to the panel"
+        );
         return Ok(None);
     };
     let (host, port, tls) = (settings.host.clone(), settings.port, settings.tls);
@@ -49,7 +52,7 @@ pub(crate) fn build(
         host,
         port,
         ?tls,
-        "customers get the emails that each business chose"
+        "customers get the emails that each business chose, and members their codes to sign in"
     );
     Ok(Some(Mail {
         sender: Arc::new(sender),

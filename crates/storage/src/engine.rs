@@ -11,6 +11,7 @@ mod business;
 mod commands;
 mod emails;
 mod jobs;
+mod panel;
 mod ports;
 
 use jiff::Timestamp;
@@ -22,6 +23,7 @@ use tempro_core::{
 };
 use uuid::Uuid;
 
+pub(crate) use panel::impl_panel_ports;
 pub(crate) use ports::impl_ports;
 
 use crate::session::{Backend, Claim, EntryRow, KeyClaim, Kind, Session, StoredKey, parse_status};

@@ -2,10 +2,11 @@
 
 use jiff::Timestamp;
 use tempro_core::{BookingChange, BookingId, Business, Customer, NewJob};
-use uuid::{Builder, Uuid};
+use uuid::Uuid;
 
 use super::BusinessApi;
 use crate::error::ApiError;
+use crate::random;
 
 impl<S> BusinessApi<S> {
     /// Whether a customer of the business can get any email.
@@ -31,16 +32,11 @@ impl<S> BusinessApi<S> {
 
     /// 32 bytes that nobody can guess.
     pub(super) fn random(&self) -> Result<[u8; 32], ApiError> {
-        let random = self.entropy.random();
-        random.map_err(|error| ApiError::internal(&error))
+        random::bytes(&*self.entropy)
     }
 
     /// Two fresh identifiers.
     pub(super) fn random_ids(&self) -> Result<[Uuid; 2], ApiError> {
-        let random = self.random()?;
-        Ok([0, 16].map(|half| {
-            let bytes = core::array::from_fn(|i| random[half + i]);
-            Builder::from_random_bytes(bytes).into_uuid()
-        }))
+        random::ids(&*self.entropy)
     }
 }

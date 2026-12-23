@@ -41,6 +41,26 @@ pub(crate) enum Command {
     /// Apply pending migrations, insert the demo business if missing and
     /// exit. For local development and evaluation only.
     SeedDemo,
+    /// The owner of a business in the panel.
+    Owner {
+        #[command(subcommand)]
+        action: OwnerAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum OwnerAction {
+    /// Add the first owner of a business, who can then sign in to the panel
+    /// with a code sent to that email. Fails, without changing anything, when
+    /// the business already has an owner or the email is already a member.
+    Add {
+        /// The name of the business in its public address.
+        #[arg(long, value_name = "SLUG")]
+        business: String,
+        /// Where the owner gets the codes.
+        #[arg(long)]
+        email: String,
+    },
 }
 
 #[cfg(test)]
@@ -135,5 +155,27 @@ mod tests {
     fn seed_demo_parses() {
         let cli = parse(&["tempro", "seed-demo"]).expect("valid");
         assert!(matches!(cli.command, Command::SeedDemo));
+    }
+
+    #[test]
+    fn owner_add_needs_a_business_and_an_email() {
+        let add = ["tempro", "owner", "add"];
+        let (business, email) = (["--business", "demo"], ["--email", "ana@mail.example"]);
+        let cli = parse(&[&add[..], &business, &email].concat()).expect("valid");
+        let Command::Owner {
+            action:
+                OwnerAction::Add {
+                    business: b,
+                    email: e,
+                },
+        } = cli.command
+        else {
+            panic!("expected owner add");
+        };
+        assert_eq!((&*b, &*e), ("demo", "ana@mail.example"));
+        for args in [&business[..], &email, &[]] {
+            assert!(parse(&[&add[..], args].concat()).is_err(), "{args:?}");
+        }
+        assert!(parse(&["tempro", "owner"]).is_err());
     }
 }

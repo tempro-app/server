@@ -17,6 +17,7 @@
 
 pub mod business;
 pub mod jobs;
+pub mod panel;
 pub mod proxy;
 
 use std::path::PathBuf;
@@ -32,8 +33,8 @@ use tempro_core::{
     AgendaReader, AppointmentId, BlockStore, BookRequest, BookingDirectory, BookingEmailStore,
     BookingId, BookingPolicy, BookingStore, BufferPolicy, BusinessCalendar, BusinessConfigStore,
     BusinessDirectory, Caller, CancelRequest, DailyInterval, IdempotencyKey, IdempotencyRequest,
-    JobQueue, PayloadHash, RescheduleRequest, ServiceTiming, StaffConfig, StaffId, StaffRegistry,
-    TenantId, TimeRange, UserId, WeeklySchedule,
+    JobQueue, MemberStore, PayloadHash, RescheduleRequest, ServiceTiming, SignInStore, StaffConfig,
+    StaffId, StaffRegistry, TenantId, TimeRange, UserId, WeeklySchedule,
 };
 use tempro_storage::{PostgresStore, SqliteStore, migrate_postgres};
 use uuid::Uuid;
@@ -49,6 +50,9 @@ pub trait Store:
     + BookingDirectory
     + BookingEmailStore
     + JobQueue
+    + MemberStore
+    + SignInStore
+    + panel::PanelProbe
     + Probe
     + jobs::JobProbe
     + Clone
@@ -68,6 +72,9 @@ impl<T> Store for T where
         + BookingDirectory
         + BookingEmailStore
         + JobQueue
+        + MemberStore
+        + SignInStore
+        + panel::PanelProbe
         + Probe
         + jobs::JobProbe
         + Clone

@@ -17,8 +17,8 @@ use http_body_util::BodyExt as _;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use tempro_api::{
-    AppState, BusinessApi, BusinessStore, Protection, PublicUrl, RateLimit, RoleSet, SiteKey,
-    TrustedProxies, router_with_business,
+    AppState, BusinessApi, BusinessStore, PanelApi, PanelStore, Protection, PublicUrl, RateLimit,
+    RoleSet, SiteKey, TrustedProxies, router_with_business, router_with_panel,
 };
 use tempro_core::{
     Clock, Entropy, EntropyError, HumanVerifier, IdempotencyKey, Verification, VerificationError,
@@ -195,6 +195,57 @@ pub fn router_with_emails<S: BusinessStore>(
     build_with(store, entropy, roles, unlimited(), None, email)
 }
 
+/// The address of [`panel_router`].
+pub const ORIGIN: &str = "https://book.example";
+
+/// A router with the panel, on a server that sends emails when `emails`. A
+/// request for a code is answered without a delay.
+pub fn panel_router<S: BusinessStore + PanelStore>(
+    store: S,
+    emails: bool,
+    more: impl FnOnce(PanelApi<S>) -> PanelApi<S>,
+) -> (Router, TestClock) {
+    build_panel(store.clone(), store, emails, unlimited(), more)
+}
+
+pub fn panel_router_protected<S: BusinessStore + PanelStore>(
+    store: S,
+    protection: Protection,
+) -> (Router, TestClock) {
+    build_panel(store.clone(), store, true, protection, |panel| panel)
+}
+
+/// The panel over a store of its own, and the rest over `store`.
+pub fn panel_router_over<S: BusinessStore, P: PanelStore>(
+    store: S,
+    panel: P,
+) -> (Router, TestClock) {
+    build_panel(store, panel, true, unlimited(), |panel| panel)
+}
+
+fn build_panel<S: BusinessStore, P: PanelStore>(
+    store: S,
+    members: P,
+    emails: bool,
+    protection: Protection,
+    more: impl FnOnce(PanelApi<P>) -> PanelApi<P>,
+) -> (Router, TestClock) {
+    let clock = TestClock(Arc::new(Mutex::new(support::now())));
+    let (time, entropy) = (Arc::new(clock.clone()), Arc::new(Counter::default()));
+    let state = AppState::new("1.2.3", RoleSet::all());
+    state.readiness().set(true);
+    let (public, panel) = (time.clone(), time);
+    let api = BusinessApi::new(store, public, entropy.clone(), unlimited());
+    let url = PublicUrl::parse(ORIGIN).expect("url");
+    let mut panel = PanelApi::new(members, panel, entropy, protection)
+        .with_public_url(url)
+        .with_code_reply_time(std::time::Duration::ZERO);
+    if emails {
+        panel = panel.with_emails();
+    }
+    (router_with_panel(state, api, more(panel)), clock)
+}
+
 fn build<S: BusinessStore>(
     store: S,
     entropy: Arc<dyn Entropy>,
@@ -235,7 +286,8 @@ pub async fn send(router: &Router, request: Request<Body>) -> Reply {
     openapi::check(&method, &path, parts.status.as_u16(), &body);
     let routing_error = ["not_found", "method_not_allowed"]
         .contains(&body["error"]["code"].as_str().unwrap_or_default());
-    if path.starts_with("/v1/businesses/") && !routing_error {
+    let private = ["/v1/businesses/", "/v1/panel/"];
+    if private.iter().any(|p| path.starts_with(p)) && !routing_error {
         assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store", "{path}");
     }
     Reply {

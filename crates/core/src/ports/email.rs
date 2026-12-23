@@ -87,15 +87,16 @@ pub trait BookingLinks: Send + Sync {
 }
 
 /// A written email. `Debug` shows only the job: the rest is personal data and
-/// a link that gives access to it.
+/// a link or a code that gives access to it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EmailMessage {
     /// The job that sends it. The identifier of the message derives from it,
-    /// so a repetition is recognisable as the same message.
+    /// so a repetition is recognisable as the same message. A message whose
+    /// repetition says something else has a fresh identifier here.
     pub job: JobId,
-    /// The customer.
+    /// Who gets it.
     pub to: EmailAddress,
-    /// The name shown as the sender: that of the business.
+    /// The name shown as the sender: that of the business, or of the product.
     pub sender_name: String,
     /// The subject.
     pub subject: String,

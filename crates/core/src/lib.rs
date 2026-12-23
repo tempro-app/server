@@ -23,11 +23,14 @@ pub mod booking_email;
 pub mod business;
 pub mod customer;
 pub mod email_preferences;
+mod hex;
 pub mod ids;
 pub mod job;
 pub mod manage_token;
+pub mod member;
 pub mod ports;
 pub mod schedule;
+pub mod sign_in;
 pub mod system;
 mod text;
 pub mod throttle;
@@ -55,24 +58,33 @@ pub use business::{
 pub use customer::{Customer, CustomerError, CustomerName, EmailAddress, PhoneNumber};
 pub use email_preferences::{EmailPreferences, EmailPreferencesError, ReminderLead};
 pub use ids::{
-    AppointmentId, BlockId, BookingId, IdempotencyKey, JobId, ServiceId, StaffId, TenantId, UserId,
+    AppointmentId, BlockId, BookingId, IdempotencyKey, JobId, ServiceId, SignInId, StaffId,
+    TenantId, UserId,
 };
 pub use job::{
     ClaimedJob, JobClaim, JobError, JobErrorCode, JobKind, JobPayload, MAX_JOB_NAME_LEN, NewJob,
     RetryPolicy, RetryPolicyError, StoredPayload,
 };
 pub use manage_token::{MANAGE_TOKEN_GRACE, ManageToken, ManageTokenHash, manage_token_expiry};
+pub use member::{MemberEmail, Membership, NewMember, Permission, Role, UnknownRole};
 pub use ports::{
     AgendaReader, AppointmentView, BlockOutcome, BlockRequest, BlockStore, BookRequest,
     BookingDirectory, BookingEmailStore, BookingLinks, BookingStore, BusinessConfigStore,
-    BusinessDirectory, Caller, CancelRequest, ClaimRequest, ClaimedJobs, CommandOutcome,
-    ConflictingAppointment, DeliveryError, DeliveryFuture, EmailDecision, EmailMessage,
-    EmailRequest, EmailSender, EntryStatus, HumanVerifier, IDEMPOTENCY_TTL, IdempotencyRequest,
-    JobQueue, LoadedAgenda, Operation, PayloadHash, RescheduleRequest, Settlement, StaffConfig,
-    StaffRegistry, StorageError, StorageHealth, Verification, VerificationError,
+    BusinessDirectory, Caller, CancelRequest, ClaimRequest, ClaimedJobs, CodeEmail, CodeOutcome,
+    CodeRequest, CodeToIssue, CommandOutcome, ConflictingAppointment, DeliveryError,
+    DeliveryFuture, EmailDecision, EmailMessage, EmailRequest, EmailSender, EntryStatus,
+    HumanVerifier, IDEMPOTENCY_TTL, IdempotencyRequest, JobQueue, LoadedAgenda, MemberStore,
+    OpenedSession, Operation, PayloadHash, RescheduleRequest, Settlement, SignIn, SignInStore,
+    StaffConfig, StaffRegistry, StorageError, StorageHealth, Verification, VerificationError,
     VerificationFuture, VerificationToken,
 };
 pub use schedule::{DailyInterval, ScheduleError, WeeklySchedule};
+pub use sign_in::{
+    CODE_LIMITS, CODE_TTL, CodeHash, CodeSlot, CodeVerdict, DEVICE_TTL, DeviceToken,
+    MAX_WRONG_CODES, PendingCode, SESSION_IDLE, SESSION_MAX, SESSION_TOUCH, SIGN_IN_CODE,
+    SIGN_IN_FIELD, SecretHash, SessionTimes, SessionToken, SignInChallenge, SignInCode, code_wait,
+    sign_in_job,
+};
 pub use system::{Clock, Entropy, EntropyError};
 pub use throttle::Throttle;
 pub use time_range::{TimeRange, TimeRangeError};

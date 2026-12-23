@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="{{ c.language.tag() }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ c.t.title }}</title>
+<style>
+@media (prefers-color-scheme: dark) {
+  .page { background: #14171a !important; color: #eceff1 !important; }
+  .quiet { color: #a3adb5 !important; }
+  .code { border-color: #343b41 !important; }
+}
+</style>
+</head>
+<body class="page" style="margin:0;padding:0;background:#fcfcfb;color:#16191d;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td align="center" style="padding:32px 20px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;text-align:left">
+<tr><td class="quiet" style="color:#586069">{{ c.product }}</td></tr>
+<tr><td><h1 style="margin:4px 0 16px;font-size:26px;line-height:1.25">{{ c.t.title }}</h1></td></tr>
+<tr><td class="code" align="center" style="padding:16px;border:1px solid #d5d9dc;border-radius:8px;font-size:32px;font-weight:600;letter-spacing:6px">{{ c.code }}</td></tr>
+<tr><td><p style="margin:20px 0 0">{{ c.t.intro }} {{ c.t.expires.0 }} {{ c.minutes }} {{ c.t.expires.1 }}</p>
+<p style="margin:12px 0 0;font-weight:600">{{ c.t.secret }}</p></td></tr>
+<tr><td class="quiet" style="color:#586069;font-size:13px"><p style="margin:32px 0 0">{{ c.t.reason }}</p></td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

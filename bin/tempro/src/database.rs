@@ -17,6 +17,7 @@ use tempro_storage::{
 
 use crate::config::Config;
 use crate::demo::{self, Seeded};
+use crate::owner;
 
 /// Connections per pool. A request holds one only while it runs a statement
 /// or a short transaction, and two servers overlap during a deployment, so
@@ -140,10 +141,24 @@ impl Database {
             tenant_created = seeded.tenant_created,
             staff_created = seeded.staff_created,
             configured = seeded.configured,
+            owner_created = seeded.owner_created,
             slug = demo::DEMO_SLUG,
             "demo data ready"
         );
         Ok(seeded)
+    }
+
+    /// Adds the first owner of a business (see [`owner`]).
+    ///
+    /// # Errors
+    /// Says what is wrong with the business or the email.
+    pub(crate) async fn add_owner(&self, business: &str, email: &str) -> anyhow::Result<()> {
+        match self {
+            Self::Sqlite(store) => owner::add(store, business, email).await,
+            Self::Postgres(store) => owner::add(store, business, email).await,
+        }?;
+        tracing::info!(business, "owner added: they can sign in to the panel");
+        Ok(())
     }
 
     /// Closes the connections, giving those in use [`CLOSE_TIMEOUT`]: a

@@ -106,6 +106,14 @@ fn errors_describe_themselves() {
         ),
         (StorageError::SlugTaken, "the slug is not available"),
         (
+            StorageError::OwnerExists,
+            "the business already has an owner",
+        ),
+        (
+            StorageError::AlreadyMember,
+            "the email is already a member of the business",
+        ),
+        (
             StorageError::BlockConflict(vec![conflict]),
             "the range overlaps 1 active appointment(s)",
         ),

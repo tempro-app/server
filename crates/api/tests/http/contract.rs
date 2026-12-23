@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::common::openapi::{CONTRACT, reference, validate};
 use super::common::support::sqlite;
-use super::common::{Api, send};
+use super::common::{Api, panel_router, send};
 
 /// Calls `visit` with every `(method, path, operation)`.
 fn operations() -> impl Iterator<Item = (&'static str, &'static str, &'static Value)> {
@@ -21,7 +21,8 @@ fn operations() -> impl Iterator<Item = (&'static str, &'static str, &'static Va
 #[tokio::test]
 async fn every_documented_operation_is_served() {
     let env = sqlite().await;
-    let api = Api::new(env.store.clone(), 1).await;
+    let mut api = Api::new(env.store.clone(), 1).await;
+    (api.router, _) = panel_router(env.store.clone(), true, |panel| panel);
     let mut served = 0;
     for (method, path, _) in operations() {
         let slug = api.business.settings.slug.as_str();
@@ -38,7 +39,7 @@ async fn every_documented_operation_is_served() {
         );
         served += 1;
     }
-    assert_eq!(served, 9);
+    assert_eq!(served, 14);
 }
 
 #[test]
@@ -57,7 +58,7 @@ fn every_example_follows_its_schema() {
             check(response, &format!("{method} {path} {status}"));
         }
     }
-    assert_eq!(checked, 11);
+    assert_eq!(checked, 18);
     let error = &CONTRACT["components"]["schemas"]["Error"];
     validate(error, &error["example"], "$").expect("error example");
 }
@@ -66,7 +67,8 @@ fn every_example_follows_its_schema() {
 fn only_requests_are_closed_and_undocumented_response_fields_are_noticed() {
     let schemas = CONTRACT["components"]["schemas"].as_object().expect("map");
     for (name, schema) in schemas {
-        let request = ["NewBooking", "Reschedule"].contains(&name.as_str());
+        let requests = ["NewBooking", "Reschedule", "CodeRequest", "SignIn"];
+        let request = requests.contains(&name.as_str());
         let closed = schema.to_string().contains("additionalProperties");
         assert_eq!(closed, request, "{name}");
     }

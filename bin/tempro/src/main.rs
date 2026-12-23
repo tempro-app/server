@@ -5,6 +5,8 @@ mod config;
 mod database;
 mod demo;
 mod mail;
+mod owner;
+mod panel;
 mod protection;
 mod public_url;
 mod serve;
@@ -19,7 +21,7 @@ compile_error!("the API and the worker contain panics, which needs panic = \"unw
 
 use clap::Parser;
 
-use crate::cli::{Cli, Command};
+use crate::cli::{Cli, Command, OwnerAction};
 use crate::config::Config;
 use crate::database::Migrations;
 use crate::serve::Features;
@@ -79,6 +81,15 @@ async fn main() -> anyhow::Result<()> {
             db.seed_demo().await?;
             db.close().await;
             Ok(())
+        }
+        Command::Owner {
+            action: OwnerAction::Add { business, email },
+        } => {
+            // The schema is a matter of the server and of `migrate`.
+            let db = database::open(&config, Migrations::Skip).await?;
+            let added = db.add_owner(&business, &email).await;
+            db.close().await;
+            added
         }
     }
 }

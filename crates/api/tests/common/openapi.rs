@@ -119,6 +119,7 @@ fn is_type(name: &Value, value: &Value) -> bool {
     match name.as_str().expect("type") {
         "object" => value.is_object(),
         "array" => value.is_array(),
+        "boolean" => value.is_boolean(),
         "string" => value.is_string(),
         "integer" => value.is_i64() || value.is_u64(),
         "null" => value.is_null(),

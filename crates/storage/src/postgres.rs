@@ -6,11 +6,13 @@
 //! true)`, so row-level security scopes it, and the connection must use the
 //! non-owner application role (a member of `tempro_app`). The exception are
 //! the transactions of the job worker: they set `app.job_worker` instead,
-//! which opens the jobs of every tenant and nothing else.
+//! which opens the jobs of every tenant and nothing else, and those of the
+//! sign-in to the panel (see `panel`).
 
 mod business;
 mod emails;
 pub(crate) mod jobs;
+mod panel;
 
 use std::sync::Arc;
 
@@ -20,7 +22,7 @@ use tempro_core::StorageError;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ports};
+use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_panel_ports, impl_ports};
 use crate::error::{
     ACQUIRE_TIMEOUT, DEADLOCK_DETECTED, EXCLUSION_VIOLATION, FOREIGN_KEY_VIOLATION,
     SERIALIZATION_FAILURE, backend, committed, db, sqlstate,
@@ -147,6 +149,7 @@ impl PostgresStore {
 }
 
 impl_ports!(PostgresStore);
+impl_panel_ports!(PostgresStore);
 
 #[derive(Debug, Clone)]
 pub(crate) struct PgBackend {
@@ -170,6 +173,10 @@ impl Backend for PgBackend {
         let begin = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
         let tx = db(self.pool.begin_with(begin).await)?;
         PgSession::scoped(tx, tenant).await
+    }
+
+    async fn begin_panel(&self, _write: bool) -> Result<PgSession, StorageError> {
+        self.begin_sign_in().await
     }
 
     async fn ping(&self) -> Result<(), StorageError> {
@@ -198,27 +205,35 @@ pub(crate) struct PgSession {
 
 impl PgSession {
     async fn scoped(
-        mut tx: Transaction<'static, Postgres>,
+        tx: Transaction<'static, Postgres>,
         tenant: Uuid,
     ) -> Result<Self, StorageError> {
+        let mut session = Self { tx, tenant };
+        session.set_tenant(tenant).await?;
+        Ok(session)
+    }
+
+    async fn set_tenant(&mut self, tenant: Uuid) -> Result<(), StorageError> {
         // Transaction-local: a pooled connection never carries a tenant over.
         db(sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
             .bind(tenant.to_string())
-            .execute(&mut *tx)
+            .execute(&mut *self.tx)
             .await)?;
-        Ok(Self { tx, tenant })
+        self.tenant = tenant;
+        Ok(())
     }
 }
 
-/// How long the job queue and its handlers wait for one lock. It ends before
-/// the worker gives up on the call (25 s) and drops it: a dropped call leaves
-/// its connection waiting in the server, and there are few for everybody.
-const WORKER_LOCK_TIMEOUT: &str = "10s";
+/// How long the job queue, its handlers, a request for a code and signing out
+/// everywhere wait for one lock. It ends before the worker gives up on the call
+/// (25 s) and drops it: a dropped call leaves its connection waiting in the
+/// server, and there are few for everybody.
+const LOCK_TIMEOUT: &str = "10s";
 
 /// Limits how long the rest of the transaction waits for each lock.
 async fn limit_lock_wait(tx: &mut Transaction<'static, Postgres>) -> Result<(), StorageError> {
     db(sqlx::query("SELECT set_config('lock_timeout', $1, true)")
-        .bind(WORKER_LOCK_TIMEOUT)
+        .bind(LOCK_TIMEOUT)
         .execute(&mut **tx)
         .await)?;
     Ok(())

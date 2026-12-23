@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
+use axum::extract::{FromRequest, FromRequestParts, Query, RawPathParams, Request};
 use axum::http::StatusCode;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
@@ -19,17 +19,19 @@ use crate::protection::Client;
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
 
 /// The `{slug}` of the path, not validated yet.
-pub(super) struct SlugPath(pub(super) String);
+pub(crate) struct SlugPath(pub(crate) String);
 
 impl<S: Send + Sync> FromRequestParts<S> for SlugPath {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         // Only fails for a segment that is not UTF-8, which is no slug.
-        Path::from_request_parts(parts, state)
-            .await
-            .map(|Path(slug)| Self(slug))
-            .map_err(|_| ApiError::BUSINESS_NOT_FOUND)
+        let params = RawPathParams::from_request_parts(parts, state).await;
+        let params = params.map_err(|_| ApiError::BUSINESS_NOT_FOUND)?;
+        // By name: a path may have more segments.
+        let slug = params.iter().find(|(name, _)| *name == "slug");
+        slug.map(|(_, slug)| Self(slug.to_owned()))
+            .ok_or(ApiError::BUSINESS_NOT_FOUND)
     }
 }
 
@@ -48,7 +50,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Params<T> {
 }
 
 /// The JSON body.
-pub(super) struct Body<T>(pub(super) T);
+pub(crate) struct Body<T>(pub(crate) T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     type Rejection = ApiError;

@@ -8,6 +8,8 @@ use core::fmt;
 use jiff::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 
+use crate::hex;
+
 /// How long a manage token keeps working after the appointment ends: seven
 /// days, enough to look a visit up afterwards without leaving a permanent key
 /// to personal data. It is applied to the *current* end of the appointment,
@@ -38,36 +40,19 @@ impl ManageToken {
     /// does not produce.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let digits: &[u8; 64] = text.as_bytes().try_into().ok()?;
-        let mut bytes = [0; 32];
-        for (byte, pair) in bytes.iter_mut().zip(digits.chunks_exact(2)) {
-            *byte = nibble(pair[0])? * 16 + nibble(pair[1])?;
-        }
-        Some(Self(bytes))
+        hex::decode(text).map(Self)
     }
 
     /// The written form of the secret. Only for handing it to the customer.
     #[must_use]
     pub fn reveal(&self) -> String {
-        self.0
-            .iter()
-            .flat_map(|byte| [byte / 16, byte % 16])
-            .filter_map(|nibble| char::from_digit(u32::from(nibble), 16))
-            .collect()
+        hex::encode(&self.0)
     }
 
     /// The hash to store and look up.
     #[must_use]
     pub fn hash(&self) -> ManageTokenHash {
         ManageTokenHash(Sha256::digest(self.0).into())
-    }
-}
-
-fn nibble(digit: u8) -> Option<u8> {
-    match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        _ => None,
     }
 }
 

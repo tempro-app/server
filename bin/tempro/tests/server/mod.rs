@@ -94,6 +94,19 @@ impl Server {
         token: Option<&str>,
         body: Option<&Value>,
     ) -> Option<(u16, String)> {
+        let (status, _, body) = self.exchange(method, path, headers, token, body)?;
+        Some((status, body))
+    }
+
+    /// The status, the headers and the body.
+    pub fn exchange(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &str,
+        token: Option<&str>,
+        body: Option<&Value>,
+    ) -> Option<(u16, String, String)> {
         let mut stream = TcpStream::connect(self.address).ok()?;
         let token = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
         let body = body.map(Value::to_string).unwrap_or_default();
@@ -107,8 +120,8 @@ impl Server {
         let mut response = String::new();
         stream.read_to_string(&mut response).ok()?;
         let status = response.split(' ').nth(1)?.parse().ok()?;
-        let (_, body) = response.split_once("\r\n\r\n")?;
-        Some((status, body.to_owned()))
+        let (headers, body) = response.split_once("\r\n\r\n")?;
+        Some((status, headers.to_owned(), body.to_owned()))
     }
 
     #[track_caller]

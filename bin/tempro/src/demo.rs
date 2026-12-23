@@ -1,6 +1,6 @@
 //! Demo data for local development and evaluation (`tempro seed-demo`,
 //! `TEMPRO_SEED_DEMO=true`): one business with two professionals and three
-//! services, bookable at `/b/demo` and `/v1/businesses/demo`.
+//! services, bookable at `/b/demo` and `/v1/businesses/demo`, and its owner.
 //!
 //! Fixed identifiers make seeding idempotent: running it again, after an
 //! interrupted run or on a database seeded by an older version, only creates
@@ -12,8 +12,9 @@ use jiff::civil::{Time, Weekday, time};
 use tempro_core::{
     BookingPolicy, BufferPolicy, Business, BusinessConfigStore, BusinessDirectory,
     BusinessSettings, BusinessTimeZone, Currency, CustomerPolicy, DEFAULT_MAX_ACTIVE_PER_PHONE,
-    DailyInterval, DisplayName, EmailPreferences, Locale, Professional, ReminderLead, Service,
-    ServiceId, ServiceTiming, Slug, StaffId, StaffRegistry, StorageError, TenantId, WeeklySchedule,
+    DailyInterval, DisplayName, EmailPreferences, Locale, MemberEmail, MemberStore, NewMember,
+    Professional, ReminderLead, Role, Service, ServiceId, ServiceTiming, Slug, StaffId,
+    StaffRegistry, StorageError, TenantId, UserId, WeeklySchedule,
 };
 use uuid::Uuid;
 
@@ -23,6 +24,12 @@ pub(crate) const DEMO_TENANT: TenantId =
 
 /// The public name of the demo business in URLs.
 pub(crate) const DEMO_SLUG: &str = "demo";
+
+/// Who can sign in to the panel of the demo business. Nobody gets mail there:
+/// the code is read in the local mail server.
+pub(crate) const DEMO_OWNER: &str = "owner@example.com";
+
+const DEMO_MEMBER: UserId = UserId::new(Uuid::from_u128(0x0000_0000_0000_4000_8000_00de_0000_0301));
 
 /// The professionals of the demo business.
 pub(crate) const DEMO_STAFF: [StaffId; 2] = [
@@ -46,6 +53,8 @@ pub(crate) struct Seeded {
     pub(crate) staff_created: usize,
     /// Whether settings, services or profiles were missing and were added.
     pub(crate) configured: bool,
+    /// Whether the owner was created by this run.
+    pub(crate) owner_created: bool,
 }
 
 /// Creates whatever is missing of the demo business.
@@ -54,12 +63,13 @@ pub(crate) struct Seeded {
 /// Any storage failure, for example the demo slug taken by another business.
 pub(crate) async fn seed<S>(store: &S) -> anyhow::Result<Seeded>
 where
-    S: StaffRegistry + BusinessDirectory + BusinessConfigStore,
+    S: StaffRegistry + BusinessDirectory + BusinessConfigStore + MemberStore,
 {
     let mut seeded = Seeded {
         tenant_created: false,
         staff_created: 0,
         configured: false,
+        owner_created: false,
     };
     for staff in DEMO_STAFF {
         match store.config_version(DEMO_TENANT, staff).await {
@@ -80,7 +90,25 @@ where
         seeded.staff_created += 1;
     }
     seeded.configured = configure(store).await?;
+    seeded.owner_created = add_owner(store).await?;
     Ok(seeded)
+}
+
+/// Adds the owner, unless the business has one or the email is a member;
+/// whether it did.
+async fn add_owner<S: MemberStore>(store: &S) -> anyhow::Result<bool> {
+    let owner = NewMember {
+        tenant: DEMO_TENANT,
+        member: DEMO_MEMBER,
+        email: MemberEmail::new(DEMO_OWNER)?,
+        role: Role::Owner,
+        staff: None,
+    };
+    match store.add_member(owner).await {
+        Ok(()) => Ok(true),
+        Err(StorageError::OwnerExists | StorageError::AlreadyMember) => Ok(false),
+        Err(other) => Err(other.into()),
+    }
 }
 
 /// Adds the missing settings, services and profiles; whether there were any.
@@ -232,6 +260,7 @@ mod tests {
                 tenant_created: true,
                 staff_created: DEMO_STAFF.len(),
                 configured: true,
+                owner_created: true,
             }
         );
         let business = stored(&db.store).await;
@@ -262,6 +291,7 @@ mod tests {
                 tenant_created: false,
                 staff_created: 0,
                 configured: false,
+                owner_created: false,
             }
         );
         // The versions of the professionals are part of the comparison.
@@ -285,6 +315,7 @@ mod tests {
                 tenant_created: false,
                 staff_created: 1,
                 configured: true,
+                owner_created: true,
             }
         );
         assert_eq!(stored(&db.store).await.staff.len(), DEMO_STAFF.len());
@@ -306,6 +337,7 @@ mod tests {
                 tenant_created: false,
                 staff_created: 0,
                 configured: true,
+                owner_created: true,
             }
         );
         let business = stored(&db.store).await;
@@ -331,6 +363,27 @@ mod tests {
         assert_eq!(business.settings, edited);
         assert_eq!(business.services.len(), DEMO_SERVICES.len());
         assert!(business.services.contains(&retired));
+    }
+
+    #[tokio::test]
+    async fn the_owner_can_sign_in_and_another_one_is_respected() {
+        let db = TempSqlite::new().await;
+        seed(&db.store).await.expect("seed");
+        let owner = MemberEmail::new(DEMO_OWNER).expect("email");
+        let found = db.store.memberships(owner.clone()).await.expect("members");
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].tenant, found[0].role), (DEMO_TENANT, Role::Owner));
+
+        let other = sqlx::query("UPDATE members SET email = 'ana@mail.example'");
+        other.execute(db.store.pool()).await.expect("update");
+        assert!(!seed(&db.store).await.expect("again").owner_created);
+        assert!(
+            db.store
+                .memberships(owner)
+                .await
+                .expect("members")
+                .is_empty()
+        );
     }
 
     #[tokio::test]

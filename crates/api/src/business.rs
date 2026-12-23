@@ -5,7 +5,7 @@
 
 pub(crate) mod dto;
 mod emails;
-mod extract;
+pub(crate) mod extract;
 mod flow;
 
 use std::fmt;
@@ -31,7 +31,7 @@ use crate::protection::{Protection, limit};
 use crate::public_url::PublicUrl;
 
 /// The largest accepted request body.
-const MAX_BODY_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
 
 /// The storage ports the public API needs.
 pub trait BusinessStore:
@@ -129,7 +129,7 @@ pub(crate) fn routes<S: BusinessStore>(api: BusinessApi<S>) -> Router {
         .with_state(api)
 }
 
-async fn no_store(mut response: Response) -> Response {
+pub(crate) async fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

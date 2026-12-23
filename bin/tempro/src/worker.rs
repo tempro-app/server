@@ -12,9 +12,9 @@ use std::io;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use tempro_core::{BookingEmailStore, BusinessDirectory, JobQueue};
+use tempro_core::{BookingEmailStore, BusinessDirectory, JobQueue, SignInStore};
 use tempro_jobs::{JobRegistry, RegistryError, Worker, WorkerOptions, WorkerSettings};
-use tempro_notify::BookingEmails;
+use tempro_notify::{BookingEmails, SignInEmails};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -23,13 +23,20 @@ use crate::serve::{ShutdownSettings, next_signal};
 use crate::system::{SystemClock, SystemEntropy};
 
 /// The handlers of this version: the emails, when there is a mail server.
-fn handlers<S: BookingEmailStore + BusinessDirectory + 'static>(
+fn handlers<S: BookingEmailStore + BusinessDirectory + SignInStore + Clone + 'static>(
     store: S,
     mail: Option<Mail>,
 ) -> Result<JobRegistry, RegistryError> {
     let mut registry = JobRegistry::default();
     if let Some(Mail { sender, links }) = mail {
         let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
+        SignInEmails::new(
+            store.clone(),
+            sender.clone(),
+            clock.clone(),
+            entropy.clone(),
+        )
+        .register(&mut registry)?;
         BookingEmails::new(store, sender, links, clock, entropy).register(&mut registry)?;
     }
     Ok(registry)
@@ -52,7 +59,7 @@ pub(crate) fn build<Q>(
     shutdown: ShutdownSettings,
 ) -> anyhow::Result<Worker<Q>>
 where
-    Q: JobQueue + BookingEmailStore + BusinessDirectory + Clone + 'static,
+    Q: JobQueue + BookingEmailStore + BusinessDirectory + SignInStore + Clone + 'static,
 {
     let settings = WorkerSettings::new(options(shutdown))?;
     let handlers = handlers(queue.clone(), mail)?;

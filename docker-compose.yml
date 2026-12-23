@@ -37,8 +37,9 @@
 #                      verify new bookings with Cloudflare Turnstile (README)
 #   TEMPRO_SMTP__HOST, TEMPRO_SMTP__FROM, and with a login
 #   TEMPRO_SMTP__USERNAME, TEMPRO_SMTP__PASSWORD; also TEMPRO_SMTP__PORT,
-#   TEMPRO_SMTP__TLS   the mail server for the emails to customers. Needs
-#                      TEMPRO_PUBLIC_URL (README, "Emails to customers")
+#   TEMPRO_SMTP__TLS   the mail server for the emails to customers and the codes
+#                      to sign in to the panel. Needs TEMPRO_PUBLIC_URL
+#                      (README, "Emails to customers")
 #
 # tempro's plain HTTP port is published on 127.0.0.1 only (TEMPRO_HTTP_BIND).
 # With the proxy profile Caddy reaches tempro over the internal network.

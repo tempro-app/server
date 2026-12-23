@@ -14,6 +14,7 @@ mod emails;
 mod failures;
 mod manage;
 mod pages;
+mod panel;
 mod qr;
 mod rate_limit;
 mod requests;
@@ -77,6 +78,21 @@ api_tests! {
     verification::a_repeated_request_needs_no_new_token,
     verification::simultaneous_repeated_requests_with_one_token_make_one_booking,
     verification::a_request_that_lost_its_token_to_its_twin_replays,
+    panel::a_member_signs_in_and_out,
+    panel::signing_in_always_makes_a_new_session,
+    panel::signing_out_everywhere_ends_every_session,
+    panel::an_email_of_nobody_looks_like_that_of_a_member,
+    panel::a_known_browser_gets_a_code_when_others_do_not,
+    panel::the_wait_for_another_code_is_rounded_up,
+    panel::signing_in_reads_nothing_after_the_commit,
+    panel::a_session_ends_on_its_own,
+    panel::memberships_are_read_on_every_request,
+    panel::another_site_cannot_use_the_cookies,
+    panel::invalid_bodies_of_the_panel_are_refused,
+    panel::without_a_mail_server_nobody_can_ask_for_a_code,
+    panel::the_panel_shares_the_limit_of_each_address,
+    panel::every_request_for_a_code_takes_as_long,
+    panel::a_local_server_without_tls_uses_plain_cookies,
     failures::a_panic_is_an_answer_and_reveals_nothing,
     failures::a_busy_pool_is_not_an_outage,
     failures::a_closed_database_reveals_nothing,
