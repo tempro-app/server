@@ -1,0 +1,159 @@
+//! The address visitors open this server at, for what is printed or sent.
+
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+use axum::http::Uri;
+
+/// The public address of the server: scheme, host and optional port, without
+/// a slash at the end. It is only ever configured, never taken from a request:
+/// whoever sends the `Host` header would decide what gets printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicUrl(String);
+
+/// A text that cannot be a public address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "a public address is http:// or https://, a host name or IP address and an optional port, \
+     such as https://book.example, with nothing after it"
+)]
+pub struct InvalidPublicUrl;
+
+impl PublicUrl {
+    /// Checks and normalizes an address.
+    ///
+    /// # Errors
+    /// [`InvalidPublicUrl`].
+    pub fn parse(raw: &str) -> Result<Self, InvalidPublicUrl> {
+        Self::normalized(&raw.to_ascii_lowercase()).ok_or(InvalidPublicUrl)
+    }
+
+    fn normalized(raw: &str) -> Option<Self> {
+        let uri: Uri = raw.parse().ok()?;
+        let scheme = uri.scheme_str().filter(|s| ["http", "https"].contains(s))?;
+        let authority = uri.authority()?;
+        let base = format!("{scheme}://{authority}");
+        // Compared with the text because `Uri` drops a fragment silently.
+        if raw.strip_suffix('/').unwrap_or(raw) != base {
+            return None;
+        }
+        let host = authority.host();
+        // Does not start with the host when there is user information.
+        let port = authority.as_str().strip_prefix(host)?;
+        (is_host(host) && (port.is_empty() || is_port(port))).then_some(Self(base))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A colon and a number from 1 to 65535.
+fn is_port(text: &str) -> bool {
+    text.strip_prefix(':')
+        .filter(|digits| digits.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|digits| digits.parse::<u16>().ok())
+        .is_some_and(|port| port > 0)
+}
+
+/// Stricter than `Uri`, which accepts hosts that no browser opens.
+fn is_host(host: &str) -> bool {
+    if let Some(address) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        return address.parse::<Ipv6Addr>().is_ok();
+    }
+    let is_label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    // Browsers read a name that ends in a number as an IPv4 address.
+    let last = host.rsplit('.').next().unwrap_or(host);
+    let numeric = last.bytes().all(|b| b.is_ascii_digit());
+    host.len() <= 253
+        && host.split('.').all(is_label)
+        && (!numeric || host.parse::<Ipv4Addr>().is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_are_a_scheme_a_host_and_a_port() {
+        for (raw, expected) in [
+            ("https://book.example", "https://book.example"),
+            ("https://book.example/", "https://book.example"),
+            ("HTTPS://Book.Example", "https://book.example"),
+            (
+                "https://xn--peluquera-j5a.example",
+                "https://xn--peluquera-j5a.example",
+            ),
+            ("https://book.example:8443/", "https://book.example:8443"),
+            ("http://localhost:8080", "http://localhost:8080"),
+            ("http://192.168.1.20:8080", "http://192.168.1.20:8080"),
+            ("http://[::1]:8080/", "http://[::1]:8080"),
+        ] {
+            let url = PublicUrl::parse(raw).expect(raw);
+            assert_eq!(url.as_str(), expected);
+        }
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        let long = format!("https://{}example", "a.".repeat(130));
+        for raw in [
+            "",
+            "/",
+            "book.example",
+            "//book.example",
+            "book.example:443",
+            "ftp://book.example",
+            "javascript:alert(1)",
+            "https:book.example",
+            "https:/book.example",
+            "https://",
+            "https:///",
+            "https://:8080",
+            "https://book.example//",
+            "https://book.example/shop",
+            "https://book.example/b/",
+            "https://book.example?",
+            "https://book.example/?a=b",
+            "https://book.example#",
+            "https://book.example/#top",
+            "https://ana@book.example",
+            "https://ana:secret@book.example",
+            "https://@book.example",
+            "https://book.example:",
+            "https://book.example:0",
+            "https://book.example:+80",
+            "https://book.example:65536",
+            "https://book.example:port",
+            " https://book.example",
+            "https://book.example ",
+            "https://book .example",
+            "https://book.example\n",
+            "https://book..example",
+            "https://.example",
+            "https://book.example.",
+            "https://-book.example",
+            "https://book_.example",
+            "https://book,example",
+            "https://book&example",
+            "https://book%2eexample",
+            "https://*.example",
+            "https://peluquería.example",
+            "https://192.168.1.300",
+            "https://192.168.1",
+            "https://[::1",
+            "https://[book]",
+            "https://::1",
+            "https://a.example,https://b.example",
+            &long,
+        ] {
+            assert_eq!(PublicUrl::parse(raw), Err(InvalidPublicUrl), "{raw:?}");
+        }
+    }
+}

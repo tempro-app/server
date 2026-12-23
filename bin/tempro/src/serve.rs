@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use axum::Router;
-use tempro_api::{AppState, BusinessApi, BusinessStore, Protection, Readiness, Role, RoleSet};
+use tempro_api::{
+    AppState, BusinessApi, BusinessStore, Protection, PublicUrl, Readiness, Role, RoleSet,
+};
 use tempro_core::JobQueue;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
@@ -35,10 +37,15 @@ pub(crate) async fn run(
     roles: RoleSet,
     db: &Database,
     protection: Protection,
+    public_url: Option<PublicUrl>,
 ) -> anyhow::Result<()> {
     match db {
-        Database::Sqlite(store) => run_over(config, roles, store.clone(), protection).await,
-        Database::Postgres(store) => run_over(config, roles, store.clone(), protection).await,
+        Database::Sqlite(store) => {
+            run_over(config, roles, store.clone(), protection, public_url).await
+        }
+        Database::Postgres(store) => {
+            run_over(config, roles, store.clone(), protection, public_url).await
+        }
     }
 }
 
@@ -47,6 +54,7 @@ async fn run_over<S: BusinessStore + JobQueue>(
     roles: RoleSet,
     store: S,
     protection: Protection,
+    public_url: Option<PublicUrl>,
 ) -> anyhow::Result<()> {
     let state = AppState::new(env!("CARGO_PKG_VERSION"), roles);
     let readiness = state.readiness();
@@ -55,7 +63,7 @@ async fn run_over<S: BusinessStore + JobQueue>(
         .contains(Role::Worker)
         .then(|| worker::build(store.clone(), settings))
         .transpose()?;
-    let app = app(state, store, protection);
+    let app = app(state, store, protection, public_url);
 
     let implemented = [Role::Api, Role::Worker];
     for role in roles.iter().filter(|r| !implemented.contains(r)) {
@@ -86,9 +94,17 @@ async fn run_over<S: BusinessStore + JobQueue>(
     Ok(())
 }
 
-fn app<S: BusinessStore>(state: AppState, store: S, protection: Protection) -> Router {
+fn app<S: BusinessStore>(
+    state: AppState,
+    store: S,
+    protection: Protection,
+    public_url: Option<PublicUrl>,
+) -> Router {
     let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
-    let api = BusinessApi::new(store, clock, entropy, protection);
+    let mut api = BusinessApi::new(store, clock, entropy, protection);
+    if let Some(url) = public_url {
+        api = api.with_public_url(url);
+    }
     tempro_api::router_with_business(state, api)
 }
 

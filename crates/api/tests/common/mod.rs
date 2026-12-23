@@ -17,8 +17,8 @@ use http_body_util::BodyExt as _;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use tempro_api::{
-    AppState, BusinessApi, BusinessStore, Protection, RateLimit, RoleSet, SiteKey, TrustedProxies,
-    router_with_business,
+    AppState, BusinessApi, BusinessStore, Protection, PublicUrl, RateLimit, RoleSet, SiteKey,
+    TrustedProxies, router_with_business,
 };
 use tempro_core::{
     Clock, Entropy, EntropyError, HumanVerifier, IdempotencyKey, Verification, VerificationError,
@@ -156,7 +156,7 @@ pub fn router_with<S: BusinessStore>(
     entropy: Arc<dyn Entropy>,
     roles: RoleSet,
 ) -> (Router, TestClock) {
-    build(store, entropy, roles, unlimited())
+    build(store, entropy, roles, unlimited(), None)
 }
 
 /// A protection no test notices.
@@ -173,7 +173,17 @@ pub fn site_key() -> SiteKey {
 pub fn router_protected<S: BusinessStore>(store: S, protection: Protection) -> (Router, TestClock) {
     // Other identifiers than those of the first router of the test.
     let entropy = Arc::new(Counter(AtomicU64::new(1 << 32)));
-    build(store, entropy, RoleSet::all(), protection)
+    build(store, entropy, RoleSet::all(), protection, None)
+}
+
+/// A router that knows the address visitors open it at.
+pub fn router_public<S: BusinessStore>(
+    store: S,
+    protection: Protection,
+    url: PublicUrl,
+) -> (Router, TestClock) {
+    let entropy = Arc::new(Counter::default());
+    build(store, entropy, RoleSet::all(), protection, Some(url))
 }
 
 fn build<S: BusinessStore>(
@@ -181,11 +191,15 @@ fn build<S: BusinessStore>(
     entropy: Arc<dyn Entropy>,
     roles: RoleSet,
     protection: Protection,
+    public_url: Option<PublicUrl>,
 ) -> (Router, TestClock) {
     let clock = TestClock(Arc::new(Mutex::new(support::now())));
     let state = AppState::new("1.2.3", roles);
     state.readiness().set(true);
-    let api = BusinessApi::new(store, Arc::new(clock.clone()), entropy, protection);
+    let mut api = BusinessApi::new(store, Arc::new(clock.clone()), entropy, protection);
+    if let Some(url) = public_url {
+        api = api.with_public_url(url);
+    }
     (router_with_business(state, api), clock)
 }
 

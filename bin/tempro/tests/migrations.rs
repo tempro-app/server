@@ -132,6 +132,7 @@ fn a_setting_that_stops_serve_leaves_the_database_alone() {
             "turnstile.hostnames = 'https://book.example'",
             "TEMPRO_TURNSTILE__HOSTNAMES",
         ),
+        ("public_url = 'book.example'", "TEMPRO_PUBLIC_URL"),
         ("trusted_proxies = 'caddy'", "TEMPRO_TRUSTED_PROXIES"),
         (
             "rate_limit.write_burst = 0",

@@ -20,14 +20,14 @@ use super::common::{Api, FakeVerifier, router_protected, site_key, unlimited};
 const SITE_KEY: &str = "1x00000000000000000000AA";
 const CLOUDFLARE: &str = "https://challenges.cloudflare.com";
 
-struct Page {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: String,
+pub(super) struct Page {
+    pub(super) status: StatusCode,
+    pub(super) headers: HeaderMap,
+    pub(super) body: String,
 }
 
 impl Page {
-    fn header(&self, name: &str) -> &str {
+    pub(super) fn header(&self, name: &str) -> &str {
         let values: Vec<_> = self.headers.get_all(name).iter().collect();
         assert_eq!(values.len(), 1, "{name}: {values:?}");
         values[0].to_str().expect("text")
@@ -42,12 +42,12 @@ impl Page {
     }
 
     #[track_caller]
-    fn has(&self, text: &str) {
+    pub(super) fn has(&self, text: &str) {
         assert!(self.body.contains(text), "{text:?} is not in {}", self.body);
     }
 }
 
-async fn fetch(router: &Router, request: Request<Body>) -> Page {
+pub(super) async fn fetch(router: &Router, request: Request<Body>) -> Page {
     let response = router.clone().oneshot(request).await.expect("infallible");
     let (parts, body) = response.into_parts();
     let bytes = body.collect().await.expect("body").to_bytes();
@@ -58,23 +58,23 @@ async fn fetch(router: &Router, request: Request<Body>) -> Page {
     }
 }
 
-async fn open_in(router: &Router, path: &str, languages: &str) -> Page {
+pub(super) async fn open_in(router: &Router, path: &str, languages: &str) -> Page {
     let request = Request::get(path)
         .header(header::ACCEPT_LANGUAGE, languages)
         .body(Body::empty());
     fetch(router, request.expect("request")).await
 }
 
-async fn open(router: &Router, path: &str) -> Page {
+pub(super) async fn open(router: &Router, path: &str) -> Page {
     open_in(router, path, "").await
 }
 
-async fn shop() -> (Api, SqliteEnv) {
+pub(super) async fn shop() -> (Api, SqliteEnv) {
     let env = sqlite().await;
     (Api::new(env.store.clone(), 1).await, env)
 }
 
-fn book_path(api: &Api) -> String {
+pub(super) fn book_path(api: &Api) -> String {
     format!("/b/{}", api.business.settings.slug.as_str())
 }
 
@@ -318,7 +318,7 @@ async fn a_failure_reveals_nothing() {
     }
 }
 
-async fn read_as(router: &Router, path: &str) -> Page {
+pub(super) async fn read_as(router: &Router, path: &str) -> Page {
     let mut request = Request::builder()
         .method(Method::GET)
         .uri(path)

@@ -30,6 +30,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- QR code of the booking page at `/b/{slug}/qr.svg`, to print. It needs the
+  new setting `TEMPRO_PUBLIC_URL`, the address visitors use.
 - Job queue in the database, run by the `worker` role: work stored in the
   transaction of a booking command is not lost when the server restarts, and
   is retried with backoff when it fails. No job exists yet, so the worker does

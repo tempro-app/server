@@ -1,5 +1,6 @@
 //! The public booking pages: `/b/{slug}` to book and `/b/{slug}/booking` to
-//! manage a booking, with their scripts and styles under `/assets/`.
+//! manage a booking, with their scripts and styles under `/assets/`, and
+//! `/b/{slug}/qr.svg`, a QR code of the first one.
 //!
 //! The first response shows the business; a script then books through the
 //! public API (`/v1/businesses/{slug}`). The manage token is only in the
@@ -8,6 +9,7 @@
 mod assets;
 mod headers;
 mod place;
+mod qr;
 mod text;
 mod view;
 
@@ -19,7 +21,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state, map_response_with_state};
 use axum::response::{Html, IntoResponse as _, Response};
 use axum::routing::get;
+use tempro_core::Business;
 
+use self::qr::QrImage;
 use self::text::Language;
 use self::view::{BookPage, ErrorPage, ManagePage, Shop};
 use crate::business::{BusinessApi, BusinessStore};
@@ -35,6 +39,7 @@ pub(crate) fn routes<S: BusinessStore>(api: BusinessApi<S>) -> Router {
     let pages = Router::new()
         .route("/{slug}", get(book::<S>))
         .route("/{slug}/booking", get(manage::<S>))
+        .route("/{slug}/qr.svg", get(qr_code::<S>))
         .fallback(missing)
         .method_not_allowed_fallback(wrong_method)
         .with_state(api)
@@ -69,6 +74,34 @@ async fn manage<S: BusinessStore>(
     }
 }
 
+async fn qr_code<S: BusinessStore>(
+    State(api): State<BusinessApi<S>>,
+    slug: Slug,
+    headers: HeaderMap,
+) -> Response {
+    let Some(url) = api.public_url() else {
+        return missing(headers).await;
+    };
+    let image = async {
+        let slug = business(&api, slug).await?.settings.slug;
+        let image = QrImage::new(url, &slug).map_err(|error| ApiError::internal(&error))?;
+        let svg = image.render().map_err(|error| ApiError::internal(&error))?;
+        Ok::<_, ApiError>((slug, svg))
+    };
+    match image.await {
+        Ok((slug, svg)) => {
+            let name = format!("inline; filename=\"{}-qr.svg\"", slug.as_str());
+            let headers = [
+                (header::CONTENT_TYPE, "image/svg+xml"),
+                (header::CONTENT_DISPOSITION, &*name),
+                (header::CACHE_CONTROL, "no-cache"),
+            ];
+            (headers, svg).into_response()
+        }
+        Err(error) => error_page(error.status(), &headers),
+    }
+}
+
 async fn missing(headers: HeaderMap) -> Response {
     error_page(StatusCode::NOT_FOUND, &headers)
 }
@@ -77,10 +110,17 @@ async fn wrong_method(headers: HeaderMap) -> Response {
     error_page(StatusCode::METHOD_NOT_ALLOWED, &headers)
 }
 
-async fn shop<S: BusinessStore>(api: &BusinessApi<S>, slug: Slug) -> Result<Shop, ApiError> {
+async fn business<S: BusinessStore>(
+    api: &BusinessApi<S>,
+    slug: Slug,
+) -> Result<Business, ApiError> {
     // Only fails for a segment that is not UTF-8, which is no slug.
     let Path(slug) = slug.map_err(|_| ApiError::BUSINESS_NOT_FOUND)?;
-    let business = api.business(&slug).await?;
+    api.business(&slug).await
+}
+
+async fn shop<S: BusinessStore>(api: &BusinessApi<S>, slug: Slug) -> Result<Shop, ApiError> {
+    let business = business(api, slug).await?;
     Shop::new(&business, api.protection().site_key()).map_err(|error| ApiError::internal(&error))
 }
 

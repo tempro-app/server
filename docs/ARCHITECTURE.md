@@ -362,6 +362,12 @@ has no link.
 **Moving.** Availability counts the booking being moved as busy, so times that
 overlap it are not offered.
 
+**QR code.** `/b/{slug}/qr.svg` encodes `{public_url}/b/{slug}?src=qr`. The
+address comes only from `TEMPRO_PUBLIC_URL`, never from the request, because a
+printed code cannot be corrected; without the setting the route is a 404.
+`src=qr` changes nothing on the page: it is there to count visits by channel
+later.
+
 **Headers.** `default-src 'none'` and only this server for the rest, nothing
 inline, no framing. `challenges.cloudflare.com` is allowed for scripts and
 frames only with the Turnstile keys. Pages are `no-store`; those that manage a
