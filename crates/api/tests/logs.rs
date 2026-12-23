@@ -14,7 +14,10 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::Request;
 use common::support::{Store, postgres, sqlite};
-use common::{Api, FakeVerifier, OTHER_PHONE, PHONE, router_protected, send, site_key, unlimited};
+use common::{
+    Api, Counter, FakeVerifier, OTHER_PHONE, PHONE, router_protected, router_with_emails, send,
+    site_key, unlimited,
+};
 use serde_json::json;
 use tempro_api::{BusinessStore, Protection, RateLimit, TrustedProxies};
 use tracing_subscriber::filter::LevelFilter;
@@ -59,7 +62,9 @@ async fn refuse<S: BusinessStore>(store: S) -> String {
 /// Every endpoint, with successes, rejections and failures. Returns what
 /// must not be logged.
 async fn exercise<S: Store + BusinessStore>(store: S) -> Vec<String> {
-    let api = Api::new(store.clone(), 1).await;
+    let mut api = Api::new(store.clone(), 1).await;
+    // With emails on, commands also store jobs.
+    (api.router, _) = router_with_emails(store.clone(), Arc::new(Counter::default()));
     api.get("").await.ok(200);
     api.availability("&from=2030-03-04").await.ok(200);
     let (_, token) = api.booked(PHONE, "2030-03-04T09:00:00Z").await;

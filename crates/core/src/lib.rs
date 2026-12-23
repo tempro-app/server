@@ -19,6 +19,7 @@
 pub mod appointment;
 pub mod availability;
 pub mod booking;
+pub mod booking_email;
 pub mod business;
 pub mod customer;
 pub mod ids;
@@ -42,6 +43,9 @@ pub use booking::{
     CustomerPolicyError, DEFAULT_MAX_ACTIVE_PER_PHONE, Price, book_payload_hash,
     cancel_payload_hash, reschedule_payload_hash,
 };
+pub use booking_email::{
+    BOOKING_ID_FIELD, BookingChange, BookingEmail, EmailSkip, REMINDER_LEAD, REMINDER_TOLERANCE,
+};
 pub use business::{
     Business, BusinessError, BusinessSettings, BusinessTimeZone, Currency, DisplayName, Locale,
     Professional, Service, Slug, StaffMember,
@@ -57,11 +61,13 @@ pub use job::{
 pub use manage_token::{MANAGE_TOKEN_GRACE, ManageToken, ManageTokenHash, manage_token_expiry};
 pub use ports::{
     AgendaReader, AppointmentView, BlockOutcome, BlockRequest, BlockStore, BookRequest,
-    BookingDirectory, BookingStore, BusinessConfigStore, BusinessDirectory, Caller, CancelRequest,
-    ClaimRequest, ClaimedJobs, CommandOutcome, ConflictingAppointment, EntryStatus, HumanVerifier,
-    IDEMPOTENCY_TTL, IdempotencyRequest, JobQueue, LoadedAgenda, Operation, PayloadHash,
-    RescheduleRequest, Settlement, StaffConfig, StaffRegistry, StorageError, StorageHealth,
-    Verification, VerificationError, VerificationFuture, VerificationToken,
+    BookingDirectory, BookingEmailStore, BookingLinks, BookingStore, BusinessConfigStore,
+    BusinessDirectory, Caller, CancelRequest, ClaimRequest, ClaimedJobs, CommandOutcome,
+    ConflictingAppointment, DeliveryError, DeliveryFuture, EmailDecision, EmailMessage,
+    EmailRequest, EmailSender, EntryStatus, HumanVerifier, IDEMPOTENCY_TTL, IdempotencyRequest,
+    JobQueue, LoadedAgenda, Operation, PayloadHash, RescheduleRequest, Settlement, StaffConfig,
+    StaffRegistry, StorageError, StorageHealth, Verification, VerificationError,
+    VerificationFuture, VerificationToken,
 };
 pub use schedule::{DailyInterval, ScheduleError, WeeklySchedule};
 pub use system::{Clock, Entropy, EntropyError};

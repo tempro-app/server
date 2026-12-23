@@ -392,7 +392,7 @@ impl<B: Backend> Engine<B> {
         details
     }
 
-    async fn details_in(
+    pub(super) async fn details_in(
         session: &mut B::Session,
         key: BookingKey,
     ) -> Result<Option<BookingDetails>, StorageError> {

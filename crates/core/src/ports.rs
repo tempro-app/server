@@ -1,5 +1,6 @@
-//! Storage ports: what the domain needs from persistence. The one other port
-//! here is [`HumanVerifier`], for requests of anonymous customers.
+//! Storage ports: what the domain needs from persistence. The two other ports
+//! here are [`HumanVerifier`], for requests of anonymous customers, and
+//! [`EmailSender`].
 //!
 //! The traits here are implemented by the adapters of `tempro-storage`
 //! (SQLite and PostgreSQL). They carry **data in, data out** only: the core
@@ -31,6 +32,7 @@
 //! the same lock and bumps the version, so changes and bookings race safely.
 
 mod business;
+mod email;
 mod jobs;
 mod verification;
 
@@ -47,6 +49,10 @@ use crate::schedule::WeeklySchedule;
 use crate::time_range::TimeRange;
 
 pub use business::{BookingDirectory, BusinessConfigStore, BusinessDirectory, StorageHealth};
+pub use email::{
+    BookingEmailStore, BookingLinks, DeliveryError, DeliveryFuture, EmailDecision, EmailMessage,
+    EmailRequest, EmailSender,
+};
 pub use jobs::{ClaimRequest, ClaimedJobs, JobQueue, Settlement};
 pub use verification::{
     HumanVerifier, Verification, VerificationError, VerificationFuture, VerificationToken,

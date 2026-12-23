@@ -23,6 +23,7 @@ macro_rules! require_pg {
     };
 }
 
+mod emails;
 mod isolation;
 mod jobs;
 mod network;

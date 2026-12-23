@@ -19,6 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempro-core.workspace = true
+tempro-locale.workspace = true
 tempro-sites.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

@@ -12,17 +12,27 @@ use std::io;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use tempro_core::JobQueue;
-use tempro_jobs::{JobRegistry, Worker, WorkerOptions, WorkerSettings};
+use tempro_core::{BookingEmailStore, BusinessDirectory, JobQueue};
+use tempro_jobs::{JobRegistry, RegistryError, Worker, WorkerOptions, WorkerSettings};
+use tempro_notify::BookingEmails;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
+use crate::mail::Mail;
 use crate::serve::{ShutdownSettings, next_signal};
 use crate::system::{SystemClock, SystemEntropy};
 
-/// The handlers of this version. None yet: nothing stores jobs either.
-fn handlers() -> JobRegistry {
-    JobRegistry::default()
+/// The handlers of this version: the emails, when there is a mail server.
+fn handlers<S: BookingEmailStore + BusinessDirectory + 'static>(
+    store: S,
+    mail: Option<Mail>,
+) -> Result<JobRegistry, RegistryError> {
+    let mut registry = JobRegistry::default();
+    if let Some(Mail { sender, links }) = mail {
+        let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
+        BookingEmails::new(store, sender, links, clock, entropy).register(&mut registry)?;
+    }
+    Ok(registry)
 }
 
 fn options(shutdown: ShutdownSettings) -> WorkerOptions {
@@ -36,13 +46,18 @@ fn options(shutdown: ShutdownSettings) -> WorkerOptions {
 ///
 /// # Errors
 /// Never with the options used here.
-pub(crate) fn build<Q: JobQueue + 'static>(
+pub(crate) fn build<Q>(
     queue: Q,
+    mail: Option<Mail>,
     shutdown: ShutdownSettings,
-) -> anyhow::Result<Worker<Q>> {
+) -> anyhow::Result<Worker<Q>>
+where
+    Q: JobQueue + BookingEmailStore + BusinessDirectory + Clone + 'static,
+{
     let settings = WorkerSettings::new(options(shutdown))?;
+    let handlers = handlers(queue.clone(), mail)?;
     let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
-    Ok(Worker::new(queue, clock, entropy, handlers(), settings))
+    Ok(Worker::new(queue, clock, entropy, handlers, settings))
 }
 
 /// Runs `server` and `worker` together. Both hear about every signal: the

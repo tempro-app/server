@@ -1,0 +1,16 @@
+[package]
+name = "tempro-locale"
+description = "How tempro writes prices, dates and times for the customers of a business."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff.workspace = true
+tempro-core.workspace = true
+
+[lints]
+workspace = true

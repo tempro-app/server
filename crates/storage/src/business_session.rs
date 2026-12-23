@@ -74,7 +74,7 @@ pub(crate) struct BookingRow {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum BookingKey {
     Id(Uuid),
-    /// SHA-256 of the manage token.
+    /// SHA-256 of a manage token: the first one or that of an email.
     Token([u8; 32]),
 }
 
@@ -515,9 +515,13 @@ macro_rules! shared_queries {
             }
             let query = match key {
                 BookingKey::Id(id) => sqlx::query(select!("id = $2")).bind(self.tenant).bind(id),
-                BookingKey::Token(hash) => sqlx::query(select!("manage_token_hash = $2"))
-                    .bind(self.tenant)
-                    .bind(hash.to_vec()),
+                BookingKey::Token(hash) => sqlx::query(select!(
+                    "(manage_token_hash = $2 OR id = \
+                      (SELECT booking_id FROM booking_email_tokens \
+                       WHERE tenant_id = $1 AND token_hash = $2))"
+                ))
+                .bind(self.tenant)
+                .bind(hash.to_vec()),
             };
             let row = db(query.fetch_optional(&mut *self.tx).await)?;
             row.map(|r| {

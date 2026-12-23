@@ -9,6 +9,7 @@
 mod blocks;
 mod business;
 mod commands;
+mod emails;
 mod jobs;
 mod ports;
 

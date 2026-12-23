@@ -30,12 +30,22 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Emails to customers who leave an address when they book: confirmation with a
+  calendar file, reminder 24 hours before, change and cancellation, in Spanish
+  or English, with a link that manages the booking. Off until
+  `TEMPRO_SMTP__HOST` and `TEMPRO_SMTP__FROM` are set; they also need
+  `TEMPRO_PUBLIC_URL`. Delivery is at least once, so an email may be repeated.
+  Bookings made before that get no reminder until they are moved.
+- Migrations PostgreSQL 0005 and SQLite 0004: the `booking_email_tokens` table.
+  They only add. After a rollback the previous version keeps working but does
+  not accept the links of emails until the newer one is back. Reverting them
+  makes those links stop working for good.
 - QR code of the booking page at `/b/{slug}/qr.svg`, to print. It needs the
   new setting `TEMPRO_PUBLIC_URL`, the address visitors use.
 - Job queue in the database, run by the `worker` role: work stored in the
   transaction of a booking command is not lost when the server restarts, and
-  is retried with backoff when it fails. No job exists yet, so the worker does
-  not read the database; there is nothing to configure.
+  is retried with backoff when it fails. Without a mail server there are no
+  jobs, and the worker does not read the database.
 - Migrations PostgreSQL 0004 and SQLite 0003: the `jobs` table. They only add.
   Reverting them deletes the jobs that did not run and the record of the
   failed ones.

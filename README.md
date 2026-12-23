@@ -20,13 +20,14 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments, the availability engine (slot listing, single-start validation, "any professional", booking policies), business configuration, customer details and manage tokens. The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
 | `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The same role serves the booking page (`/b/{slug}`) that uses it. The panel API is planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
-| `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency, job queue) with embedded, reversible migrations. |
+| `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency, job queue, links of emails) with embedded, reversible migrations. |
 | `crates/turnstile` | working | Cloudflare Turnstile adapter of the human verification port. |
 | `crates/identity` | planned | Token verification; OIDC issuance on the hub. |
 | `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
-| `crates/jobs` | working | Worker of the database-backed job queue: at-least-once delivery, retries with backoff, leases that survive a crash. No kind of job exists yet. |
-| `crates/notify` | planned | Notifications. |
-| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `--version`. The `api` role serves the public booking API; the `worker` role runs the job queue, which has nothing to do yet; the `realtime` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
+| `crates/jobs` | working | Worker of the database-backed job queue: at-least-once delivery, retries with backoff, leases that survive a crash. |
+| `crates/notify` | working | Emails to customers over SMTP: confirmation with a calendar file, reminder, change and cancellation, in Spanish and English. |
+| `crates/locale` | working | How prices, dates, times and phone numbers are written, shared by the pages and the emails. |
+| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `--version`. The `api` role serves the public booking API; the `worker` role runs the job queue, which sends the emails to customers; the `realtime` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
 | `web/booking` | working | Browser and unit tests of the booking page. Its templates, scripts and styles are in `crates/api`, embedded in the binary without a build step. |
 | `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
 | `api/openapi.yaml` | working | HTTP contract of the endpoints above. |
@@ -195,13 +196,18 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 | `TEMPRO_MIGRATION_DATABASE_URL` | `TEMPRO_DATABASE_URL` | PostgreSQL only: the schema owner, used to apply migrations. |
 | `TEMPRO_MIGRATE_ON_START` | `true` | Apply pending migrations when `serve` starts. Set `false` where `tempro migrate` runs as a separate step (Kubernetes Job). |
 | `TEMPRO_SEED_DEMO` | `false` | Insert the demo business on start (idempotent). Development and evaluation only. |
-| `TEMPRO_PUBLIC_URL` | none | The address visitors open the server at, such as `https://book.example`: `http` or `https`, a host and an optional port, without a path. Needed for the [QR code](#qr-code). |
+| `TEMPRO_PUBLIC_URL` | none | The address visitors open the server at, such as `https://book.example`: `http` or `https`, a host and an optional port, without a path. Needed for the [QR code](#qr-code) and for [emails](#emails-to-customers). |
 | `TEMPRO_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` is believed: IP addresses or CIDR ranges, separated by commas. See [Behind a proxy](#behind-a-proxy). |
 | `TEMPRO_RATE_LIMIT__READ_BURST`, `TEMPRO_RATE_LIMIT__READ_PER_MINUTE` | `60`, `120` | `GET` requests under `/v1/businesses/` and `/b/` one client may make at once, and regains per minute. |
 | `TEMPRO_RATE_LIMIT__WRITE_BURST`, `TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE` | `10`, `10` | The same for bookings, cancellations and changes. |
 | `TEMPRO_TURNSTILE__SECRET_KEY` | none | Secret key of a Cloudflare Turnstile widget. Unset: bookings are not verified. Set it together with the site key. A blank variable counts as unset, so it does not turn off a key set in the file. |
 | `TEMPRO_TURNSTILE__SITE_KEY` | none | Public site key of the same widget, for the booking page. The server does not start with only one of the two keys. |
 | `TEMPRO_TURNSTILE__HOSTNAMES` | any | Sites whose tokens are accepted, separated by commas: bare host names such as `book.example`, without scheme, port, path or wildcard. |
+| `TEMPRO_SMTP__HOST` | none | Mail server for the [emails to customers](#emails-to-customers). Without any `TEMPRO_SMTP__` setting no email is sent. |
+| `TEMPRO_SMTP__FROM` | none | Address of the sender, such as `bookings@book.example`, without a name: customers see the name of the business. Required with the host. |
+| `TEMPRO_SMTP__TLS` | `starttls` | `starttls` (required, never skipped), `implicit` (TLS from the start) or `none`. |
+| `TEMPRO_SMTP__PORT` | `587`, `465`, `25` | By default the usual one for each value of `TEMPRO_SMTP__TLS`. |
+| `TEMPRO_SMTP__USERNAME`, `TEMPRO_SMTP__PASSWORD` | none | Login of the mail server, both or neither. Refused with `TEMPRO_SMTP__TLS=none`, unless the server is on the same machine. |
 
 ### QR code
 
@@ -209,6 +215,44 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 ready to print at any size. It needs `TEMPRO_PUBLIC_URL`; without it the answer
 is `404`. **Set the final domain before printing**: a printed code keeps the
 address it was made with. The address is never taken from the request.
+
+### Emails to customers
+
+With a mail server, customers who leave an email when they book get a
+confirmation with a calendar file, a reminder 24 hours before, and a message
+when the booking is moved or cancelled. They are in the language and time zone
+of the business. All but the cancellation have a private link that manages the
+booking, so whoever can read the email can also move or cancel it.
+
+```sh
+TEMPRO_PUBLIC_URL=https://book.example      # required: the links start with it
+TEMPRO_SMTP__HOST=smtp.example.com
+TEMPRO_SMTP__USERNAME=...
+TEMPRO_SMTP__PASSWORD=...
+TEMPRO_SMTP__FROM=bookings@book.example
+```
+
+The server does not start with incomplete or invalid settings. It does not
+connect to the mail server at start: a wrong password shows in the logs as
+`smtp_authentication` when the first email is sent. Set the same values for
+the `api` role, which leaves the emails in the queue, and for the `worker`
+role, which sends them.
+
+- An email may arrive twice, for example if the connection is lost just after
+  the mail server accepted it. Both copies have the same `Message-ID`.
+- If the mail server fails, sending is tried again for about five hours, and
+  then given up (see the failed jobs in the logs).
+- Bookings made before the mail server was configured get no reminder, unless
+  they are moved afterwards.
+- After a rollback to a version without emails, the links of the emails
+  already sent do not open the booking until the newer version is back. The
+  link shown when booking always works.
+
+In development, `docker compose -f compose.dev.yml --profile mail up -d --wait`
+starts [Mailpit](https://mailpit.axllent.org), which shows every email at
+<http://127.0.0.1:8025> and delivers none. Use `TEMPRO_SMTP__HOST=127.0.0.1`,
+`TEMPRO_SMTP__PORT=1025`, `TEMPRO_SMTP__TLS=none`, any sender, and
+`TEMPRO_PUBLIC_URL=http://127.0.0.1:8080`.
 
 ### Protection against abuse
 

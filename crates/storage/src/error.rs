@@ -47,10 +47,11 @@ fn is_transient(error: &sqlx::Error) -> bool {
                 // code is the primary one.
                 return code.parse().is_ok_and(|c: i32| matches!(c & 0xff, 5 | 6));
             }
-            // Connection exceptions, too many connections, shutdown, crash
-            // and start of the server, and the two rolled back conflicts.
+            // Connection exceptions, too many connections, a lock that was not
+            // free in time, shutdown, crash and start of the server, and the
+            // two rolled back conflicts.
             code.starts_with("08")
-                || ["53300", "57P01", "57P02", "57P03"].contains(&&*code)
+                || ["53300", "55P03", "57P01", "57P02", "57P03"].contains(&&*code)
                 || [DEADLOCK_DETECTED, SERIALIZATION_FAILURE].contains(&&*code)
         }
         _ => false,

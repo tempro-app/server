@@ -8,7 +8,6 @@
 
 mod assets;
 mod headers;
-mod place;
 mod qr;
 mod text;
 mod view;
@@ -24,7 +23,6 @@ use axum::routing::get;
 use tempro_core::Business;
 
 use self::qr::QrImage;
-use self::text::Language;
 use self::view::{BookPage, ErrorPage, ManagePage, Shop};
 use crate::business::{BusinessApi, BusinessStore};
 use crate::error::ApiError;
@@ -161,7 +159,7 @@ fn page(template: &impl Template) -> Response {
 
 /// No business is known here, so the visitor chooses the language.
 fn error_page(status: StatusCode, headers: &HeaderMap) -> Response {
-    let language = Language::of_visitor(headers);
+    let language = text::of_visitor(headers);
     let mut response = page(&ErrorPage::new(status, language));
     *response.status_mut() = status;
     response

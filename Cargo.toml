@@ -20,6 +20,7 @@ tempro-api = { path = "crates/api" }
 tempro-identity = { path = "crates/identity" }
 tempro-hub = { path = "crates/hub" }
 tempro-hub-client = { path = "crates/hub-client" }
+tempro-locale = { path = "crates/locale" }
 tempro-notify = { path = "crates/notify" }
 tempro-jobs = { path = "crates/jobs" }
 tempro-sites = { path = "crates/sites" }
@@ -56,6 +57,15 @@ ipnet = "2.12.3"
 # The bundled time zone database is only the fallback where the system has none:
 # business time zones must resolve in a minimal container too.
 jiff = { version = "1.1.1", features = ["tzdb-bundle-always"] }
+# Only what one SMTP client needs. TLS is the same as for hyper-rustls above:
+# rustls with ring and the native roots, never native-tls.
+lettre = { version = "0.11.26", default-features = false, features = [
+  "builder",
+  "ring",
+  "rustls-native-certs",
+  "smtp-transport",
+  "tokio1-rustls",
+] }
 minijinja = { version = "=3.1.0", default-features = false, features = [
   "adjacent_loop_items",
   "builtins",
@@ -70,6 +80,8 @@ qrcodegen = "1.8.0"
 # Tests only: reads the QR codes we draw.
 rqrr = { version = "0.11.0", default-features = false }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+# To refuse to start without root certificates: lettre ignores the problem.
+rustls-native-certs = "0.8.4"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Tests only: reads api/openapi.yaml to check real responses against it.

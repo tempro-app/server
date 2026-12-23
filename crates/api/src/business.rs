@@ -4,6 +4,7 @@
 //! Handlers only translate HTTP; the use cases are in [`flow`].
 
 pub(crate) mod dto;
+mod emails;
 mod extract;
 mod flow;
 
@@ -52,6 +53,8 @@ pub struct BusinessApi<S> {
     entropy: Arc<dyn Entropy>,
     protection: Protection,
     public_url: Option<PublicUrl>,
+    /// Whether somebody sends the emails this API leaves in the queue.
+    emails: bool,
 }
 
 impl<S> BusinessApi<S> {
@@ -68,6 +71,7 @@ impl<S> BusinessApi<S> {
             entropy,
             protection,
             public_url: None,
+            emails: false,
         }
     }
 
@@ -76,6 +80,14 @@ impl<S> BusinessApi<S> {
     #[must_use]
     pub fn with_public_url(mut self, url: PublicUrl) -> Self {
         self.public_url = Some(url);
+        self
+    }
+
+    /// Leaves a job in the queue for every email a customer should get. Only
+    /// for a server whose workers send them.
+    #[must_use]
+    pub fn with_emails(mut self) -> Self {
+        self.emails = true;
         self
     }
 

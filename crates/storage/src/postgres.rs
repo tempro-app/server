@@ -9,6 +9,7 @@
 //! which opens the jobs of every tenant and nothing else.
 
 mod business;
+mod emails;
 pub(crate) mod jobs;
 
 use std::sync::Arc;
@@ -207,6 +208,20 @@ impl PgSession {
             .await)?;
         Ok(Self { tx, tenant })
     }
+}
+
+/// How long the job queue and its handlers wait for one lock. It ends before
+/// the worker gives up on the call (25 s) and drops it: a dropped call leaves
+/// its connection waiting in the server, and there are few for everybody.
+const WORKER_LOCK_TIMEOUT: &str = "10s";
+
+/// Limits how long the rest of the transaction waits for each lock.
+async fn limit_lock_wait(tx: &mut Transaction<'static, Postgres>) -> Result<(), StorageError> {
+    db(sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(WORKER_LOCK_TIMEOUT)
+        .execute(&mut **tx)
+        .await)?;
+    Ok(())
 }
 
 fn entry_of(row: &sqlx::postgres::PgRow) -> Result<EntryRow, StorageError> {

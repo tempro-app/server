@@ -29,8 +29,8 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, PgConnection, PgPool, Row};
 use tempro_core::{
-    AgendaReader, AppointmentId, BlockStore, BookRequest, BookingDirectory, BookingId,
-    BookingPolicy, BookingStore, BufferPolicy, BusinessCalendar, BusinessConfigStore,
+    AgendaReader, AppointmentId, BlockStore, BookRequest, BookingDirectory, BookingEmailStore,
+    BookingId, BookingPolicy, BookingStore, BufferPolicy, BusinessCalendar, BusinessConfigStore,
     BusinessDirectory, Caller, CancelRequest, DailyInterval, IdempotencyKey, IdempotencyRequest,
     JobQueue, PayloadHash, RescheduleRequest, ServiceTiming, StaffConfig, StaffId, StaffRegistry,
     TenantId, TimeRange, UserId, WeeklySchedule,
@@ -47,6 +47,7 @@ pub trait Store:
     + BusinessDirectory
     + BusinessConfigStore
     + BookingDirectory
+    + BookingEmailStore
     + JobQueue
     + Probe
     + jobs::JobProbe
@@ -65,6 +66,7 @@ impl<T> Store for T where
         + BusinessDirectory
         + BusinessConfigStore
         + BookingDirectory
+        + BookingEmailStore
         + JobQueue
         + Probe
         + jobs::JobProbe

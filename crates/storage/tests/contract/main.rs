@@ -19,6 +19,7 @@ mod blocks;
 mod booking;
 mod business;
 mod customers;
+mod emails;
 mod idempotency;
 mod job_atomicity;
 mod jobs;
@@ -126,4 +127,8 @@ contract_tests!(
     job_atomicity::every_command_stores_its_jobs_once,
     job_atomicity::a_command_that_fails_stores_no_job,
     job_atomicity::a_job_that_cannot_be_stored_undoes_the_command,
+    emails::every_token_of_a_booking_manages_it,
+    emails::a_skipped_email_stores_no_token,
+    emails::one_start_is_reminded_of_by_one_job,
+    emails::simultaneous_reminders_make_one,
 );

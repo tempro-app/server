@@ -8,9 +8,10 @@ use axum::http::StatusCode;
 use serde::Serialize;
 use serde_json::Value;
 use tempro_core::Business;
+use tempro_locale::{Language, calling_code, price, region};
 
-use super::text::{Language, Text};
-use super::{assets, place};
+use super::assets;
+use super::text::{Text, script_text, text};
 use crate::business::dto::BusinessDto;
 use crate::protection::SiteKey;
 
@@ -86,7 +87,7 @@ impl Shop {
     ) -> Result<Self, serde_json::Error> {
         let settings = &business.settings;
         let language = Language::of_business(&settings.locale);
-        let region = place::region(&settings.locale);
+        let region = region(&settings.locale);
         let region = region.as_deref();
         let services = business
             .active_services()
@@ -95,14 +96,14 @@ impl Shop {
                 id: service.id.as_uuid().to_string(),
                 name: service.name.as_str().to_owned(),
                 duration: duration(service.timing.duration().as_mins()),
-                price: place::price(&business.booked(service).price, language, region),
+                price: price(&business.booked(service).price, language, region),
             })
             .collect();
         let team: Vec<&str> = business
             .active_staff()
             .map(|member| member.professional.name.as_str())
             .collect();
-        let code = region.and_then(place::calling_code);
+        let code = region.and_then(calling_code);
         let tag = language.tag();
         let data = Embedded::new(&Data {
             business: BusinessDto::new(business),
@@ -111,7 +112,7 @@ impl Shop {
             calling_code: code.map(|(code, _)| code),
             drops_zero: code.is_some_and(|(_, drops_zero)| drops_zero),
             site_key: site_key.map(SiteKey::as_str),
-            text: serde_json::from_str(language.script_text())?,
+            text: serde_json::from_str(script_text(language))?,
         })?;
         Ok(Self {
             language,
@@ -151,7 +152,7 @@ impl BookPage {
     pub(super) fn new(shop: Shop) -> Self {
         Self {
             language: shop.language,
-            t: shop.language.text(),
+            t: text(shop.language),
             shop,
         }
     }
@@ -169,7 +170,7 @@ impl ManagePage {
     pub(super) fn new(shop: Shop) -> Self {
         Self {
             language: shop.language,
-            t: shop.language.text(),
+            t: text(shop.language),
             shop,
         }
     }
@@ -187,7 +188,7 @@ pub(super) struct ErrorPage {
 
 impl ErrorPage {
     pub(super) fn new(status: StatusCode, language: Language) -> Self {
-        let t = language.text();
+        let t = text(language);
         let missing = [StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED].contains(&status);
         let (title, hint) = match status {
             _ if missing => (t.missing_title, t.missing_hint),

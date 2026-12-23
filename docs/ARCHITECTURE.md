@@ -9,10 +9,10 @@ Short overview of the server.
 > `tempro-api` serves the [public booking API](#public-booking-api) and the
 > [booking page](#booking-page) over them;
 > `tempro-turnstile` verifies new bookings with Cloudflare;
-> `tempro-jobs` runs the [job queue](#job-queue), for which no kind of job
-> exists yet.
-> The panel API, sign-in, the `Notifier` port, realtime and the `hub`,
-> `hub-client`, `identity` and `notify` crates are not implemented yet. See the crate status table in the [README](../README.md).
+> `tempro-jobs` runs the [job queue](#job-queue), and `tempro-notify` sends the
+> [emails to customers](#emails-to-customers) from it.
+> The panel API, sign-in, realtime and the `hub`, `hub-client` and `identity`
+> crates are not implemented yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
 
@@ -51,8 +51,10 @@ replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
 - `tempro-core` has **no** IO, async runtime, HTTP or database dependency.
   It defines value objects (`TimeRange`, `WeeklySchedule`, ...), domain
   services (availability) and **ports** (traits) such as `BookingStore`,
-  `JobQueue`, `HumanVerifier`, `Notifier`, `Clock`.
+  `JobQueue`, `HumanVerifier`, `EmailSender`, `Clock`.
 - Adapters implement ports and depend on core, never the other way around.
+- `tempro-locale` is pure too: how prices, dates and phone numbers are written
+  in each language. The pages and the emails share it, so they say the same.
 - All time logic uses `jiff`: civil times in the business time zone are
   converted to absolute instants with explicit DST handling.
 
@@ -380,9 +382,9 @@ written in the transaction of that command. It exists if and only if the
 command does, and a restart does not lose it. The `worker` role runs it. There
 is no other service to operate, on SQLite or on PostgreSQL.
 
-**Status.** The queue and the worker are complete, but no kind of job has a
-handler and the API stores none. Without handlers the worker logs it once and
-never reads the database.
+**Kinds.** Today only the [emails to customers](#emails-to-customers), and only
+with a mail server. Without one the API stores no job, and the worker, without
+handlers, logs it once and never reads the database.
 
 **Pieces.** `tempro-core` has the values (`NewJob`, `JobKind`, `JobPayload`),
 the retry policy (a pure function) and the port `JobQueue`; `tempro-storage`
@@ -441,9 +443,12 @@ are marked as failed if that was their last attempt.
 **PostgreSQL.** `FOR UPDATE SKIP LOCKED`. The worker serves every tenant, so
 besides the tenant policy `jobs` has policies to select, update and delete
 that apply while `app.job_worker` is `on`, set with `set_config(..., true)`
-by the operations of the worker only. It opens no other table and cannot
-insert. With neither setting no row is visible. The application role can
+by the operations of the queue only. It opens no other table and cannot
+insert; a handler works in a normal transaction of the tenant of its job. With neither setting no row is visible. The application role can
 update the columns of the progress, not the kind, the payload or the tenant.
+These transactions, and those that prepare an email, wait 10 seconds at most
+for a lock (`lock_timeout`, local to the transaction), less than the limit of a
+call: a blocked worker lets go of its connection and tries again.
 
 **SQLite.** `BEGIN IMMEDIATE`, after a read that finds something due: an idle
 worker never takes the write lock.
@@ -462,6 +467,66 @@ worker never takes the write lock.
   waits up to one poll interval.
 - Failed jobs are never deleted, and are only visible in the logs and with SQL.
 
+## Emails to customers
+
+A customer who left an email gets a confirmation, a reminder 24 hours before,
+and a message when the booking moves or is cancelled.
+
+**Pieces.** `tempro-core` (`booking_email`) decides which jobs a command stores
+and whether an email still makes sense when its turn comes; both are pure
+functions. `tempro-storage` implements `BookingEmailStore`; `tempro-notify` has
+the handlers, the content and `EmailSender` over SMTP (`lettre`, with `rustls`
+and the certificates of the system).
+
+**Storing.** The API adds the jobs to the command when emails are on and the
+customer left an address: the message, due at once, and for a new start also a
+reminder, unless it is less than 24 hours away. The payload is the booking id.
+
+**Sending.** The handler reads the booking again, and the current state
+decides. Nothing ever searches for an older job to delete it:
+
+| Email | Not sent when |
+|---|---|
+| Any | The booking or its email is gone, or the appointment began |
+| Confirmation, change | The booking is cancelled |
+| Reminder | It is cancelled, it moved to a start more than 24 hours away, or another job already reminded of this start |
+| Cancellation | The booking is not cancelled |
+
+A late confirmation therefore tells the current time, not the first one.
+
+**Manage links.** Only the hash of a manage token is stored, so an email cannot
+repeat the one the customer already has. Each attempt makes a new token, stores
+its hash in `booking_email_tokens`, commits, and only then sends. All the tokens
+of a booking are equivalent and stop working at the same moment; none is
+replaced or withdrawn, because its email may have arrived. Deciding, checking
+for an earlier reminder and storing the hash are one transaction, which locks
+the appointment, so two reminders cannot both pass. The previous version of the
+server does not know this table: after a rollback the links of emails are not
+accepted until the newer version is back.
+
+**Delivery** is at least once, so an email can be repeated: when the connection
+is lost after the server accepted it, nobody knows. The `Message-ID` comes from
+the job id and is the same in every attempt. An attempt takes 30 seconds at
+most, half the limit of a handler. What may pass (no connection, time out,
+4xx, a refused login, which someone can correct) is tried again, 12 times in
+about five hours; any other 5xx is final. Codes such as `smtp_connection` are
+all that is stored or logged: the words of the mail server may repeat the
+address of the customer.
+
+**Content.** Text and HTML, from Askama templates that escape by default, in the
+language and the time zone of the business. Nothing remote: no images, scripts
+or tracking. The sender shows the name of the business. The name of the
+customer is not in it: anybody can book with the address of someone else, and
+the name would carry their words to that person. The calendar file has the same
+`UID` as the one of the booking page and a `SEQUENCE` that grows with time, so
+calendars move the event instead of adding another; it has no link.
+
+**Limits**
+
+- Bookings made before emails were turned on have no reminder until they move.
+- Addresses with letters outside ASCII need a mail server with `SMTPUTF8`.
+- A message accepted by the mail server and returned later is not noticed.
+
 ## Persistence decisions
 
 What the storage and API layers implement on top of `check_start`,
@@ -475,8 +540,8 @@ What the storage and API layers implement on top of `check_start`,
   transaction and is bookable immediately.
 - Who may cancel: the business (owner, admin, the staff member for their own
   agenda) and the customer with the `manage_token` returned once by the
-  booking request (only the hash is stored; no email is sent yet). Customers
-  are bound by the minimum notice of the business; the business can always
+  booking request or with that of any of its emails (only hashes are stored).
+  Customers are bound by the minimum notice of the business; the business can always
   cancel. Only the customer side has an endpoint today.
 - Cancelling an already cancelled appointment succeeds without changes
   (naturally idempotent); the update is guarded by `status = 'active'`.
@@ -682,7 +747,7 @@ closed).
 | Layer | Gate |
 |---|---|
 | `tempro-core` | 100% line coverage (CI fails below), property tests, mutation tests (`cargo-mutants`, CI fails if a mutant survives) |
-| Adapters | Integration tests against real SQLite and PostgreSQL; every response in the API tests is checked against `api/openapi.yaml`; the real binary runs a whole booking on both databases |
+| Adapters | Integration tests against real SQLite and PostgreSQL; every response in the API tests is checked against `api/openapi.yaml`; the real binary runs a whole booking on both databases, and again from the links of the emails it sends to a mail server of the test |
 | Booking page | Rust tests of the HTML, headers and caching; Vitest for phones, dates and calendar files; Playwright and axe on the real binary (Chromium in CI) |
 | Panel | Vitest + Testing Library, Playwright end-to-end tests planned |
 | Everything | `rustfmt`, `clippy -D warnings` (pedantic), `cargo-deny`, at most 600 lines per source file (shared `file-length` workflow, settings in `.file-length.json`) |

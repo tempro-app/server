@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod database;
 mod demo;
+mod mail;
 mod protection;
 mod public_url;
 mod serve;
@@ -21,6 +22,7 @@ use clap::Parser;
 use crate::cli::{Cli, Command};
 use crate::config::Config;
 use crate::database::Migrations;
+use crate::serve::Features;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -41,6 +43,12 @@ async fn main() -> anyhow::Result<()> {
             // starting again when a setting stops this one.
             let protection = protection::build(&config)?;
             let public_url = public_url::build(&config)?;
+            let mail = mail::build(&config, public_url.as_ref())?;
+            let features = Features {
+                protection,
+                public_url,
+                mail,
+            };
             let migrations = if config.migrate_on_start {
                 Migrations::Apply
             } else {
@@ -51,7 +59,7 @@ async fn main() -> anyhow::Result<()> {
             if config.seed_demo {
                 db.seed_demo().await?;
             }
-            let served = serve::run(config, roles, &db, protection, public_url).await;
+            let served = serve::run(config, roles, &db, features).await;
             db.close().await;
             served
         }

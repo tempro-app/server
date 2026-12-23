@@ -61,7 +61,7 @@ impl Clock for TestClock {
 
 /// Distinct, repeatable "random" bytes.
 #[derive(Debug, Default)]
-pub struct Counter(AtomicU64);
+pub struct Counter(pub AtomicU64);
 
 impl Entropy for Counter {
     fn random(&self) -> Result<[u8; 32], EntropyError> {
@@ -186,12 +186,32 @@ pub fn router_public<S: BusinessStore>(
     build(store, entropy, RoleSet::all(), protection, Some(url))
 }
 
+/// A router of a server that can send emails.
+pub fn router_with_emails<S: BusinessStore>(
+    store: S,
+    entropy: Arc<dyn Entropy>,
+) -> (Router, TestClock) {
+    let (roles, email) = (RoleSet::all(), |api: BusinessApi<S>| api.with_emails());
+    build_with(store, entropy, roles, unlimited(), None, email)
+}
+
 fn build<S: BusinessStore>(
     store: S,
     entropy: Arc<dyn Entropy>,
     roles: RoleSet,
     protection: Protection,
     public_url: Option<PublicUrl>,
+) -> (Router, TestClock) {
+    build_with(store, entropy, roles, protection, public_url, |api| api)
+}
+
+fn build_with<S: BusinessStore>(
+    store: S,
+    entropy: Arc<dyn Entropy>,
+    roles: RoleSet,
+    protection: Protection,
+    public_url: Option<PublicUrl>,
+    more: impl FnOnce(BusinessApi<S>) -> BusinessApi<S>,
 ) -> (Router, TestClock) {
     let clock = TestClock(Arc::new(Mutex::new(support::now())));
     let state = AppState::new("1.2.3", roles);
@@ -200,7 +220,7 @@ fn build<S: BusinessStore>(
     if let Some(url) = public_url {
         api = api.with_public_url(url);
     }
-    (router_with_business(state, api), clock)
+    (router_with_business(state, more(api)), clock)
 }
 
 /// Sends `request` and checks the response against the contract.
