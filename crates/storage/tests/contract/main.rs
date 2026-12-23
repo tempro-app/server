@@ -19,6 +19,7 @@ mod blocks;
 mod booking;
 mod business;
 mod customers;
+mod emails;
 mod idempotency;
 mod job_atomicity;
 mod jobs;
@@ -95,6 +96,7 @@ contract_tests!(
     tenants::the_same_staff_id_in_two_tenants_never_conflicts,
     tenants::no_command_reads_or_writes_across_tenants,
     business::the_configuration_round_trips,
+    business::the_chosen_emails_round_trip,
     business::unconfigured_tenants_and_staff_are_not_public,
     business::every_write_bumps_the_affected_professionals,
     business::a_failed_write_changes_nothing,
@@ -125,5 +127,18 @@ contract_tests!(
     jobs::the_longest_names_and_times_can_be_stored,
     job_atomicity::every_command_stores_its_jobs_once,
     job_atomicity::a_command_that_fails_stores_no_job,
+    job_atomicity::moving_to_the_same_start_stores_no_job,
     job_atomicity::a_job_that_cannot_be_stored_undoes_the_command,
+    emails::every_token_of_a_booking_manages_it,
+    emails::a_skipped_email_stores_no_token,
+    emails::one_start_is_reminded_of_by_one_job,
+    emails::simultaneous_reminders_make_one,
+    emails::one_address_gets_a_limited_number_of_news,
+    emails::cancellations_count_and_stop_at_the_limit,
+    emails::whoever_was_let_through_may_always_try_again,
+    emails::an_email_that_was_turned_off_is_not_sent,
+    emails::a_reminder_follows_the_lead_of_the_business,
+    emails::a_reminder_that_is_too_early_waits_for_its_time,
+    emails::several_moves_end_in_one_reminder,
+    emails::a_reminder_that_was_begun_is_finished,
 );

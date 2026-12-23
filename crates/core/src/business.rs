@@ -7,6 +7,7 @@ use jiff::tz::TimeZone;
 
 use crate::availability::{BookingPolicy, BusinessCalendar, ServiceTiming};
 use crate::booking::{BookedService, CustomerPolicy, Price};
+use crate::email_preferences::EmailPreferences;
 use crate::ids::{ServiceId, StaffId, TenantId};
 use crate::ports::StaffConfig;
 use crate::schedule::WeeklySchedule;
@@ -199,6 +200,8 @@ pub struct BusinessSettings {
     pub booking_policy: BookingPolicy,
     /// What customers may do on their own.
     pub customer_policy: CustomerPolicy,
+    /// Which emails customers get, if the server can send them.
+    pub emails: EmailPreferences,
 }
 
 /// A service a customer can book.
@@ -366,6 +369,7 @@ mod tests {
                 )
                 .expect("policy"),
                 customer_policy: CustomerPolicy::new(mins(0), 2).expect("policy"),
+                emails: EmailPreferences::default(),
             },
             services: vec![service(10, true), service(11, false)],
             staff: vec![

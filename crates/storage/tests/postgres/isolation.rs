@@ -1,11 +1,11 @@
 //! Row-level security and grants, as the non-owner application role.
 
 use sqlx::{Connection as _, Row as _};
-use tempro_core::BookingStore as _;
+use tempro_core::{BookingEmail, BookingEmailStore as _, BookingStore as _, EmailRequest, JobId};
 use uuid::Uuid;
 
-use super::support::business::business;
-use super::support::{at, fixture};
+use super::support::business::{business, token};
+use super::support::{at, fixture, now};
 use super::{app_conn, code, insert_entry, postgres, secs, set_tenant};
 
 #[tokio::test]
@@ -88,6 +88,7 @@ async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
         scoped,
         [
             "agenda_entries",
+            "booking_email_tokens",
             "bookings",
             "business_hours",
             "business_settings",
@@ -109,6 +110,7 @@ async fn the_application_role_has_minimal_grants() {
     for (table, expected) in [
         ("business_slugs", "INSERT,SELECT"),
         ("bookings", "INSERT,SELECT"),
+        ("booking_email_tokens", "INSERT,SELECT"),
         ("business_settings", "INSERT,SELECT,UPDATE"),
         ("services", "INSERT,SELECT,UPDATE"),
         ("business_hours", "DELETE,INSERT,SELECT"),
@@ -137,12 +139,23 @@ async fn the_configuration_and_bookings_of_a_tenant_are_invisible_to_another() {
         business(&env.store, 1).await.fixture,
         business(&env.store, 1).await,
     );
-    b.book_for(&env.store, "+34600111222", at(9, 0), &[0]).await;
+    let booked = b.book_for(&env.store, "+34600111222", at(9, 0), &[0]).await;
     let b = b.fixture;
+    let request = EmailRequest {
+        tenant: b.tenant,
+        booking: booked.appointment.booking,
+        email: BookingEmail::Confirmation,
+        job: JobId::new(Uuid::new_v4()),
+        now: now(),
+        next: JobId::new(Uuid::new_v4()),
+        token: token(7).hash(),
+    };
+    env.store.prepare_email(request).await.expect("token");
     let mut conn = app_conn(&env).await;
     let mut tx = conn.begin().await.expect("tx");
     set_tenant(&mut tx, a.tenant.as_uuid()).await;
     for table in [
+        "booking_email_tokens",
         "bookings",
         "business_settings",
         "business_hours",

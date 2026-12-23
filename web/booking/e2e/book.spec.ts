@@ -67,7 +67,11 @@ test('a page opened from the printed code books like any other', async ({ page }
 });
 
 test('the booking and the details are remembered until they are forgotten', async ({ page }) => {
-  const { start, phone } = await book(page);
+  const start = await reachDetails(page);
+  const phone = await fillDetails(page);
+  await page.locator('#email').fill('ana@mail.example');
+  await confirm(page);
+  await expect(page.locator('#title-done')).toBeFocused();
   await page.reload();
   const upcoming = page.getByRole('region', { name: 'Tu próxima cita' });
   await expect(upcoming).toContainText(clock(start));
@@ -76,11 +80,34 @@ test('the booking and the details are remembered until they are forgotten', asyn
   await reachDetails(page, 'Luis');
   await expect(page.locator('#name')).toHaveValue('Ana María López');
   await expect(page.locator('#phone')).toHaveValue(`+34${phone}`);
+  await expect(page.locator('#email')).toHaveValue('ana@mail.example');
   await page.getByRole('button', { name: 'Olvidar mis datos' }).click();
   await expect(page.locator('#name')).toHaveValue('');
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
   await page.goto(PAGE);
   await expect(upcoming).toBeHidden();
+});
+
+test('an address that is cleared is not remembered', async ({ page }) => {
+  const remembered = () =>
+    page.evaluate(() => {
+      const memory = JSON.parse(localStorage.getItem('tempro:demo') ?? '{}') as {
+        customer?: { email: string };
+      };
+      return memory.customer?.email;
+    });
+  await reachDetails(page);
+  await fillDetails(page);
+  await page.locator('#email').fill('ana@mail.example');
+  await confirm(page);
+  await expect(page.locator('#title-done')).toBeFocused();
+  expect(await remembered()).toBe('ana@mail.example');
+  await reachDetails(page, 'Luis');
+  await expect(page.locator('#email')).toHaveValue('ana@mail.example');
+  await page.locator('#email').fill('');
+  await confirm(page);
+  await expect(page.locator('#title-done')).toBeFocused();
+  expect(await remembered()).toBe('');
 });
 
 test('a time somebody else took is replaced without typing again', async ({ page, browser }) => {

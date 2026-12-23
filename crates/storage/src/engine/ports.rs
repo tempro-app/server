@@ -160,6 +160,15 @@ macro_rules! impl_ports {
             }
         }
 
+        impl tempro_core::BookingEmailStore for $store {
+            async fn prepare_email(
+                &self,
+                request: tempro_core::EmailRequest,
+            ) -> Result<tempro_core::EmailDecision, tempro_core::StorageError> {
+                self.engine.prepare_email(&request).await
+            }
+        }
+
         impl tempro_core::JobQueue for $store {
             async fn enqueue(
                 &self,

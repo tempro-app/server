@@ -1,0 +1,22 @@
+{{ c.own.title }}
+{{ c.business }}
+
+{{ c.own.intro }}
+
+{{ c.t.service }}: {{ c.service }}
+{%- if let Some(staff) = c.staff %}
+{{ c.t.staff }}: {{ staff }}
+{%- endif %}
+{{ c.t.date }}: {{ c.date }}
+{{ c.t.time }}: {{ c.time }}
+{{ c.t.price }}: {{ c.price }}
+
+{{ c.t.zone }} ({{ c.zone }}).
+
+{{ c.action }}:
+{{ c.link }}
+{% if c.private %}
+{{ c.t.private }}
+{% endif %}
+--
+{{ c.t.reason }}

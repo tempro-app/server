@@ -67,11 +67,18 @@
 <p id="phone-hint" class="hint"></p>
 <p id="phone-error" class="error" hidden></p>
 </div>
+{% if shop.emails -%}
 <div class="field">
 <label for="email">{{ t.email }}</label>
 <input id="email" name="email" type="email" autocomplete="email" maxlength="254" aria-describedby="email-error">
 <p id="email-error" class="error" hidden></p>
 </div>
+{%- else -%}
+{# Nobody would write to the address. The script finds a list without options
+   instead: its value is empty even when a remembered address is set. #}
+<select id="email" hidden></select>
+<p id="email-error" hidden></p>
+{%- endif %}
 {% if shop.verified -%}
 <div class="field" role="group" aria-label="{{ t.verification }}">
 <div id="widget"></div>

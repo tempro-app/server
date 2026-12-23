@@ -23,8 +23,9 @@
 #   TEMPRO_SHUTDOWN__TIMEOUT_SECS      upper bound for in-flight requests once
 #                      the listener closes (default 20)
 #   TEMPRO_PUBLIC_URL  the address visitors use, e.g. https://book.example.
-#                      Needed for the QR code of the booking page. Set the
-#                      final domain before printing it (README, "QR code")
+#                      Needed for the QR code of the booking page and for
+#                      emails. Set the final domain before printing the code
+#                      (README, "QR code")
 #   TEMPRO_TRUSTED_PROXIES  proxies whose X-Forwarded-For is believed, IP
 #                      addresses or CIDR ranges separated by commas. Set it
 #                      with the proxy profile: without it every visitor counts
@@ -34,6 +35,10 @@
 #   TEMPRO_TURNSTILE__SECRET_KEY, TEMPRO_TURNSTILE__SITE_KEY (both or neither),
 #   TEMPRO_TURNSTILE__HOSTNAMES
 #                      verify new bookings with Cloudflare Turnstile (README)
+#   TEMPRO_SMTP__HOST, TEMPRO_SMTP__FROM, and with a login
+#   TEMPRO_SMTP__USERNAME, TEMPRO_SMTP__PASSWORD; also TEMPRO_SMTP__PORT,
+#   TEMPRO_SMTP__TLS   the mail server for the emails to customers. Needs
+#                      TEMPRO_PUBLIC_URL (README, "Emails to customers")
 #
 # tempro's plain HTTP port is published on 127.0.0.1 only (TEMPRO_HTTP_BIND).
 # With the proxy profile Caddy reaches tempro over the internal network.
@@ -78,6 +83,12 @@ services:
       TEMPRO_TURNSTILE__SECRET_KEY: ${TEMPRO_TURNSTILE__SECRET_KEY:-}
       TEMPRO_TURNSTILE__SITE_KEY: ${TEMPRO_TURNSTILE__SITE_KEY:-}
       TEMPRO_TURNSTILE__HOSTNAMES: ${TEMPRO_TURNSTILE__HOSTNAMES:-}
+      TEMPRO_SMTP__HOST: ${TEMPRO_SMTP__HOST:-}
+      TEMPRO_SMTP__PORT: ${TEMPRO_SMTP__PORT:-}
+      TEMPRO_SMTP__TLS: ${TEMPRO_SMTP__TLS:-}
+      TEMPRO_SMTP__USERNAME: ${TEMPRO_SMTP__USERNAME:-}
+      TEMPRO_SMTP__PASSWORD: ${TEMPRO_SMTP__PASSWORD:-}
+      TEMPRO_SMTP__FROM: ${TEMPRO_SMTP__FROM:-}
     volumes:
       - tempro-data:/data
 
@@ -103,6 +114,12 @@ services:
       TEMPRO_TURNSTILE__SECRET_KEY: ${TEMPRO_TURNSTILE__SECRET_KEY:-}
       TEMPRO_TURNSTILE__SITE_KEY: ${TEMPRO_TURNSTILE__SITE_KEY:-}
       TEMPRO_TURNSTILE__HOSTNAMES: ${TEMPRO_TURNSTILE__HOSTNAMES:-}
+      TEMPRO_SMTP__HOST: ${TEMPRO_SMTP__HOST:-}
+      TEMPRO_SMTP__PORT: ${TEMPRO_SMTP__PORT:-}
+      TEMPRO_SMTP__TLS: ${TEMPRO_SMTP__TLS:-}
+      TEMPRO_SMTP__USERNAME: ${TEMPRO_SMTP__USERNAME:-}
+      TEMPRO_SMTP__PASSWORD: ${TEMPRO_SMTP__PASSWORD:-}
+      TEMPRO_SMTP__FROM: ${TEMPRO_SMTP__FROM:-}
     volumes:
       - tempro-data:/data
     depends_on:

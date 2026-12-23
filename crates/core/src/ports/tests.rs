@@ -145,3 +145,20 @@ fn a_verification_token_is_only_shown_on_purpose() {
     assert_eq!(token.expose(), "proof-123");
     assert_eq!(format!("{token:?}"), "VerificationToken(redacted)");
 }
+
+#[test]
+fn a_message_shows_only_its_job() {
+    let message = EmailMessage {
+        job: crate::ids::JobId::new(Uuid::from_u128(5)),
+        to: crate::customer::EmailAddress::new("ana@mail.example").expect("email"),
+        sender_name: "secret".to_owned(),
+        subject: "secret".to_owned(),
+        text: "secret".to_owned(),
+        html: "secret".to_owned(),
+        calendar: Some("secret".to_owned()),
+    };
+    let debug = format!("{message:?}");
+    assert!(debug.contains("0005"), "{debug}");
+    assert!(!debug.contains("secret"), "{debug}");
+    assert!(!debug.contains("ana"), "{debug}");
+}

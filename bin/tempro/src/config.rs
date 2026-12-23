@@ -3,6 +3,7 @@
 //! `TEMPRO_LOG__FORMAT=json`).
 
 mod protection;
+mod smtp;
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -14,6 +15,7 @@ use figment::providers::{Env, Format, Serialized, Toml};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use self::protection::{List, RateLimitConfig, TurnstileConfig};
+pub(crate) use self::smtp::SmtpConfig;
 
 /// Full process configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +48,8 @@ pub(crate) struct Config {
     pub(crate) rate_limit: RateLimitConfig,
     /// Verification of new bookings with Cloudflare Turnstile.
     pub(crate) turnstile: TurnstileConfig,
+    /// The mail server for the emails to customers.
+    pub(crate) smtp: SmtpConfig,
 }
 
 /// Default database: relative to the working directory (`./data/tempro.db`),
@@ -153,6 +157,7 @@ impl Default for Config {
             trusted_proxies: List::default(),
             rate_limit: RateLimitConfig::default(),
             turnstile: TurnstileConfig::default(),
+            smtp: SmtpConfig::default(),
         }
     }
 }
@@ -167,6 +172,7 @@ fn blank_means_unset(key: &str) -> bool {
     ["public_url", "trusted_proxies"].contains(&key)
         || key.starts_with("rate_limit__")
         || key.starts_with("turnstile__")
+        || key.starts_with("smtp__")
 }
 
 impl Config {
@@ -206,9 +212,16 @@ impl Config {
             .filter(|(key, value)| blank_means_unset(key.as_str()) && value.trim().is_empty())
             .map(|(key, _)| key.into_string())
             .collect();
-        let blank: Vec<&str> = blank.iter().map(String::as_str).collect();
+        let mut apart: Vec<&str> = blank.iter().map(String::as_str).collect();
+        for (key, value) in env.iter() {
+            if smtp::TEXTS.contains(&key.as_str()) && !value.trim().is_empty() {
+                figment =
+                    figment.merge(Serialized::default(&key.as_str().replace("__", "."), value));
+            }
+        }
+        apart.extend(smtp::TEXTS);
         figment
-            .merge(env.ignore(&blank).split("__"))
+            .merge(env.ignore(&apart).split("__"))
             .extract()
             .map_err(Box::new)
     }

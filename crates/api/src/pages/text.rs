@@ -3,65 +3,37 @@
 
 use axum::http::HeaderMap;
 use axum::http::header::ACCEPT_LANGUAGE;
-use tempro_core::Locale;
+use tempro_locale::Language;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Language {
-    English,
-    Spanish,
+/// The preferred one of the two in `Accept-Language`, English otherwise.
+pub(super) fn of_visitor(headers: &HeaderMap) -> Language {
+    let accepted = headers.get(ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
+    let mut best = (0.0, Language::English);
+    for entry in accepted.unwrap_or_default().split(',') {
+        let (tag, parameter) = entry.split_once(';').unwrap_or((entry, ""));
+        let quality = parameter.trim().strip_prefix("q=");
+        let quality = quality.map_or(1.0, |q| q.parse::<f32>().unwrap_or(0.0));
+        if let Some(language) = Language::of_tag(tag.trim())
+            && quality > best.0
+        {
+            best = (quality, language);
+        }
+    }
+    best.1
 }
 
-impl Language {
-    /// Spanish for every Spanish locale, English for the others.
-    pub(super) fn of_business(locale: &Locale) -> Self {
-        Self::of_tag(locale.as_str()).unwrap_or(Self::English)
+pub(super) const fn text(language: Language) -> &'static Text {
+    match language {
+        Language::English => &ENGLISH,
+        Language::Spanish => &SPANISH,
     }
+}
 
-    /// The preferred one of the two in `Accept-Language`, English otherwise.
-    pub(super) fn of_visitor(headers: &HeaderMap) -> Self {
-        let accepted = headers.get(ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
-        let mut best = (0.0, Self::English);
-        for entry in accepted.unwrap_or_default().split(',') {
-            let (tag, parameter) = entry.split_once(';').unwrap_or((entry, ""));
-            let quality = parameter.trim().strip_prefix("q=");
-            let quality = quality.map_or(1.0, |q| q.parse::<f32>().unwrap_or(0.0));
-            if let Some(language) = Self::of_tag(tag.trim())
-                && quality > best.0
-            {
-                best = (quality, language);
-            }
-        }
-        best.1
-    }
-
-    fn of_tag(tag: &str) -> Option<Self> {
-        match tag.split('-').next()?.to_ascii_lowercase().as_str() {
-            "es" => Some(Self::Spanish),
-            "en" => Some(Self::English),
-            _ => None,
-        }
-    }
-
-    pub(super) const fn tag(self) -> &'static str {
-        match self {
-            Self::English => "en",
-            Self::Spanish => "es",
-        }
-    }
-
-    pub(super) const fn text(self) -> &'static Text {
-        match self {
-            Self::English => &ENGLISH,
-            Self::Spanish => &SPANISH,
-        }
-    }
-
-    /// The texts of the script, a JSON object.
-    pub(super) const fn script_text(self) -> &'static str {
-        match self {
-            Self::English => include_str!("../../text/en.json"),
-            Self::Spanish => include_str!("../../text/es.json"),
-        }
+/// The texts of the script, a JSON object.
+pub(super) const fn script_text(language: Language) -> &'static str {
+    match language {
+        Language::English => include_str!("../../text/en.json"),
+        Language::Spanish => include_str!("../../text/es.json"),
     }
 }
 
@@ -148,8 +120,8 @@ static ENGLISH: Text = Text {
     next: "Continue",
     confirm: "Confirm booking",
     booked: "You are booked",
-    no_link: "This booking was already made, and its private link can only be shown once. To change or cancel it, contact the business.",
-    keep_link: "Keep the link: it is the only way to change or cancel the booking online.",
+    no_link: "This booking was already made, and this page shows its private link only once. To change or cancel it, use the link in the email about the booking if you received one, or contact the business.",
+    keep_link: "Keep this link: it lets you change or cancel the booking.",
     calendar: "Add to calendar",
     share: "Save the link of my booking",
     view: "View or change the booking",
@@ -203,8 +175,8 @@ static SPANISH: Text = Text {
     next: "Continuar",
     confirm: "Confirmar reserva",
     booked: "Cita confirmada",
-    no_link: "Esta cita ya estaba hecha y su enlace privado solo se muestra una vez. Para cambiarla o cancelarla, contacta con el negocio.",
-    keep_link: "Guarda el enlace: es la única forma de cambiar o cancelar la cita online.",
+    no_link: "Esta cita ya estaba hecha y esta página solo muestra su enlace privado una vez. Para cambiarla o cancelarla, usa el enlace del correo sobre la cita, si lo recibiste, o contacta con el negocio.",
+    keep_link: "Guarda este enlace: te permite cambiar o cancelar la cita.",
     calendar: "Añadir al calendario",
     share: "Guardar el enlace de mi cita",
     view: "Ver o cambiar la cita",
@@ -263,7 +235,7 @@ mod tests {
     #[test]
     fn both_languages_have_the_same_texts() {
         let [english, spanish] = [Language::English, Language::Spanish].map(|language| {
-            let value: Value = serde_json::from_str(language.script_text()).expect("JSON");
+            let value: Value = serde_json::from_str(script_text(language)).expect("JSON");
             let mut found = Vec::new();
             shape(&value, "", &mut found);
             found

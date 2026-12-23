@@ -3,7 +3,8 @@
 use jiff::civil::{Weekday, time};
 use tempro_core::{
     BookingPolicy, BufferPolicy, BusinessTimeZone, CustomerPolicy, DailyInterval, DisplayName,
-    Service, ServiceId, Slug, StaffId, StorageError, TenantId, WeeklySchedule,
+    EmailPreferences, ReminderLead, Service, ServiceId, Slug, StaffId, StorageError, TenantId,
+    WeeklySchedule,
 };
 use uuid::Uuid;
 
@@ -48,6 +49,7 @@ pub(super) async fn the_configuration_round_trips<S: Store>(store: S) {
     )
     .expect("policy");
     changed.customer_policy = CustomerPolicy::new(mins(90), 5).expect("policy");
+    changed.emails = EmailPreferences::default();
     store
         .save_settings(f.tenant, changed.clone())
         .await
@@ -252,4 +254,37 @@ pub(super) async fn agendas_are_loaded_in_the_order_asked<S: Store>(store: S) {
     assert_eq!(counts(agendas), [1, 0]);
     let agendas = load(vec![f.id(0), f.id(1)]).await.expect("agendas");
     assert_eq!(counts(agendas), [0, 1]);
+}
+
+/// Each choice has a place of its own.
+pub(super) async fn the_chosen_emails_round_trip<S: Store>(store: S) {
+    let b = business(&store, 1).await;
+    let off = EmailPreferences::default();
+    let lead = |hours| ReminderLead::new(hours).ok();
+    for emails in [
+        EmailPreferences {
+            confirmation: true,
+            ..off
+        },
+        EmailPreferences {
+            rescheduled: true,
+            ..off
+        },
+        EmailPreferences {
+            cancelled: true,
+            ..off
+        },
+        EmailPreferences {
+            reminder: lead(1),
+            ..off
+        },
+        EmailPreferences {
+            reminder: lead(168),
+            ..off
+        },
+        off,
+    ] {
+        b.choose(&store, emails).await;
+        assert_eq!(b.load(&store).await.settings.emails, emails);
+    }
 }

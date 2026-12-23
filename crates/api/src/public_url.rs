@@ -3,6 +3,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use axum::http::Uri;
+use tempro_core::{BookingLinks, ManageToken, Slug};
 
 /// The public address of the server: scheme, host and optional port, without
 /// a slash at the end. It is only ever configured, never taken from a request:
@@ -41,9 +42,16 @@ impl PublicUrl {
         let port = authority.as_str().strip_prefix(host)?;
         (is_host(host) && (port.is_empty() || is_port(port))).then_some(Self(base))
     }
+}
 
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
+impl BookingLinks for PublicUrl {
+    fn booking_page(&self, slug: &Slug) -> String {
+        format!("{}/b/{}", self.0, slug.as_str())
+    }
+
+    /// The token goes in the fragment, which browsers never send.
+    fn manage_page(&self, slug: &Slug, token: &ManageToken) -> String {
+        format!("{}/booking#{}", self.booking_page(slug), token.reveal())
     }
 }
 
@@ -96,8 +104,19 @@ mod tests {
             ("http://[::1]:8080/", "http://[::1]:8080"),
         ] {
             let url = PublicUrl::parse(raw).expect(raw);
-            assert_eq!(url.as_str(), expected);
+            assert_eq!(url.0, expected);
         }
+    }
+
+    #[test]
+    fn links_lead_to_the_pages_of_the_business() {
+        let url = PublicUrl::parse("https://book.example:8443/").expect("url");
+        let slug = Slug::new("luna").expect("slug");
+        let page = "https://book.example:8443/b/luna";
+        assert_eq!(url.booking_page(&slug), page);
+        let token = ManageToken::from_random([7; 32]);
+        let expected = format!("{page}/booking#{}", token.reveal());
+        assert_eq!(url.manage_page(&slug, &token), expected);
     }
 
     #[test]

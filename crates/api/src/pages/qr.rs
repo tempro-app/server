@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use askama::Template;
 use qrcodegen::{DataTooLong, QrCode, QrCodeEcc, QrSegment, Version};
-use tempro_core::Slug;
+use tempro_core::{BookingLinks as _, Slug};
 
 use crate::public_url::PublicUrl;
 
@@ -25,7 +25,7 @@ impl QrImage {
     /// `src=qr` tells these visits from the others. It is there from the first
     /// day because a printed code cannot change.
     pub(super) fn new(url: &PublicUrl, slug: &Slug) -> Result<Self, DataTooLong> {
-        let address = format!("{}/b/{}?src=qr", url.as_str(), slug.as_str());
+        let address = format!("{}?src=qr", url.booking_page(slug));
         let code = QrCode::encode_segments_advanced(
             &QrSegment::make_segments(&address),
             QrCodeEcc::Quartile,

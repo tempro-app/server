@@ -9,14 +9,13 @@ use std::net::IpAddr;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use tempro_core::{
-    Appointment, AppointmentId, AppointmentView, BookRequest, BookingDetails, BookingId,
-    BookingRecord, BookingSource, Business, BusinessTimeZone, Caller, CancelRequest, Candidate,
-    Customer, DayOpenings, EntryStatus, IdempotencyKey, IdempotencyRequest, ManageToken, Operation,
-    PayloadHash, Rejection, RescheduleRequest, Service, ServiceId, ServiceTiming, Slug,
-    StaffConfig, StaffId, StaffMember, StorageError, TenantId, Verification, VerificationToken,
-    book_payload_hash, cancel_payload_hash, openings, reschedule_payload_hash,
+    Appointment, AppointmentId, AppointmentView, BookRequest, BookingChange, BookingDetails,
+    BookingId, BookingRecord, BookingSource, Business, BusinessTimeZone, Caller, CancelRequest,
+    Candidate, Customer, DayOpenings, EntryStatus, IdempotencyKey, IdempotencyRequest, ManageToken,
+    NewJob, Operation, PayloadHash, Rejection, RescheduleRequest, Service, ServiceId,
+    ServiceTiming, Slug, StaffConfig, StaffId, StaffMember, StorageError, TenantId, Verification,
+    VerificationToken, book_payload_hash, cancel_payload_hash, openings, reschedule_payload_hash,
 };
-use uuid::{Builder, Uuid};
 
 use super::dto::DayDto;
 use super::{BusinessApi, BusinessStore};
@@ -70,6 +69,16 @@ impl Managed {
             caller: Caller::Customer(self.details.appointment.booking),
             payload_hash,
         })
+    }
+
+    fn jobs<S>(
+        &self,
+        api: &BusinessApi<S>,
+        business: &Business,
+        change: BookingChange,
+    ) -> Result<Vec<NewJob>, ApiError> {
+        let (customer, booking) = (&self.details.customer, self.details.appointment.booking);
+        api.email_jobs(business, customer, booking, change, self.now)
     }
 
     fn with(mut self, appointment: AppointmentView) -> Self {
@@ -309,8 +318,11 @@ impl<S: BusinessStore> BusinessApi<S> {
         now: Timestamp,
     ) -> Result<Booked, ApiError> {
         let identity = self.identity()?;
+        let change = BookingChange::Booked(command.start);
         for _ in 0..CONFIGURATION_ATTEMPTS {
             let business = self.load(tenant).await?;
+            let customer = &command.customer;
+            let jobs = self.email_jobs(&business, customer, identity.booking, change, now)?;
             let service = find_service(&business, command.service)?;
             let wanted = Wanted::service(&business, service, command.staff)?;
             let start = command.start;
@@ -322,7 +334,7 @@ impl<S: BusinessStore> BusinessApi<S> {
             }
             let record = BookingRecord {
                 service: business.booked(service),
-                customer: command.customer.clone(),
+                customer: customer.clone(),
                 source: BookingSource::Online,
                 manage_token: identity.token.hash(),
                 policy: business.settings.customer_policy,
@@ -338,7 +350,7 @@ impl<S: BusinessStore> BusinessApi<S> {
                 candidates,
                 record: Some(record.clone()),
                 idempotency,
-                jobs: Vec::new(),
+                jobs,
             };
             match self.store.book(request).await {
                 Ok(outcome) if outcome.replayed => {
@@ -382,20 +394,12 @@ impl<S: BusinessStore> BusinessApi<S> {
     }
 
     fn identity(&self) -> Result<Identity, ApiError> {
-        let random = || {
-            self.entropy
-                .random()
-                .map_err(|error| ApiError::internal(&error))
-        };
-        let (token, ids) = (random()?, random()?);
-        let uuid = |half: usize| -> Uuid {
-            let bytes = core::array::from_fn(|i| ids[half * 16 + i]);
-            Builder::from_random_bytes(bytes).into_uuid()
-        };
+        let token = self.random()?;
+        let [booking, appointment] = self.random_ids()?;
         Ok(Identity {
             token: ManageToken::from_random(token),
-            booking: BookingId::new(uuid(0)),
-            appointment: AppointmentId::new(uuid(1)),
+            booking: BookingId::new(booking),
+            appointment: AppointmentId::new(appointment),
         })
     }
 
@@ -429,6 +433,7 @@ impl<S: BusinessStore> BusinessApi<S> {
         key: Option<IdempotencyKey>,
     ) -> Result<Managed, ApiError> {
         let business = self.load(managed.tenant).await?;
+        let jobs = managed.jobs(self, &business, BookingChange::Cancelled)?;
         // A repeated request replays inside the command: an already
         // cancelled booking has nothing left to validate.
         let outcome = self
@@ -439,7 +444,7 @@ impl<S: BusinessStore> BusinessApi<S> {
                 now: managed.now,
                 customer_policy: Some(business.settings.customer_policy),
                 idempotency: managed.idempotency(key, cancel_payload_hash()),
-                jobs: Vec::new(),
+                jobs,
             })
             .await?;
         Ok(managed.with(outcome.appointment))
@@ -486,6 +491,7 @@ impl<S: BusinessStore> BusinessApi<S> {
         .map_err(|error| ApiError::internal(&error))?;
         for _ in 0..CONFIGURATION_ATTEMPTS {
             let business = self.load(managed.tenant).await?;
+            let jobs = managed.jobs(self, &business, BookingChange::Rescheduled(start))?;
             let wanted = Wanted {
                 staff: business
                     .active_staff()
@@ -516,7 +522,7 @@ impl<S: BusinessStore> BusinessApi<S> {
                 start,
                 customer_policy: Some(business.settings.customer_policy),
                 idempotency,
-                jobs: Vec::new(),
+                jobs,
             };
             match self.store.reschedule(request).await {
                 Ok(outcome) => return Ok(outcome.appointment),

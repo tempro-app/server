@@ -8,7 +8,6 @@
 
 mod assets;
 mod headers;
-mod place;
 mod qr;
 mod text;
 mod view;
@@ -24,7 +23,6 @@ use axum::routing::get;
 use tempro_core::Business;
 
 use self::qr::QrImage;
-use self::text::Language;
 use self::view::{BookPage, ErrorPage, ManagePage, Shop};
 use crate::business::{BusinessApi, BusinessStore};
 use crate::error::ApiError;
@@ -121,7 +119,9 @@ async fn business<S: BusinessStore>(
 
 async fn shop<S: BusinessStore>(api: &BusinessApi<S>, slug: Slug) -> Result<Shop, ApiError> {
     let business = business(api, slug).await?;
-    Shop::new(&business, api.protection().site_key()).map_err(|error| ApiError::internal(&error))
+    let emails = api.sends_emails(&business);
+    Shop::new(&business, emails, api.protection().site_key())
+        .map_err(|error| ApiError::internal(&error))
 }
 
 /// Middleware: [`crate::protection::limit`] with a page for an answer.
@@ -161,7 +161,7 @@ fn page(template: &impl Template) -> Response {
 
 /// No business is known here, so the visitor chooses the language.
 fn error_page(status: StatusCode, headers: &HeaderMap) -> Response {
-    let language = Language::of_visitor(headers);
+    let language = text::of_visitor(headers);
     let mut response = page(&ErrorPage::new(status, language));
     *response.status_mut() = status;
     response

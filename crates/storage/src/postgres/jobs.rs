@@ -9,7 +9,7 @@ use tempro_core::StorageError;
 use uuid::Uuid;
 
 use super::business::known;
-use super::{PgBackend, PgSession};
+use super::{PgBackend, PgSession, limit_lock_wait};
 use crate::error::{committed, db};
 use crate::job_session::{
     ClaimQuery, ClaimedRow, JobBackend, JobRow, JobSession, Settle, claimed_row,
@@ -23,6 +23,7 @@ impl PgBackend {
                 .execute(&mut *tx)
                 .await,
         )?;
+        limit_lock_wait(&mut tx).await?;
         Ok(tx)
     }
 }

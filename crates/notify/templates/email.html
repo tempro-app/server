@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="{{ c.language.tag() }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ c.own.title }}</title>
+<style>
+@media (prefers-color-scheme: dark) {
+  .page { background: #14171a !important; color: #eceff1 !important; }
+  .quiet { color: #a3adb5 !important; }
+  .row { border-color: #343b41 !important; }
+  .action { background: #83cbdc !important; color: #0b2129 !important; }
+}
+</style>
+</head>
+<body class="page" style="margin:0;padding:0;background:#fcfcfb;color:#16191d;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td align="center" style="padding:32px 20px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;text-align:left">
+<tr><td class="quiet" style="color:#586069;overflow-wrap:anywhere">{{ c.business }}</td></tr>
+<tr><td><h1 style="margin:4px 0 12px;font-size:26px;line-height:1.25">{{ c.own.title }}</h1>
+<p style="margin:0 0 20px">{{ c.own.intro }}</p></td></tr>
+<tr><td>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+{% macro row(name, value) %}<tr>
+<td class="quiet row" width="90" valign="top" style="padding:10px 12px 10px 0;border-top:1px solid #d5d9dc;color:#586069">{{ name }}</td>
+<td class="row" valign="top" style="padding:10px 0;border-top:1px solid #d5d9dc;font-weight:600;overflow-wrap:anywhere">{{ value }}</td>
+</tr>
+{% endmacro -%}
+{% call row(c.t.service, c.service) %}{% endcall -%}
+{% if let Some(staff) = c.staff %}{% call row(c.t.staff, staff) %}{% endcall %}{% endif -%}
+{% call row(c.t.date, c.date) %}{% endcall -%}
+{% call row(c.t.time, c.time) %}{% endcall -%}
+{% call row(c.t.price, c.price) %}{% endcall -%}
+</table>
+<p class="quiet" style="margin:8px 0 24px;color:#586069;font-size:14px">{{ c.t.zone }} ({{ c.zone }}).</p>
+</td></tr>
+<tr><td><a class="action" href="{{ c.link }}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#12586b;color:#ffffff;font-weight:600;text-decoration:none">{{ c.action }}</a>
+{%- if c.private %}
+<p class="quiet" style="margin:16px 0 0;color:#586069;font-size:14px">{{ c.t.private }}</p>
+{%- endif %}
+</td></tr>
+<tr><td class="quiet row" style="padding-top:16px;color:#586069;font-size:13px"><p style="margin:24px 0 0">{{ c.t.reason }}</p></td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

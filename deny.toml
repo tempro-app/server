@@ -27,6 +27,8 @@ allow = [
   "Unlicense",
   "Zlib",
 ]
+# Only for a dependency of `lettre`: public-domain equivalent, no conditions.
+exceptions = [{ allow = ["0BSD"], crate = "quoted_printable" }]
 
 [bans]
 multiple-versions = "warn"

@@ -129,7 +129,7 @@ function mark(name, problem) {
 
 const FIELDS = ['name', 'phone', 'email'];
 
-/** @returns {import('./store.js').Customer | null} */
+/** @returns {Wanted['customer'] | null} */
 function validated() {
   const [name = '', , email = ''] = FIELDS.map((field) => input(field).value.trim());
   const phone = international();
@@ -138,7 +138,7 @@ function validated() {
   mark('email', !email || isEmail(email) ? null : text.email_error);
   const wrong = FIELDS.find((field) => input(field).hasAttribute('aria-invalid'));
   if (wrong) input(wrong).focus();
-  return wrong || !phone ? null : { name, phone, email };
+  return wrong || !phone ? null : { name, phone, email: email || null };
 }
 
 for (const field of FIELDS) input(field).addEventListener('input', () => mark(field, null));
@@ -177,7 +177,7 @@ function submit(anyway = false) {
     service_id: service.id,
     staff_id: staff?.id ?? null,
     start,
-    customer: { ...customer, email: customer.email || null },
+    customer,
   };
   const earlier = attempt.unsure();
   const same = !attempt.old() && JSON.stringify(earlier) === JSON.stringify(what);
@@ -226,7 +226,8 @@ async function send(what, anyway, checking = false) {
     attempt.doubt(true);
     const { booking, manage_token } = await api.book({ ...what, turnstile_token }, key);
     attempt.done();
-    store.keepCustomer({ ...what.customer, email: what.customer.email ?? '' });
+    // A page that does not ask for the address keeps the one it knows.
+    store.keepCustomer({ ...what.customer, email: what.customer.email ?? (input('email').hidden && store.read().customer?.email || '') });
     finish(booking, manage_token);
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;

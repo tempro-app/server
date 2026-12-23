@@ -59,14 +59,62 @@ impl TurnstileConfig {
     }
 }
 
-/// A secret: neither `Debug` nor `Serialize` show it.
-#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(transparent)]
-struct SecretKey(String);
+/// A secret: neither `Debug` nor `Serialize` show it, nor does the error when
+/// it is not a text.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct SecretKey(String);
 
 impl SecretKey {
+    /// The secret itself. Never log it.
+    pub(super) fn expose(&self) -> &str {
+        &self.0
+    }
+
     const fn shown(&self) -> &'static str {
         if self.0.is_empty() { "" } else { "[redacted]" }
+    }
+}
+
+impl<'de> Deserialize<'de> for SecretKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Text;
+
+        impl Text {
+            fn refused<E: serde::de::Error>() -> Result<SecretKey, E> {
+                Err(E::custom("a secret must be a text: write it in quotes"))
+            }
+        }
+
+        // The methods for other values repeat the value unless replaced.
+        impl Visitor<'_> for Text {
+            type Value = SecretKey;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a text")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<SecretKey, E> {
+                Ok(SecretKey(text.to_owned()))
+            }
+
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<SecretKey, E> {
+                Self::refused()
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<SecretKey, E> {
+                Self::refused()
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<SecretKey, E> {
+                Self::refused()
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<SecretKey, E> {
+                Self::refused()
+            }
+        }
+
+        deserializer.deserialize_any(Text)
     }
 }
 

@@ -5,8 +5,12 @@
 #   docker compose -f compose.dev.yml down           # stop (keeps data)
 #   docker compose -f compose.dev.yml down -v        # stop and delete data
 #
-# Credentials are fixed, development-only values; the port is published on
-# 127.0.0.1 only. Roles: deploy/dev/postgres-init/01-roles.sql.
+# To see the emails to customers, start a mail server that keeps them all and
+# delivers none, and open http://127.0.0.1:8025 (README, "Emails to customers"):
+#   docker compose -f compose.dev.yml --profile mail up -d --wait
+#
+# Credentials are fixed, development-only values; the ports are published
+# on 127.0.0.1 only. Roles: deploy/dev/postgres-init/01-roles.sql.
 
 name: tempro-dev
 
@@ -30,6 +34,13 @@ services:
       timeout: 3s
       retries: 30
       start_period: 30s
+
+  mailpit:
+    image: axllent/mailpit:v1
+    profiles: [mail]
+    ports:
+      - "127.0.0.1:${TEMPRO_DEV_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${TEMPRO_DEV_MAIL_WEB_PORT:-8025}:8025"
 
 volumes:
   postgres-data:

@@ -42,8 +42,12 @@ export function createFormat(locale, timeZone) {
     range: (from, to) => range.formatRange(noon(from), noon(to)),
     /** Today at the business: Swedish dates are `YYYY-MM-DD`. @param {Date} now */
     today: (now) => now.toLocaleDateString('sv', { timeZone }),
-    /** Whether a clock on this device shows another time. @param {Date} now */
-    differsFrom: (/** @type {string | undefined} */ device, now = new Date()) => {
+    /**
+     * Whether a clock on this device shows another time.
+     * @param {string | undefined} device
+     * @param {Date} [now]
+     */
+    differsFrom: (device, now = new Date()) => {
       /** @param {string | undefined} zone @param {number} at */
       const wall = (zone, at) =>
         new Intl.DateTimeFormat('en', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' })
@@ -141,6 +145,8 @@ export function calendarFile({ id, start, end, title, details }, now) {
     'PRODID:-//tempro//booking//EN',
     'BEGIN:VEVENT',
     `UID:${id}@tempro`,
+    // As in the emails (calendar.rs): seconds since 2025, so the newest file wins.
+    `SEQUENCE:${Math.max(0, Math.floor(+now / 1000) - 1735689600)}`,
     `DTSTAMP:${utc(now)}`,
     `DTSTART:${utc(start)}`,
     `DTEND:${utc(end)}`,

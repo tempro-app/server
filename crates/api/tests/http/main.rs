@@ -10,6 +10,7 @@ mod common;
 mod booking;
 mod catalogue;
 mod contract;
+mod emails;
 mod failures;
 mod manage;
 mod pages;
@@ -67,6 +68,11 @@ api_tests! {
     manage::repeated_changes_replay,
     requests::invalid_bodies_are_refused_in_one_shape,
     requests::invalid_queries_and_headers_are_refused,
+    emails::every_change_leaves_its_emails_in_the_queue,
+    emails::without_an_address_or_a_mail_server_nothing_is_queued,
+    emails::a_repeated_request_queues_nothing_more,
+    emails::a_close_appointment_has_no_reminder,
+    emails::only_the_emails_of_the_business_are_queued,
     verification::a_booking_needs_a_verified_token,
     verification::a_repeated_request_needs_no_new_token,
     verification::simultaneous_repeated_requests_with_one_token_make_one_booking,

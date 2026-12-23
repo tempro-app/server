@@ -105,7 +105,13 @@ async fn the_worker_sees_every_job_and_nothing_else() {
     let mut tx = conn.begin().await.expect("tx");
     set_worker(&mut tx, "on").await;
     assert_eq!(visible(&mut tx).await, 2);
-    for table in ["tenants", "staff", "bookings", "agenda_entries"] {
+    for table in [
+        "tenants",
+        "staff",
+        "bookings",
+        "booking_email_tokens",
+        "agenda_entries",
+    ] {
         let sql = sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}"));
         let count: i64 = sqlx::query_scalar(sql)
             .fetch_one(&mut *tx)

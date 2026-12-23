@@ -17,15 +17,26 @@ use axum::Router;
 use tempro_api::{
     AppState, BusinessApi, BusinessStore, Protection, PublicUrl, Readiness, Role, RoleSet,
 };
-use tempro_core::JobQueue;
+use tempro_core::{BookingEmailStore, JobQueue};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle};
 
 use crate::config::{Config, ShutdownConfig};
 use crate::database::Database;
+use crate::mail::Mail;
 use crate::system::{SystemClock, SystemEntropy};
 use crate::worker;
+
+/// What the configuration turns on.
+pub(crate) struct Features {
+    /// Limits and verification of the public booking API.
+    pub(crate) protection: Protection,
+    /// The address visitors open the server at.
+    pub(crate) public_url: Option<PublicUrl>,
+    /// The mail server. The API only leaves emails in the queue with it.
+    pub(crate) mail: Option<Mail>,
+}
 
 /// Starts the HTTP server over the open database: probes in every role, the
 /// public booking API in the `api` role, the job queue in the `worker` role.
@@ -36,34 +47,28 @@ pub(crate) async fn run(
     config: Config,
     roles: RoleSet,
     db: &Database,
-    protection: Protection,
-    public_url: Option<PublicUrl>,
+    features: Features,
 ) -> anyhow::Result<()> {
     match db {
-        Database::Sqlite(store) => {
-            run_over(config, roles, store.clone(), protection, public_url).await
-        }
-        Database::Postgres(store) => {
-            run_over(config, roles, store.clone(), protection, public_url).await
-        }
+        Database::Sqlite(store) => run_over(config, roles, store.clone(), features).await,
+        Database::Postgres(store) => run_over(config, roles, store.clone(), features).await,
     }
 }
 
-async fn run_over<S: BusinessStore + JobQueue>(
+async fn run_over<S: BusinessStore + BookingEmailStore + JobQueue>(
     config: Config,
     roles: RoleSet,
     store: S,
-    protection: Protection,
-    public_url: Option<PublicUrl>,
+    features: Features,
 ) -> anyhow::Result<()> {
     let state = AppState::new(env!("CARGO_PKG_VERSION"), roles);
     let readiness = state.readiness();
     let settings = ShutdownSettings::from(&config.shutdown);
     let worker = roles
         .contains(Role::Worker)
-        .then(|| worker::build(store.clone(), settings))
+        .then(|| worker::build(store.clone(), features.mail.clone(), settings))
         .transpose()?;
-    let app = app(state, store, protection, public_url);
+    let app = app(state, store, features);
 
     let implemented = [Role::Api, Role::Worker];
     for role in roles.iter().filter(|r| !implemented.contains(r)) {
@@ -94,16 +99,14 @@ async fn run_over<S: BusinessStore + JobQueue>(
     Ok(())
 }
 
-fn app<S: BusinessStore>(
-    state: AppState,
-    store: S,
-    protection: Protection,
-    public_url: Option<PublicUrl>,
-) -> Router {
+fn app<S: BusinessStore>(state: AppState, store: S, features: Features) -> Router {
     let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
-    let mut api = BusinessApi::new(store, clock, entropy, protection);
-    if let Some(url) = public_url {
+    let mut api = BusinessApi::new(store, clock, entropy, features.protection);
+    if let Some(url) = features.public_url {
         api = api.with_public_url(url);
+    }
+    if features.mail.is_some() {
+        api = api.with_emails();
     }
     tempro_api::router_with_business(state, api)
 }

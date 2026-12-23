@@ -80,6 +80,31 @@ pub(super) async fn a_command_that_fails_stores_no_job<S: Store>(store: S) {
     assert!(stored(&store, &f).await.is_empty());
 }
 
+/// Not even with a key: nothing changed, so there is no news to tell.
+pub(super) async fn moving_to_the_same_start_stores_no_job<S: Store>(store: S) {
+    let f = fixture(&store, 1).await;
+    let booked = store.book(f.book(at(9, 0), &[0])).await.expect("book");
+    let id = booked.appointment.id;
+    let mut same = f.reschedule(id, 0, at(9, 0));
+    same.jobs = vec![job(now())];
+    let moved = store.reschedule(same.clone()).await.expect("the same");
+    assert_eq!(moved.appointment, booked.appointment);
+    same.idempotency = Some(idempotency(1, business_user(1), 1));
+    store.reschedule(same).await.expect("the same");
+    assert_eq!(stored(&store, &f).await, []);
+
+    // Away and back are two changes.
+    let mut expected = Vec::new();
+    for (minute, start) in [at(10, 0), at(9, 0)].into_iter().enumerate() {
+        let news = job(now() + mins(i64::try_from(minute).expect("few")));
+        expected.push(news.id);
+        let mut change = f.reschedule(id, 0, start);
+        change.jobs = vec![news];
+        store.reschedule(change).await.expect("move");
+        assert_eq!(stored(&store, &f).await, expected);
+    }
+}
+
 pub(super) async fn a_job_that_cannot_be_stored_undoes_the_command<S: Store>(store: S) {
     let f = fixture(&store, 1).await;
     let existing = job(now());
