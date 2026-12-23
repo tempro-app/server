@@ -76,13 +76,11 @@ struct Browser<'a> {
 }
 
 impl Browser<'_> {
-    fn send(&mut self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+    fn send(&mut self, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
         let cookies = self.cookies.join("; ");
         let headers = format!("Origin: {ORIGIN}\r\nCookie: {cookies}\r\n");
         let path = format!("/v1/panel/{path}");
-        let reply = self
-            .server
-            .exchange(method, &path, &headers, None, Some(body));
+        let reply = self.server.exchange(method, &path, &headers, None, body);
         let (status, headers, body) = reply.expect("a response");
         for line in headers.lines() {
             let Some(cookie) = line.strip_prefix("set-cookie: ") else {
@@ -105,14 +103,14 @@ impl Browser<'_> {
     }
 
     fn ask(&mut self, email: &str) -> String {
-        let (status, sent) = self.send("POST", "sign-in/code", &json!({ "email": email }));
+        let (status, sent) = self.send("POST", "sign-in/code", Some(&json!({ "email": email })));
         assert_eq!(status, 202, "{sent}");
         sent["challenge"].as_str().expect("challenge").to_owned()
     }
 
     fn write(&mut self, challenge: &str, code: &str) -> (u16, Value) {
         let body = json!({ "challenge": challenge, "code": code });
-        self.send("POST", "sign-in", &body)
+        self.send("POST", "sign-in", Some(&body))
     }
 }
 
@@ -179,11 +177,11 @@ async fn an_owner_signs_in_with_the_code_of_the_email(database: &Database) {
         cookies: Vec::new(),
     };
     assert_eq!(other.write(&challenge, &right), refused);
-    assert_eq!(browser.send("GET", "session", &json!({})), (200, session));
+    assert_eq!(browser.send("GET", "session", None), (200, session));
 
     // A member who is removed notices at once.
     database.remove_members(&server).await;
-    let (status, session) = browser.send("GET", "session", &json!({}));
+    let (status, session) = browser.send("GET", "session", None);
     assert_eq!((status, &session["businesses"]), (200, &json!([])));
 
     let unknown = database.add_owner(&server, "nowhere", "ana@mail.example");
@@ -199,8 +197,8 @@ async fn an_owner_signs_in_with_the_code_of_the_email(database: &Database) {
     assert_eq!(to, "ana@mail.example");
     assert_eq!(other.write(&challenge, &right).0, 200);
 
-    assert_eq!(browser.send("POST", "sign-out", &json!({})).0, 200);
-    assert_eq!(browser.send("GET", "session", &json!({})).0, 401);
+    assert_eq!(browser.send("POST", "sign-out", Some(&json!({}))).0, 200);
+    assert_eq!(browser.send("GET", "session", None).0, 401);
     assert_eq!(mail.messages().len(), 2);
 
     let logs = server.logs();

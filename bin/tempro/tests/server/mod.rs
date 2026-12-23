@@ -110,13 +110,14 @@ impl Server {
         let mut stream = TcpStream::connect(self.address).ok()?;
         let token = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
         let body = body.map(Value::to_string).unwrap_or_default();
-        write!(
-            stream,
+        // In one write: the server may answer without reading the body, and what
+        // arrives after it closed resets the connection and loses the answer.
+        let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{headers}{token}\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
-        )
-        .ok()?;
+        );
+        stream.write_all(request.as_bytes()).ok()?;
         let mut response = String::new();
         stream.read_to_string(&mut response).ok()?;
         let status = response.split(' ').nth(1)?.parse().ok()?;
