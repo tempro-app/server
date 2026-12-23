@@ -40,7 +40,7 @@ CREATE TABLE panel_codes (
     code_hash      BLOB,
     wrong          INTEGER NOT NULL DEFAULT 0,
     asked_at       INTEGER NOT NULL,
-    -- Used, or replaced by a later request.
+    -- Used, replaced by a later request, or signed out everywhere.
     closed_at      INTEGER,
     CONSTRAINT panel_codes_hash_check CHECK (
         length(slot) = 32

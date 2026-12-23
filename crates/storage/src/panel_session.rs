@@ -164,6 +164,15 @@ pub(crate) trait PanelSession: Send {
         hash: &[u8; 32],
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
+    /// Forgets the oldest devices of the email, except `newest` and as many
+    /// `others`. Never waits: one that somebody else is using stays for now.
+    fn limit_devices(
+        &mut self,
+        email: &str,
+        newest: &[u8; 32],
+        others: u32,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+
     /// Every session and device of the email.
     fn forget(&mut self, email: &str) -> impl Future<Output = Result<(), StorageError>> + Send;
 }
@@ -497,6 +506,30 @@ macro_rules! panel_queries {
                     .execute(&mut *self.tx)
                     .await,
             )
+            .map(drop)
+        }
+
+        async fn limit_devices(
+            &mut self,
+            email: &str,
+            newest: &[u8; 32],
+            others: u32,
+        ) -> Result<(), StorageError> {
+            db(sqlx::query(concat!(
+                "DELETE FROM panel_devices WHERE token_hash IN (\
+                 SELECT token_hash FROM panel_devices \
+                 WHERE email = $1 AND token_hash <> $2 AND token_hash NOT IN (\
+                 SELECT token_hash FROM panel_devices \
+                 WHERE email = $1 AND token_hash <> $2 \
+                 ORDER BY created_at DESC, token_hash LIMIT $3)",
+                $skip,
+                ")"
+            ))
+            .bind(email)
+            .bind(&newest[..])
+            .bind(i64::from(others))
+            .execute(&mut *self.tx)
+            .await)
             .map(drop)
         }
 

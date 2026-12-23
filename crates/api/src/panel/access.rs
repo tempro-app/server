@@ -33,7 +33,8 @@ impl<S: PanelStore> FromRequestParts<PanelApi<S>> for SignedIn {
 ///
 /// Without a session the answer is `401`. A business of somebody else is
 /// `404`, like one that does not exist: a panel does not tell who its
-/// neighbours are. A role that is not enough is `403`.
+/// neighbours are. So is one without settings, which has no slug yet, also for
+/// its own members. A role that is not enough is `403`.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "for the endpoints that manage a business")

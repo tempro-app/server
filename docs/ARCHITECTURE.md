@@ -236,8 +236,8 @@ leftmost: the client writes it. A range that trusts every address is refused.
 When the peer is unknown (a wiring mistake) all requests share one counter and
 an error is logged once; the limit never turns itself off.
 
-**Rate limit.** A middleware of the `/v1/businesses/` and `/b/` routes, before the body
-is read and before the store is used. Reads and writes have a GCRA counter
+**Rate limit.** A middleware of the `/v1/businesses/`, `/b/` and `/v1/panel/`
+routes, before the body is read and before the store is used. Reads and writes have a GCRA counter
 each (`governor`) per IPv4 address or IPv6 /64. Counters that are full again
 are dropped every 10 seconds; while 100,000 clients are remembered, every
 client uses one of 4,096 shared counters, so memory is bounded and nobody goes
@@ -461,8 +461,11 @@ are marked as failed if that was their last attempt.
 besides the tenant policy `jobs` has policies to select, update and delete
 that apply while `app.job_worker` is `on`, set with `set_config(..., true)`
 by the operations of the queue only. It opens no other table and cannot
-insert; a handler works in a normal transaction of the tenant of its job. With neither setting no row is visible. The application role can
-update the columns of the progress, not the kind, the payload or the tenant.
+insert; a handler works in a normal transaction of the tenant of its job, except
+that of the codes to sign in, whose transaction also opens the tables of
+[the panel](#signing-in-to-the-panel). With neither setting no row is visible.
+The application role can update the columns of the progress, not the kind, the
+payload or the tenant.
 These transactions, those that prepare an email and, in the panel, a request for
 a code and signing out everywhere, wait 10 seconds at most for a lock
 (`lock_timeout`, local to the transaction), less than the limit of a
@@ -630,19 +633,27 @@ limit; for a member there is one more row, the job, and the answer takes at leas
 
 **Limits.** The limits per address of the public API count here too, together
 with it. Besides, each email gets 5 codes an hour and 15 a day, counted in the
-database: 75 guesses a day at most, from any number of addresses. Asking
-beyond that does not cancel the last code. So that a stranger cannot use up the codes of a member, a
-browser that signed in before with that email has its own count, known by a
-cookie that opens nothing (`panel_devices`, 180 days).
+database. Asking beyond that does not cancel the last code. So that a stranger
+cannot use up the codes of a member, a browser that signed in before with that
+email has its own count, known by a cookie that opens nothing (`panel_devices`,
+180 days). Only the 10 newest browsers of an email are remembered.
+
+With 5 attempts for each code, somebody who never signed in with an email
+guesses 75 times a day at most, from any number of addresses. The 10 browsers
+have as many each: 825 a day for one email with the same browsers. Another
+browser takes the place of one only by signing in, that is, by reading the
+emails, and then there is nothing to guess. Sign-ins at the same moment do not
+wait for each other and may leave more than 10, until the next one.
 
 **Sessions.** 32 random bytes in a cookie, and their SHA-256 in
 `panel_sessions`. They end after 7 days without use, 30 days after signing in,
 or when signing out, of one browser or of all. Signing in always makes a new one
 and ends the one the browser had. Signing out everywhere also closes the codes
-already sent, and a sign-in or a request for a code under way does not survive it. Failing to store the
-last use of a session is logged and does not end it. A session belongs to an email; memberships and
-roles are read on every request (`SignedIn` and `Acting` in `panel::access`),
-so removing a member takes effect at once. In a business the caller is no member
+already sent, and a sign-in or a request for a code under way does not survive
+it. Failing to store the last use of a session is logged and does not end it. A
+session belongs to an email; memberships and roles are read on every request
+(`SignedIn` and `Acting` in `panel::access`), so removing a member takes effect
+at once. In a business the caller is no member
 of the answer is `404`, as if it did not exist; with a role that is not enough,
 `403`.
 

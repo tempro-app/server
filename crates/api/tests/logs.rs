@@ -14,7 +14,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::Request;
 use common::support::business::business;
-use common::support::panel::member;
+use common::support::panel::{line_with, member};
 use common::support::{Store, now, postgres, sqlite};
 use common::{
     Api, Counter, FakeVerifier, ORIGIN, OTHER_PHONE, PHONE, panel_router, router_protected,
@@ -197,7 +197,31 @@ async fn logs_hold_no_token_and_no_personal_data() {
     assert_eq!(refusals.len(), 1, "{refusals:?}");
     assert!(refusals[0].contains("WARN"), "{refusals:?}");
     for secret in secrets {
-        let line = logs.lines().find(|line| line.contains(&secret));
+        let line = line_with(&logs, &secret);
         assert!(line.is_none(), "{secret:?} was logged: {line:?}");
     }
+}
+
+/// With the same format as the server, colours included.
+#[test]
+fn a_code_that_is_logged_is_found_and_a_duration_is_not() {
+    let shown = |log: fn()| {
+        let capture = Capture::default();
+        let writer = capture.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(true)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, log);
+        let logs = String::from_utf8(capture.0.lock().expect("logs").clone()).expect("UTF-8");
+        assert!(logs.contains("918273"), "{logs}");
+        line_with(&logs, "918273").is_some()
+    };
+    assert!(shown(|| tracing::info!(code = "918273", "sent")));
+    assert!(shown(|| tracing::info!(code = %"918273", "sent")));
+    assert!(shown(|| tracing::info!("the code is 918273.")));
+    assert!(shown(|| tracing::info!(r#"{{"code":"918273"}}"#)));
+    assert!(!shown(|| tracing::info!(elapsed_secs = 0.918_273, "query")));
+    assert!(!shown(|| tracing::info!(elapsed = "1.918273ms", "query")));
+    assert!(!shown(|| tracing::info!(rows = 9_182_730, "query")));
 }

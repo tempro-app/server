@@ -772,13 +772,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "401":
-          description: There is no session, or it ended.
-          x-error-codes: [not_signed_in]
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
         "403":
           description: The request does not come from a page of this server.
           x-error-codes: [cross_site_request]

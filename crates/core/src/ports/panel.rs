@@ -183,7 +183,8 @@ pub trait MemberStore: Send + Sync {
         member: NewMember,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// The businesses the email is a member of right now, by name.
+    /// The businesses the email is a member of right now, by name. Leaves out
+    /// those without settings: they have no name and no address yet.
     ///
     /// # Errors
     /// [`StorageError::Corrupt`] or a backend failure.

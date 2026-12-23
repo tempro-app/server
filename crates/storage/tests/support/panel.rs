@@ -91,11 +91,61 @@ pub async fn sign_in<S: SignInStore + MemberStore>(
     address: &str,
     now: Timestamp,
 ) {
-    let asked = store.request_code(asks(n, address, now)).await;
-    assert_eq!(asked, Ok(CodeOutcome::Accepted));
+    sign_in_with(store, n, tenant, asks(n, address, now)).await;
+}
+
+/// Signs in with `request`, which has the number `n`.
+pub async fn sign_in_with<S: SignInStore>(
+    store: &S,
+    n: u8,
+    tenant: TenantId,
+    request: CodeRequest,
+) {
+    let now = request.now;
+    sent(store, n, tenant, request).await;
+    assert_eq!(opens(store, answers(n, "123456", now)).await, Ok(true));
+}
+
+/// Sends the code of `request`, which has the number `n`.
+pub async fn sent<S: SignInStore>(store: &S, n: u8, tenant: TenantId, request: CodeRequest) {
+    let now = request.now;
+    let asked = store.request_code(request).await;
+    assert_eq!(asked, Ok(CodeOutcome::Accepted), "{n}");
     let issued = store.issue_code(issue(n, tenant, "123456", now)).await;
     assert!(issued.expect("issue").is_some());
-    assert_eq!(opens(store, answers(n, "123456", now)).await, Ok(true));
+}
+
+/// The request number `n`, from the browser that signed in with the number
+/// `known`.
+pub fn asks_from(known: u8, n: u8, address: &str, now: Timestamp) -> CodeRequest {
+    CodeRequest {
+        device: Some(device(known)),
+        ..asks(n, address, now)
+    }
+}
+
+/// The line of `logs` that shows `secret`. Six digits may be part of anything,
+/// such as a duration, so a code has to be a word of its own; colours, which
+/// touch the words, are left out.
+pub fn line_with<'a>(logs: &'a str, secret: &str) -> Option<&'a str> {
+    let is_code = secret.len() == 6 && secret.bytes().all(|b| b.is_ascii_digit());
+    let shows = |line: &&str| {
+        let mut parts = line.split('\u{1b}');
+        let first = parts.next().unwrap_or_default().to_owned();
+        let plain = parts.fold(first, |plain, part| {
+            plain + " " + part.split_once('m').map_or(part, |(_, text)| text)
+        });
+        plain
+            .split(|c: char| !c.is_alphanumeric() && c != '.')
+            .any(|word| word.trim_matches('.') == secret)
+    };
+    logs.lines().find(|line| {
+        if is_code {
+            shows(line)
+        } else {
+            line.contains(secret)
+        }
+    })
 }
 
 pub fn hours(n: i64) -> SignedDuration {

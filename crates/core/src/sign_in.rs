@@ -38,7 +38,8 @@ pub const MAX_WRONG_CODES: u32 = 5;
 
 /// How many codes one [`CodeSlot`] gets within each period. With
 /// [`MAX_WRONG_CODES`] guesses each, somebody who tries an email day and night
-/// from many addresses guesses 75 times a day: once in a million each.
+/// from many addresses guesses 75 times a day: once in a million each. A browser
+/// only gets a slot of its own by signing in ([`MAX_DEVICES`]).
 pub const CODE_LIMITS: [(usize, SignedDuration); 2] = [
     (5, SignedDuration::from_hours(1)),
     (15, SignedDuration::from_hours(24)),
@@ -56,6 +57,10 @@ pub const SESSION_TOUCH: SignedDuration = SignedDuration::from_hours(1);
 
 /// How long a browser is remembered after signing in ([`CodeSlot::of_device`]).
 pub const DEVICE_TTL: SignedDuration = SignedDuration::from_hours(180 * 24);
+
+/// How many browsers are remembered for one email: the newest. Each one has a
+/// [`CodeSlot`] of its own, so without a limit they would add up.
+pub const MAX_DEVICES: u32 = 10;
 
 /// The job that emails a code.
 pub const SIGN_IN_CODE: JobKind = JobKind::from_static("panel.sign_in_code");
@@ -239,7 +244,8 @@ pub struct PendingCode {
     pub wrong: u32,
     /// When it was asked for.
     pub asked: Timestamp,
-    /// Whether it was used, or another request took its place.
+    /// Whether it was used, another request took its place, or the member
+    /// signed out everywhere.
     pub closed: bool,
 }
 

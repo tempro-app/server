@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use super::support::business::business;
 use super::support::panel::{
-    OWNER, answers, asks, device, email, hours, issue, member, opens, session, sign_in,
+    OWNER, PanelProbe as _, answers, asks, device, email, hours, issue, member, opens, session,
+    sign_in,
 };
 use super::support::{PostgresEnv, now};
 use super::{app_conn, code, postgres, set_tenant};
@@ -343,4 +344,27 @@ async fn a_session_works_when_its_last_use_cannot_be_stored() {
     )
     .await;
     is_live().await;
+}
+
+/// The oldest one stays while it is in use, and goes with the next sign-in.
+#[tokio::test]
+async fn forgetting_old_browsers_never_waits() {
+    let env = require_pg!();
+    let [a, _] = two_owners(&env).await;
+    let signs_in = async |n: u8| {
+        let at = now() + hours(2 * i64::from(n));
+        let signing_in = sign_in(&env.store, n, a, OWNER, at);
+        let done = tokio::time::timeout(Duration::from_secs(5), signing_in).await;
+        done.expect("no wait");
+        env.store.panel_rows().await[2]
+    };
+    for n in 2..=10 {
+        signs_in(n).await;
+    }
+    let mut held = env.admin.begin().await.expect("tx");
+    let oldest = "SELECT 1 FROM panel_devices ORDER BY created_at LIMIT 1 FOR UPDATE";
+    sqlx::query(oldest).execute(&mut *held).await.expect("held");
+    assert_eq!(signs_in(11).await, 11);
+    held.commit().await.expect("release");
+    assert_eq!(signs_in(12).await, 10);
 }

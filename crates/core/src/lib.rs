@@ -80,7 +80,7 @@ pub use ports::{
 };
 pub use schedule::{DailyInterval, ScheduleError, WeeklySchedule};
 pub use sign_in::{
-    CODE_LIMITS, CODE_TTL, CodeHash, CodeSlot, CodeVerdict, DEVICE_TTL, DeviceToken,
+    CODE_LIMITS, CODE_TTL, CodeHash, CodeSlot, CodeVerdict, DEVICE_TTL, DeviceToken, MAX_DEVICES,
     MAX_WRONG_CODES, PendingCode, SESSION_IDLE, SESSION_MAX, SESSION_TOUCH, SIGN_IN_CODE,
     SIGN_IN_FIELD, SecretHash, SessionTimes, SessionToken, SignInChallenge, SignInCode, code_wait,
     sign_in_job,

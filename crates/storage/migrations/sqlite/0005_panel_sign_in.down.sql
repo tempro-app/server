@@ -4,7 +4,7 @@
 -- to be added again (`tempro owner add`). Everybody is signed out, and codes on
 -- their way stop working.
 --
--- Policies, grants, indexes and constraints go with the tables.
+-- Indexes and constraints go with the tables.
 
 DROP TABLE panel_devices;
 DROP TABLE panel_sessions;

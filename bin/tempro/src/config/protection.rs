@@ -1,12 +1,13 @@
-//! Settings that protect the public booking API against abuse.
+//! Settings that protect the public booking API and the panel against abuse.
 
 use std::fmt;
 
 use serde::de::{Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
-/// Requests one client address may make under `/v1/businesses/`. Bookings,
-/// cancellations and changes are writes. Several customers share an address
+/// Requests one client address may make under `/v1/businesses/`, `/b/` and
+/// `/v1/panel/` together. Bookings, cancellations, changes and signing in are
+/// writes. Several customers share an address
 /// (the Wi-Fi of the shop, the CGNAT of a mobile operator), so the defaults
 /// for writes are not lower.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

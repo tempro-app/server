@@ -54,7 +54,7 @@ CREATE TABLE panel_codes (
     code_hash      bytea,
     wrong          bigint      NOT NULL DEFAULT 0,
     asked_at       timestamptz NOT NULL,
-    -- Used, or replaced by a later request.
+    -- Used, replaced by a later request, or signed out everywhere.
     closed_at      timestamptz,
     CONSTRAINT panel_codes_hash_check CHECK (
         octet_length(slot) = 32

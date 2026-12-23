@@ -3,9 +3,9 @@
 use jiff::{SignedDuration, Timestamp};
 use tempro_core::{
     CODE_LIMITS, CodeEmail, CodeHash, CodeOutcome, CodeRequest, CodeSlot, CodeToIssue, CodeVerdict,
-    DEVICE_TTL, DisplayName, JobError, Locale, MemberEmail, Membership, NewMember, OpenedSession,
-    PendingCode, Role, SESSION_IDLE, SecretHash, SessionTimes, SignIn, Slug, StaffId, StorageError,
-    TenantId, UserId, code_wait, sign_in_job,
+    DEVICE_TTL, DisplayName, JobError, Locale, MAX_DEVICES, MemberEmail, Membership, NewMember,
+    OpenedSession, PendingCode, Role, SESSION_IDLE, SecretHash, SessionTimes, SignIn, Slug,
+    StaffId, StorageError, TenantId, UserId, code_wait, sign_in_job,
 };
 
 use super::jobs::insert_jobs;
@@ -205,6 +205,9 @@ impl<B: Backend> Engine<B> {
         let (token, device) = (request.session.as_bytes(), request.device.as_bytes());
         session.insert_session(token, &row.email, now).await?;
         session.insert_device(device, &row.email, now).await?;
+        session
+            .limit_devices(&row.email, device, MAX_DEVICES - 1)
+            .await?;
         Ok(Step::Commit(Some(OpenedSession {
             email: email_of(&row.email)?,
             memberships: Self::named(session, members).await?,

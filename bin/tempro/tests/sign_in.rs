@@ -206,14 +206,7 @@ async fn an_owner_signs_in_with_the_code_of_the_email(database: &Database) {
     let logs = server.logs();
     secrets.extend([challenge, "nobody@".to_owned(), "ana@".to_owned()]);
     for secret in &secrets {
-        // Six digits could be part of anything, such as a duration.
-        let shown = |line: &&str| match secret.len() {
-            6 => line
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
-                .any(|word| word == secret),
-            _ => line.contains(secret.as_str()),
-        };
-        let line = logs.lines().find(shown);
+        let line = support::panel::line_with(&logs, secret);
         assert!(line.is_none(), "{secret} was logged: {line:?}");
     }
 }

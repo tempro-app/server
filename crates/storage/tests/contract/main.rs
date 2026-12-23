@@ -163,4 +163,7 @@ contract_tests!(
     panel::signing_out_everywhere_closes_the_codes_too,
     panel::a_limited_request_cleans_too,
     panel::simultaneous_operations_do_not_block_each_other,
+    panel::the_ten_newest_browsers_are_remembered,
+    panel::the_browser_that_signs_in_is_always_remembered,
+    panel::simultaneous_sign_ins_of_one_email_all_work,
 );

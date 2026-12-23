@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::support::business::business;
 use crate::support::panel::{
-    OWNER, answers, asks, challenge, device, email, hours, issue, member, opens, session, sign_in,
+    OWNER, answers, asks, asks_from, challenge, device, email, hours, issue, member, opens, sent,
+    session, sign_in, sign_in_with,
 };
 use crate::support::{Store, fixture, mins, now};
 
@@ -480,5 +481,88 @@ pub(crate) async fn simultaneous_operations_do_not_block_each_other<S: Store>(st
         .collect();
     for task in tasks {
         assert_eq!(task.await.expect("task"), Ok(()));
+    }
+}
+
+pub(crate) async fn the_ten_newest_browsers_are_remembered<S: Store>(store: S) {
+    let tenant = owned(&store).await;
+    let admin = "admin@salon.example";
+    let more = member(tenant, admin, Role::Admin);
+    store.add_member(more).await.expect("admin");
+    sign_in(&store, 50, tenant, admin, now()).await;
+    for n in 1..=11 {
+        let at = now() + hours(2 * i64::from(n));
+        sign_in(&store, n, tenant, OWNER, at).await;
+    }
+    assert_eq!(
+        store.panel_rows().await[2],
+        11,
+        "ten, and that of the admin"
+    );
+
+    // With the codes of the email used up, only a known browser gets one.
+    let later = now() + hours(22);
+    for n in 20..24 {
+        assert_eq!(store.request_code(asks(n, OWNER, later)).await, ACCEPTED);
+    }
+    let oldest = store.request_code(asks_from(1, 24, OWNER, later)).await;
+    assert!(matches!(oldest, Ok(CodeOutcome::TooMany { .. })));
+    for known in 2..=11 {
+        let asked = store.request_code(asks_from(known, 30 + known, OWNER, later));
+        assert_eq!(asked.await, ACCEPTED, "{known}");
+    }
+}
+
+/// All at the same instant: which others stay is up to their hashes.
+pub(crate) async fn the_browser_that_signs_in_is_always_remembered<S: Store>(store: S) {
+    let tenant = owned(&store).await;
+    sign_in(&store, 1, tenant, OWNER, now()).await;
+    for n in 50..54 {
+        assert_eq!(store.request_code(asks(n, OWNER, now())).await, ACCEPTED);
+    }
+    // The email has no codes left, so each request needs the last browser.
+    for n in 2..=20 {
+        sign_in_with(&store, n, tenant, asks_from(n - 1, n, OWNER, now())).await;
+        assert_eq!(store.panel_rows().await[2], i64::from(n).min(10));
+    }
+}
+
+pub(crate) async fn simultaneous_sign_ins_of_one_email_all_work<S: Store>(store: S) {
+    let tenant = owned(&store).await;
+    sign_in(&store, 1, tenant, OWNER, now()).await;
+    for n in 2..=10 {
+        sign_in_with(&store, n, tenant, asks_from(n - 1, n, OWNER, now())).await;
+    }
+    for (first, everywhere) in [(20, false), (40, true)] {
+        // Later each time, so the browsers of the last one are the newest.
+        let at = now() + mins(i64::from(first));
+        // The second time, from the browsers of the first.
+        let base = if everywhere { 20 } else { 1 };
+        let mut tasks = Vec::new();
+        for n in 0..10 {
+            let request = asks_from(base + n, first + n, OWNER, at);
+            sent(&store, first + n, tenant, request).await;
+        }
+        for n in 0..10 {
+            let mut answer = answers(first + n, "123456", at);
+            // Half of them say which browser they were.
+            answer.old_device = (n % 2 == 0).then(|| device(base + n));
+            let store = store.clone();
+            tasks.push(tokio::spawn(async move {
+                if everywhere && n == 5 {
+                    let done = store.sign_out_everywhere(email(OWNER), now()).await;
+                    return done.map(|()| true);
+                }
+                opens(&store, answer)
+                    .await
+                    .map(|opened| opened || everywhere)
+            }));
+        }
+        for task in tasks {
+            assert_eq!(task.await.expect("task"), Ok(true));
+        }
+        if everywhere {
+            assert_eq!(store.panel_rows().await[1..], [0, 0]);
+        }
     }
 }
