@@ -356,7 +356,8 @@ email are kept there without expiry. "Forget my details" removes everything.
 email and there is a mail server. Elsewhere the server puts an empty hidden list
 in the place of the field, whose value is always empty: the scripts are the
 same, and an address remembered from an earlier booking is neither shown nor
-sent. The JSON API accepts an address in any case.
+sent. It stays remembered for when there are emails again; clearing the visible
+field forgets it. The JSON API accepts an address in any case.
 
 **Writes.** Each has an `Idempotency-Key` that is kept, across reloads too,
 while the content is the same; `sessionStorage` holds it with the content, so
@@ -507,9 +508,9 @@ also stops those that wait. Nothing ever searches for an older job to delete it:
 | Email | Not sent when |
 |---|---|
 | Any | The booking or its email is gone, the business turned it off, or the appointment began |
-| Confirmation, change | The booking is cancelled, or the address got 20 of these in the last 24 hours |
+| Confirmation, change | The booking is cancelled, or the address reached the limit below |
 | Reminder | It is cancelled, it is too early, too little time is left (half the lead, 2 hours at most), or another job already reminded of this start |
-| Cancellation | The booking is not cancelled |
+| Cancellation | The booking is not cancelled, or the address reached the limit below |
 
 A late confirmation therefore tells the current time, not the first one. A
 reminder that was held up, or whose appointment moved closer, is not sent
@@ -523,18 +524,22 @@ the earlier reminder leaves one email. A job that already tried to send for this
 start goes on trying, even if the lead is shorter now.
 
 **Limit per address.** Whoever books can give the address of somebody else and
-move the booking again and again. So a confirmation or a change is not sent when
-20 other jobs stored a token for one of those in the last 24 hours, for any
-booking of the business with the same address, in upper or lower case. Attempts
-of one job count once and do not stop it. Emails about different bookings
-prepared at the same moment do not see each other, so the limit may be exceeded
-by a few: as many as jobs run at once.
+move the booking, or book and cancel, again and again. So a confirmation, a
+change or a cancellation is not sent when 20 jobs stored a token for one of
+those in the last 24 hours, for any booking of the business with the same
+address, in upper or lower case. Reminders do not count. Attempts of one job
+count once, and a job that was let through is never stopped by the limit later:
+its retries always go on. Emails about different bookings prepared at the same
+moment do not see each other, so the limit may be exceeded by a few: as many as
+jobs run at once.
 
 **Manage links.** Only the hash of a manage token is stored, so an email cannot
 repeat the one the customer already has. Each attempt makes a new token, stores
 its hash in `booking_email_tokens`, commits, and only then sends. All the tokens
 of a booking are equivalent and stop working at the same moment; none is
-replaced or withdrawn, because its email may have arrived. Deciding, checking
+replaced or withdrawn, because its email may have arrived. A cancellation has no
+link: the hash it stores is of a random token that nobody ever sees, and only
+records the email for the limit. Deciding, checking
 for an earlier reminder and storing the hash are one transaction, which locks
 the appointment, so two reminders cannot both pass. The previous version of the
 server does not know this table: after a rollback the links of emails are not

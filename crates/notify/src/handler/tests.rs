@@ -159,8 +159,9 @@ async fn an_email_links_with_the_token_it_stored() {
         let link = sent.text.split("/booking#").nth(1);
         let revealed = link.and_then(|link| link.lines().next());
         let token = revealed.and_then(ManageToken::parse);
-        assert_eq!(token.map(|token| token.hash()), asked.token);
-        assert_eq!(asked.token.is_some(), email.has_manage_link(), "{email:?}");
+        // One without a link stores a token too, and nobody ever knows it.
+        let expected = email.has_manage_link().then_some(asked.token);
+        assert_eq!(token.map(|token| token.hash()), expected, "{email:?}");
         assert_eq!(sent.calendar.is_some(), email.has_calendar());
     }
 }
@@ -178,7 +179,7 @@ async fn every_attempt_has_a_token_and_an_identifier_of_its_own() {
     let tokens: BTreeSet<_> = world
         .asked()
         .into_iter()
-        .map(|asked| asked.token.map(|token| *token.as_bytes()))
+        .map(|asked| *asked.token.as_bytes())
         .collect();
     assert_eq!(tokens.len(), 3);
 }

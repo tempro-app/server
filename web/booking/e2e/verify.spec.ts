@@ -82,7 +82,7 @@ test('every try has a token of its own', async ({ page }) => {
   expect(given).toMatchObject({ sitekey: SITE_KEY, action: 'booking', language: 'en' });
 });
 
-test('where no emails are sent, no address is asked for nor sent', async ({ page }) => {
+test('where no emails are sent, no address is asked for nor sent, and the known one stays', async ({ page }) => {
   await page.route(SCRIPT, (route) =>
     route.fulfill({ contentType: 'text/javascript', body: WIDGET }),
   );
@@ -107,6 +107,17 @@ test('where no emails are sent, no address is asked for nor sent', async ({ page
   await confirm(page);
   await expect(page.getByRole('heading', { name: 'You are booked' })).toBeVisible();
   expect(customers).toEqual([{ name: 'Ana', phone: '+34600111222', email: null }]);
+  const kept = await page.evaluate(() => localStorage.getItem('tempro:demo'));
+  expect(JSON.parse(kept ?? '')).toMatchObject({ customer: { email: 'ana@mail.example' } });
+
+  // Forgotten is forgotten, also by the next booking.
+  await page.getByRole('button', { name: 'Book another appointment' }).click();
+  await page.getByRole('button', { name: 'Forget my details on this device' }).click();
+  await reachForm(page);
+  await confirm(page);
+  await expect(page.getByRole('heading', { name: 'You are booked' })).toBeVisible();
+  const last = await page.evaluate(() => localStorage.getItem('tempro:demo'));
+  expect(JSON.parse(last ?? '')).toMatchObject({ customer: { name: 'Ana María López', email: '' } });
 });
 
 test('a widget that does not load can be tried again', async ({ page }) => {

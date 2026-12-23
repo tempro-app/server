@@ -91,11 +91,7 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
         let business = business
             .map_err(|error| storage_failure(&error))?
             .ok_or(JobFailure::Permanent(BUSINESS))?;
-        let token = if email.has_manage_link() {
-            Some(ManageToken::from_random(self.random()?))
-        } else {
-            None
-        };
+        let token = ManageToken::from_random(self.random()?);
         let now = self.clock.now();
         let request = EmailRequest {
             tenant: job.tenant,
@@ -104,7 +100,7 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
             job: job.id,
             now,
             next: self.fresh_id()?,
-            token: token.as_ref().map(ManageToken::hash),
+            token: token.hash(),
         };
         let decision = self.store.prepare_email(request).await;
         let booking = match decision.map_err(|error| storage_failure(&error))? {
@@ -123,7 +119,7 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
             to,
             booking: &booking,
             business: &business.settings,
-            token: token.as_ref(),
+            token: email.has_manage_link().then_some(&token),
             now,
         };
         let message = draft.write(&*self.links);

@@ -24,9 +24,9 @@ use crate::ports::EntryStatus;
 /// jobs are whole seconds, and clocks are corrected now and then.
 pub const REMINDER_TOLERANCE: SignedDuration = SignedDuration::from_mins(1);
 
-/// How many emails about new or moved bookings one address gets from one
+/// How many emails of [`BookingEmail::LIMITED`] one address gets from one
 /// business within [`NEWS_PERIOD`]. Whoever books may give the address of
-/// somebody else, and move the booking again and again.
+/// somebody else, and move the booking, or book and cancel, again and again.
 pub const NEWS_LIMIT: u32 = 20;
 
 /// The period of [`NEWS_LIMIT`].
@@ -122,11 +122,15 @@ impl BookingEmail {
         matches!(self, Self::Confirmation | Self::Rescheduled)
     }
 
-    /// Whether it counts towards [`NEWS_LIMIT`] and stops there. Reminders and
-    /// cancellations do not: a booking has few of them.
+    /// Those that count towards [`NEWS_LIMIT`] and stop there: whoever has the
+    /// booking causes them at will. A start has one reminder, however often
+    /// the booking changes.
+    pub const LIMITED: [Self; 3] = [Self::Confirmation, Self::Rescheduled, Self::Cancelled];
+
+    /// Whether it is one of [`LIMITED`](Self::LIMITED).
     #[must_use]
-    pub const fn is_limited(self) -> bool {
-        matches!(self, Self::Confirmation | Self::Rescheduled)
+    pub fn is_limited(self) -> bool {
+        Self::LIMITED.contains(&self)
     }
 
     /// Whether to send it at `now`, given the booking and the preferences of

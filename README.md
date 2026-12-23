@@ -253,8 +253,8 @@ role, which sends them.
   hours the business chose, and 2 hours at most.
 - Bookings made before the mail server was configured, or while the business
   had reminders off, get no reminder unless they are moved afterwards.
-- An address gets at most about 20 emails about new or moved bookings from one
-  business in 24 hours, so nobody can fill the mailbox of somebody else.
+- An address gets at most about 20 emails about new, moved or cancelled bookings
+  from one business in 24 hours, reminders apart, so nobody can fill the mailbox of somebody else.
 - After a rollback to a version without emails, the links of the emails
   already sent do not open the booking until the newer version is back. The
   link shown when booking always works.

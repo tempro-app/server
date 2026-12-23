@@ -148,7 +148,7 @@ async fn the_configuration_and_bookings_of_a_tenant_are_invisible_to_another() {
         job: JobId::new(Uuid::new_v4()),
         now: now(),
         next: JobId::new(Uuid::new_v4()),
-        token: Some(token(7).hash()),
+        token: token(7).hash(),
     };
     env.store.prepare_email(request).await.expect("token");
     let mut conn = app_conn(&env).await;

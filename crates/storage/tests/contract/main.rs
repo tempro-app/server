@@ -134,6 +134,8 @@ contract_tests!(
     emails::one_start_is_reminded_of_by_one_job,
     emails::simultaneous_reminders_make_one,
     emails::one_address_gets_a_limited_number_of_news,
+    emails::cancellations_count_and_stop_at_the_limit,
+    emails::whoever_was_let_through_may_always_try_again,
     emails::an_email_that_was_turned_off_is_not_sent,
     emails::a_reminder_follows_the_lead_of_the_business,
     emails::a_reminder_that_is_too_early_waits_for_its_time,

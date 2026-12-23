@@ -31,9 +31,10 @@ pub struct EmailRequest {
     pub now: Timestamp,
     /// A fresh random identifier, for the job of a reminder that is too early.
     pub next: JobId,
-    /// The hash of a fresh token for its manage link, if it has one. Storage
-    /// only has the hash of earlier tokens, so each attempt needs its own.
-    pub token: Option<ManageTokenHash>,
+    /// The hash of a fresh token for its manage link. Storage only has the hash
+    /// of earlier tokens, so each attempt needs its own. An email without a
+    /// link has one that nobody ever sees: it records that the email was sent.
+    pub token: ManageTokenHash,
 }
 
 /// Whether to send an email.
@@ -63,7 +64,8 @@ pub trait BookingEmailStore: Send + Sync {
     /// other jobs of the same business stored a token for one of those to the
     /// same address, in upper or lower case. Emails about different bookings
     /// prepared at the same moment may not see each other and exceed it a
-    /// little.
+    /// little. A job that stored a token is never skipped for this: it was let
+    /// through, and only tries again.
     ///
     /// Waits a limited time for a lock held by somebody else.
     ///

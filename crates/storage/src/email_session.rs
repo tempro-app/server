@@ -29,12 +29,18 @@ pub(crate) trait EmailSession: Send {
         start: i64,
     ) -> impl Future<Output = Result<Option<Uuid>, StorageError>> + Send;
 
-    /// How many other jobs stored a token after `since` to tell the same
-    /// address about a new or moved booking. Upper and lower case count as the
-    /// same, outside ASCII only as far as the database knows them.
-    fn count_news_of_other_jobs(
+    /// Whether an earlier attempt of the job stored a token.
+    fn job_has_token(
         &mut self,
+        booking: Uuid,
         job: Uuid,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
+    /// How many jobs stored a token after `since` for one of
+    /// [`BookingEmail::LIMITED`] to the same address. Upper and lower case
+    /// count as the same, outside ASCII only as far as the database knows them.
+    fn count_limited(
+        &mut self,
         address: &str,
         since: i64,
     ) -> impl Future<Output = Result<i64, StorageError>> + Send;
@@ -70,25 +76,40 @@ macro_rules! email_queries {
             .await)
         }
 
+        async fn job_has_token(&mut self, booking: Uuid, job: Uuid) -> Result<bool, StorageError> {
+            let found = db(sqlx::query(
+                "SELECT 1 FROM booking_email_tokens \
+                 WHERE tenant_id = $1 AND booking_id = $2 AND job_id = $3 LIMIT 1",
+            )
+            .bind(self.tenant)
+            .bind(booking)
+            .bind(job)
+            .fetch_optional(&mut *self.tx)
+            .await)?;
+            Ok(found.is_some())
+        }
+
         // By time first: a business sends few emails a day.
-        async fn count_news_of_other_jobs(
+        async fn count_limited(
             &mut self,
-            job: Uuid,
             address: &str,
             since: i64,
         ) -> Result<i64, StorageError> {
+            let [one, two, three] = BookingEmail::LIMITED.map(BookingEmail::as_str);
             db(sqlx::query_scalar(concat!(
                 "SELECT COUNT(DISTINCT t.job_id) FROM booking_email_tokens t \
                  JOIN bookings b ON b.tenant_id = t.tenant_id AND b.id = t.booking_id \
                  WHERE t.tenant_id = $1 AND t.created_at > ",
                 $fourth,
-                " AND t.purpose IN ('confirmation', 'rescheduled') AND t.job_id <> $2 \
-                 AND lower(b.customer_email) = lower($3)"
+                " AND t.purpose IN ($3, $5, $6) \
+                 AND lower(b.customer_email) = lower($2)"
             ))
             .bind(self.tenant)
-            .bind(job)
             .bind(address)
+            .bind(one)
             .bind(since)
+            .bind(two)
+            .bind(three)
             .fetch_one(&mut *self.tx)
             .await)
         }

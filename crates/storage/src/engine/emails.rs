@@ -68,30 +68,30 @@ impl<B: Backend> Engine<B> {
                 return Ok(Step::Commit(EmailDecision::Skip(EmailSkip::TooEarly)));
             }
         }
-        if let Some(token) = request.token {
-            let row = EmailTokenRow {
-                token_hash: token.as_bytes().to_vec(),
-                booking,
-                job: request.job.as_uuid(),
-                purpose: request.email.as_str(),
-                start: start.as_second(),
-                created: request.now.as_second(),
-            };
-            if request.email.is_limited()
-                && let Some(address) = &details.customer.email
-            {
-                let since = row.created - NEWS_PERIOD.as_secs();
-                let others = session
-                    .count_news_of_other_jobs(row.job, address.as_str(), since)
-                    .await?;
-                if others >= i64::from(NEWS_LIMIT) {
-                    return skip(EmailSkip::TooMany);
-                }
+        let (job, now) = (request.job.as_uuid(), request.now.as_second());
+        // One that was let through and could not send yet is not one more.
+        if request.email.is_limited()
+            && let Some(address) = &details.customer.email
+            && !session.job_has_token(booking, job).await?
+        {
+            let since = now - NEWS_PERIOD.as_secs();
+            let sent = session.count_limited(address.as_str(), since).await?;
+            if sent >= i64::from(NEWS_LIMIT) {
+                return skip(EmailSkip::TooMany);
             }
-            session.insert_email_token(&row).await?;
         }
+        let row = EmailTokenRow {
+            token_hash: request.token.as_bytes().to_vec(),
+            booking,
+            job,
+            purpose: request.email.as_str(),
+            start: start.as_second(),
+            created: now,
+        };
+        session.insert_email_token(&row).await?;
         Ok(Step::Commit(EmailDecision::Send(Box::new(details))))
     }
+
     /// The appointment moved or the lead changed since the job was stored:
     /// another job takes its place, at the right time.
     async fn remind_later(

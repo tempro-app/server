@@ -96,7 +96,7 @@ fn only_some_emails_have_a_link_or_a_calendar_file() {
     let calendars = BookingEmail::ALL.map(BookingEmail::has_calendar);
     assert_eq!(calendars, [true, false, true, false]);
     let limited = BookingEmail::ALL.map(BookingEmail::is_limited);
-    assert_eq!(limited, [true, false, true, false]);
+    assert_eq!(limited, [true, false, true, true]);
 }
 
 #[test]

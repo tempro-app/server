@@ -21,7 +21,7 @@ CREATE TABLE booking_email_tokens (
     FOREIGN KEY (tenant_id, booking_id) REFERENCES bookings (tenant_id, id),
     CONSTRAINT booking_email_tokens_hash_check CHECK (length(token_hash) = 32),
     CONSTRAINT booking_email_tokens_purpose_check
-        CHECK (purpose IN ('confirmation', 'reminder', 'rescheduled'))
+        CHECK (purpose IN ('confirmation', 'reminder', 'rescheduled', 'cancelled'))
 ) STRICT;
 
 -- Serves the foreign key and the search for an earlier reminder.

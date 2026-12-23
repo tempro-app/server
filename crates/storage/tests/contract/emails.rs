@@ -24,7 +24,7 @@ fn request(b: &Configured, booking: BookingId, email: BookingEmail) -> EmailRequ
         job: JobId::new(Uuid::new_v4()),
         now: now(),
         next: JobId::new(Uuid::new_v4()),
-        token: email.has_manage_link().then(|| fresh().hash()),
+        token: fresh().hash(),
     }
 }
 
@@ -61,7 +61,7 @@ pub(super) async fn every_token_of_a_booking_manages_it<S: Store>(store: S) {
     let mut tokens = vec![original.hash()];
     let confirmation = request(&b, booking, BookingEmail::Confirmation);
     let retry = EmailRequest {
-        token: Some(fresh().hash()),
+        token: fresh().hash(),
         ..confirmation
     };
     let moved = request(&b, booking, BookingEmail::Rescheduled);
@@ -69,7 +69,7 @@ pub(super) async fn every_token_of_a_booking_manages_it<S: Store>(store: S) {
         let decision = store.prepare_email(request).await;
         let details = Box::new(expected.clone().expect("booking"));
         assert_eq!(decision, Ok(EmailDecision::Send(details)));
-        tokens.extend(request.token);
+        tokens.push(request.token);
     }
     assert_eq!(tokens.len(), 4);
     for token in tokens {
@@ -112,10 +112,8 @@ pub(super) async fn a_skipped_email_stores_no_token<S: Store>(store: S) {
         (cancellation, EmailSkip::NotCancelled),
     ] {
         assert_eq!(store.prepare_email(request).await, Ok(skipped(reason)));
-        if let Some(token) = request.token {
-            let found = store.find_by_token(request.tenant, token).await;
-            assert_eq!(found, Ok(None), "{reason:?}");
-        }
+        let found = store.find_by_token(request.tenant, request.token).await;
+        assert_eq!(found, Ok(None), "{reason:?}");
         let jobs = store.stored_jobs(request.tenant).await;
         assert_eq!(jobs, [], "{reason:?}");
     }
@@ -133,7 +131,7 @@ pub(super) async fn one_start_is_reminded_of_by_one_job<S: Store>(store: S) {
     assert!(sent(&store.prepare_email(first).await));
     // The same job may try again, with another token.
     let retry = EmailRequest {
-        token: Some(fresh().hash()),
+        token: fresh().hash(),
         ..first
     };
     assert!(sent(&store.prepare_email(retry).await));
@@ -198,7 +196,7 @@ pub(super) async fn one_address_gets_a_limited_number_of_news<S: Store>(store: S
     };
     let retry = |request: EmailRequest, now| EmailRequest {
         now,
-        token: Some(fresh().hash()),
+        token: fresh().hash(),
         ..request
     };
 
@@ -222,8 +220,7 @@ pub(super) async fn one_address_gets_a_limited_number_of_news<S: Store>(store: S
             let request = news(&b, booking, BookingEmail::Rescheduled, now);
             let decision = store.prepare_email(request).await;
             assert_eq!(decision, Ok(skipped(EmailSkip::TooMany)));
-            let token = request.token.expect("token");
-            let found = store.find_by_token(request.tenant, token).await;
+            let found = store.find_by_token(request.tenant, request.token).await;
             assert_eq!(found, Ok(None));
         }
     }
@@ -240,13 +237,14 @@ pub(super) async fn one_address_gets_a_limited_number_of_news<S: Store>(store: S
         began,
     );
     assert!(sent(&store.prepare_email(other).await));
-    // Reminders and cancellations are not limited.
+    // A cancellation counts too, and reminders do not.
     let due = reminder(&b, first.booking, at(15, 0));
     assert!(sent(&store.prepare_email(due).await));
     let cancelled = b.fixture.cancel(second.id);
     store.cancel(cancelled).await.expect("cancel");
     let goodbye = news(&b, second.booking, BookingEmail::Cancelled, began);
-    assert!(sent(&store.prepare_email(goodbye).await));
+    let decision = store.prepare_email(goodbye).await;
+    assert_eq!(decision, Ok(skipped(EmailSkip::TooMany)));
 
     // Only the second attempt of the first job is recent now, and the
     // reminder, which does not count.
@@ -256,6 +254,78 @@ pub(super) async fn one_address_gets_a_limited_number_of_news<S: Store>(store: S
     }
     let last = news(&b, first.booking, BookingEmail::Rescheduled, day_later);
     let decision = store.prepare_email(last).await;
+    assert_eq!(decision, Ok(skipped(EmailSkip::TooMany)));
+}
+
+/// Booking and cancelling in a loop is no way around the limit.
+pub(super) async fn cancellations_count_and_stop_at_the_limit<S: Store>(store: S) {
+    let b = business(&store, 1).await;
+    let only = EmailPreferences {
+        cancelled: true,
+        ..EmailPreferences::default()
+    };
+    let mut gone = Vec::new();
+    for hour in [15, 16] {
+        let booked = book_as(&store, &b, hour, "ana@mail.example").await;
+        store.cancel(b.fixture.cancel(booked.id)).await.expect("ok");
+        gone.push(booked.booking);
+    }
+    b.choose(&store, only).await;
+    let began = at(15, 0) - DAY * 2;
+    let goodbye = |n: u32, now| EmailRequest {
+        now,
+        ..request(&b, gone[n as usize % 2], BookingEmail::Cancelled)
+    };
+    let mut first = None;
+    for n in 0..NEWS_LIMIT {
+        let request = goodbye(n, began);
+        assert!(sent(&store.prepare_email(request).await), "{n}");
+        first.get_or_insert(request);
+    }
+    for n in 0..2 {
+        let decision = store.prepare_email(goodbye(n, began)).await;
+        assert_eq!(decision, Ok(skipped(EmailSkip::TooMany)));
+    }
+    let retry = EmailRequest {
+        token: fresh().hash(),
+        ..first.expect("one")
+    };
+    assert!(sent(&store.prepare_email(retry).await));
+    let later = goodbye(0, began + NEWS_PERIOD);
+    assert!(sent(&store.prepare_email(later).await));
+}
+
+/// More jobs than the limit may have been let through: at the same moment, or
+/// as here because time passed. None of them is dropped while it waits for the
+/// mail server.
+pub(super) async fn whoever_was_let_through_may_always_try_again<S: Store>(store: S) {
+    let b = business(&store, 1).await;
+    let booked = book_as(&store, &b, 15, "ana@mail.example").await;
+    let began = at(15, 0) - DAY * 2;
+    let later = began + NEWS_PERIOD;
+    let news = |now| EmailRequest {
+        now,
+        ..request(&b, booked.booking, BookingEmail::Rescheduled)
+    };
+    let mut waiting = Vec::new();
+    for now in [began, later] {
+        for n in 0..NEWS_LIMIT {
+            let request = news(now);
+            assert!(sent(&store.prepare_email(request).await), "{n}");
+            waiting.push(request);
+        }
+    }
+    for _ in 0..2 {
+        for (n, request) in waiting.iter().enumerate() {
+            let retry = EmailRequest {
+                now: later + mins(1),
+                token: fresh().hash(),
+                ..*request
+            };
+            assert!(sent(&store.prepare_email(retry).await), "{n}");
+        }
+    }
+    let decision = store.prepare_email(news(later + mins(1))).await;
     assert_eq!(decision, Ok(skipped(EmailSkip::TooMany)));
 }
 
@@ -288,10 +358,8 @@ pub(super) async fn an_email_that_was_turned_off_is_not_sent<S: Store>(store: S)
         let refused = request(off);
         let decision = store.prepare_email(refused).await;
         assert_eq!(decision, Ok(skipped(EmailSkip::TurnedOff)), "{off:?}");
-        if let Some(token) = refused.token {
-            let found = store.find_by_token(refused.tenant, token).await;
-            assert_eq!(found, Ok(None), "{off:?}");
-        }
+        let found = store.find_by_token(refused.tenant, refused.token).await;
+        assert_eq!(found, Ok(None), "{off:?}");
         let others = BookingEmail::ALL.into_iter().filter(|email| *email != off);
         for other in others.filter(|email| *email != BookingEmail::Reminder) {
             let decision = store.prepare_email(request(other)).await;
@@ -332,8 +400,7 @@ pub(super) async fn a_reminder_follows_the_lead_of_the_business<S: Store>(store:
     assert_eq!(decision, Ok(skipped(EmailSkip::TooEarly)));
     let expected = [waiting(&early, at(9, 0) - hours(3))];
     assert_eq!(queue(&store, &b).await, expected);
-    let token = early.token.expect("token");
-    let found = store.find_by_token(early.tenant, token).await;
+    let found = store.find_by_token(early.tenant, early.token).await;
     assert_eq!(found, Ok(None));
 
     // Longer: it comes later than the business wants, and is sent.
@@ -437,7 +504,7 @@ pub(super) async fn a_reminder_that_was_begun_is_finished<S: Store>(store: S) {
     b.choose(&store, all_emails(2)).await;
     let retry = EmailRequest {
         now: first.now + mins(1),
-        token: Some(fresh().hash()),
+        token: fresh().hash(),
         ..first
     };
     assert!(sent(&store.prepare_email(retry).await));

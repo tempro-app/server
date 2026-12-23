@@ -88,6 +88,28 @@ test('the booking and the details are remembered until they are forgotten', asyn
   await expect(upcoming).toBeHidden();
 });
 
+test('an address that is cleared is not remembered', async ({ page }) => {
+  const remembered = () =>
+    page.evaluate(() => {
+      const memory = JSON.parse(localStorage.getItem('tempro:demo') ?? '{}') as {
+        customer?: { email: string };
+      };
+      return memory.customer?.email;
+    });
+  await reachDetails(page);
+  await fillDetails(page);
+  await page.locator('#email').fill('ana@mail.example');
+  await confirm(page);
+  await expect(page.locator('#title-done')).toBeFocused();
+  expect(await remembered()).toBe('ana@mail.example');
+  await reachDetails(page, 'Luis');
+  await expect(page.locator('#email')).toHaveValue('ana@mail.example');
+  await page.locator('#email').fill('');
+  await confirm(page);
+  await expect(page.locator('#title-done')).toBeFocused();
+  expect(await remembered()).toBe('');
+});
+
 test('a time somebody else took is replaced without typing again', async ({ page, browser }) => {
   const start = await reachDetails(page);
   const phone = await fillDetails(page);
