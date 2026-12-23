@@ -194,12 +194,20 @@ and `TEMPRO_*` environment variables (nested keys use `__`, e.g.
 | `TEMPRO_MIGRATION_DATABASE_URL` | `TEMPRO_DATABASE_URL` | PostgreSQL only: the schema owner, used to apply migrations. |
 | `TEMPRO_MIGRATE_ON_START` | `true` | Apply pending migrations when `serve` starts. Set `false` where `tempro migrate` runs as a separate step (Kubernetes Job). |
 | `TEMPRO_SEED_DEMO` | `false` | Insert the demo business on start (idempotent). Development and evaluation only. |
+| `TEMPRO_PUBLIC_URL` | none | The address visitors open the server at, such as `https://book.example`: `http` or `https`, a host and an optional port, without a path. Needed for the [QR code](#qr-code). |
 | `TEMPRO_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` is believed: IP addresses or CIDR ranges, separated by commas. See [Behind a proxy](#behind-a-proxy). |
 | `TEMPRO_RATE_LIMIT__READ_BURST`, `TEMPRO_RATE_LIMIT__READ_PER_MINUTE` | `60`, `120` | `GET` requests under `/v1/businesses/` and `/b/` one client may make at once, and regains per minute. |
 | `TEMPRO_RATE_LIMIT__WRITE_BURST`, `TEMPRO_RATE_LIMIT__WRITE_PER_MINUTE` | `10`, `10` | The same for bookings, cancellations and changes. |
 | `TEMPRO_TURNSTILE__SECRET_KEY` | none | Secret key of a Cloudflare Turnstile widget. Unset: bookings are not verified. Set it together with the site key. A blank variable counts as unset, so it does not turn off a key set in the file. |
 | `TEMPRO_TURNSTILE__SITE_KEY` | none | Public site key of the same widget, for the booking page. The server does not start with only one of the two keys. |
 | `TEMPRO_TURNSTILE__HOSTNAMES` | any | Sites whose tokens are accepted, separated by commas: bare host names such as `book.example`, without scheme, port, path or wildcard. |
+
+### QR code
+
+`/b/{slug}/qr.svg` is a QR code that opens the booking page of the business,
+ready to print at any size. It needs `TEMPRO_PUBLIC_URL`; without it the answer
+is `404`. **Set the final domain before printing**: a printed code keeps the
+address it was made with. The address is never taken from the request.
 
 ### Protection against abuse
 

@@ -27,6 +27,7 @@ use self::dto::{
 use self::extract::{Body, ClientAddress, IdempotencyHeader, Params, SlugPath, TokenHeader};
 use crate::error::ApiError;
 use crate::protection::{Protection, limit};
+use crate::public_url::PublicUrl;
 
 /// The largest accepted request body.
 const MAX_BODY_BYTES: usize = 16 * 1024;
@@ -50,6 +51,7 @@ pub struct BusinessApi<S> {
     clock: Arc<dyn Clock>,
     entropy: Arc<dyn Entropy>,
     protection: Protection,
+    public_url: Option<PublicUrl>,
 }
 
 impl<S> BusinessApi<S> {
@@ -65,7 +67,16 @@ impl<S> BusinessApi<S> {
             clock,
             entropy,
             protection,
+            public_url: None,
         }
+    }
+
+    /// Tells the API the address visitors open it at. Without it there are no
+    /// QR codes.
+    #[must_use]
+    pub fn with_public_url(mut self, url: PublicUrl) -> Self {
+        self.public_url = Some(url);
+        self
     }
 
     pub(crate) const fn store(&self) -> &S {
@@ -74,6 +85,10 @@ impl<S> BusinessApi<S> {
 
     pub(crate) const fn protection(&self) -> &Protection {
         &self.protection
+    }
+
+    pub(crate) const fn public_url(&self) -> Option<&PublicUrl> {
+        self.public_url.as_ref()
     }
 }
 

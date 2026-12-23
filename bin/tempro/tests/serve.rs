@@ -88,6 +88,18 @@ impl Server {
         token: Option<&str>,
         body: Option<&Value>,
     ) -> Option<(u16, Value)> {
+        let (status, body) = self.try_send_raw(method, path, headers, token, body)?;
+        Some((status, serde_json::from_str(&body).ok()?))
+    }
+
+    fn try_send_raw(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &str,
+        token: Option<&str>,
+        body: Option<&Value>,
+    ) -> Option<(u16, String)> {
         let mut stream = TcpStream::connect(self.address).ok()?;
         let token = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
         let body = body.map(Value::to_string).unwrap_or_default();
@@ -102,7 +114,7 @@ impl Server {
         stream.read_to_string(&mut response).ok()?;
         let status = response.split(' ').nth(1)?.parse().ok()?;
         let (_, body) = response.split_once("\r\n\r\n")?;
-        Some((status, serde_json::from_str(body).ok()?))
+        Some((status, body.to_owned()))
     }
 
     #[track_caller]
@@ -233,5 +245,26 @@ fn clients_behind_a_trusted_proxy_have_a_limit_each() {
         assert_eq!(write_as(&server, client), 401);
         assert_eq!(write_as(&server, &format!("198.51.100.9, {client}")), 401);
         assert_eq!(write_as(&server, &format!("198.51.100.8, {client}")), 429);
+    }
+}
+
+#[test]
+fn a_qr_code_needs_the_public_address() {
+    for (public_url, expected, shown) in [
+        (
+            "https://book.example/",
+            200,
+            "<title>https://book.example/b/demo?src=qr</title>",
+        ),
+        ("", 404, "Page not found"),
+    ] {
+        let server = Server::start(&[
+            ("TEMPRO_DATABASE_URL", "sqlite://data/tempro.db?mode=rwc"),
+            ("TEMPRO_PUBLIC_URL", public_url),
+        ]);
+        let reply = server.try_send_raw("GET", "/b/demo/qr.svg", "", None, None);
+        let (status, body) = reply.expect("a response");
+        assert_eq!(status, expected, "{body}");
+        assert!(body.contains(shown), "{body}");
     }
 }

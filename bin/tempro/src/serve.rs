@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use axum::Router;
-use tempro_api::{AppState, BusinessApi, BusinessStore, Protection, Readiness, Role, RoleSet};
+use tempro_api::{
+    AppState, BusinessApi, BusinessStore, Protection, PublicUrl, Readiness, Role, RoleSet,
+};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle};
@@ -32,12 +34,13 @@ pub(crate) async fn run(
     roles: RoleSet,
     db: &Database,
     protection: Protection,
+    public_url: Option<PublicUrl>,
 ) -> anyhow::Result<()> {
     let state = AppState::new(env!("CARGO_PKG_VERSION"), roles);
     let readiness = state.readiness();
     let app = match db {
-        Database::Sqlite(store) => app(state, store.clone(), protection),
-        Database::Postgres(store) => app(state, store.clone(), protection),
+        Database::Sqlite(store) => app(state, store.clone(), protection, public_url),
+        Database::Postgres(store) => app(state, store.clone(), protection, public_url),
     };
 
     for role in roles.iter().filter(|r| *r != Role::Api) {
@@ -62,9 +65,17 @@ pub(crate) async fn run(
     Ok(())
 }
 
-fn app<S: BusinessStore>(state: AppState, store: S, protection: Protection) -> Router {
+fn app<S: BusinessStore>(
+    state: AppState,
+    store: S,
+    protection: Protection,
+    public_url: Option<PublicUrl>,
+) -> Router {
     let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
-    let api = BusinessApi::new(store, clock, entropy, protection);
+    let mut api = BusinessApi::new(store, clock, entropy, protection);
+    if let Some(url) = public_url {
+        api = api.with_public_url(url);
+    }
     tempro_api::router_with_business(state, api)
 }
 

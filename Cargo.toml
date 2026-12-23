@@ -66,6 +66,9 @@ minijinja = { version = "=3.1.0", default-features = false, features = [
   "std_collections",
 ] }
 proptest = "1.12.0"
+qrcodegen = "1.8.0"
+# Tests only: reads the QR codes we draw.
+rqrr = { version = "0.11.0", default-features = false }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
