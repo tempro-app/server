@@ -47,7 +47,10 @@ async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
     let env = require_pg!();
     let tables = sqlx::query(
         "SELECT c.relname::text, c.relrowsecurity, c.relforcerowsecurity, \
-                count(p.*) = 1 AND bool_and(p.qual IS NOT NULL AND p.with_check IS NOT NULL) \
+                count(p.*) FILTER (WHERE p.policyname = 'tenant_isolation' AND p.cmd = 'ALL' \
+                    AND p.qual IS NOT NULL AND p.with_check IS NOT NULL) = 1, \
+                array_agg(p.policyname::text ORDER BY p.policyname) \
+                    FILTER (WHERE p.policyname <> 'tenant_isolation') \
          FROM pg_class c \
          LEFT JOIN pg_policies p ON p.tablename = c.relname AND p.schemaname = 'public' \
          WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' \
@@ -66,8 +69,19 @@ async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
         assert!(row.get::<bool, _>(2), "{table}: FORCE ROW LEVEL SECURITY");
         assert!(
             row.get::<Option<bool>, _>(3).unwrap_or_default(),
-            "{table}: one policy with USING and WITH CHECK"
+            "{table}: the tenant policy with USING and WITH CHECK"
         );
+        let others: Option<Vec<String>> = row.get(4);
+        let expected: &[&str] = if table == "jobs" {
+            &[
+                "job_worker_delete",
+                "job_worker_select",
+                "job_worker_update",
+            ]
+        } else {
+            &[]
+        };
+        assert_eq!(others.unwrap_or_default(), expected, "{table}: policies");
         scoped.push(table);
     }
     assert_eq!(
@@ -78,6 +92,7 @@ async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
             "business_hours",
             "business_settings",
             "idempotency_keys",
+            "jobs",
             "services",
             "staff",
             "staff_services",
@@ -99,6 +114,8 @@ async fn the_application_role_has_minimal_grants() {
         ("business_hours", "DELETE,INSERT,SELECT"),
         ("staff_shifts", "DELETE,INSERT,SELECT"),
         ("staff_services", "DELETE,INSERT,SELECT"),
+        // Plus UPDATE of some columns: see the tests of the jobs.
+        ("jobs", "DELETE,INSERT,SELECT"),
     ] {
         let granted: String = sqlx::query_scalar(
             "SELECT string_agg(privilege_type::text, ',' ORDER BY privilege_type::text) \

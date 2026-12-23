@@ -8,6 +8,7 @@ use tempro_core::{
     Rejection, RescheduleRequest, ServiceTiming, StaffConfig, StorageError,
 };
 
+use super::jobs::insert_jobs;
 use super::{
     Engine, Gate, Step, appointment_of, conclude, corrupt, gate, loaded_from, remember, replayed,
     row_of, version_of, view_of,
@@ -143,6 +144,7 @@ impl<B: Backend> Engine<B> {
                         let row = booking_row(request.booking, record);
                         session.insert_booking(&row).await?;
                     }
+                    insert_jobs(session, &request.jobs).await?;
                     remember(session, claim.as_ref(), &view).await?;
                     return Ok(Step::Commit(CommandOutcome {
                         appointment: view,
@@ -313,6 +315,7 @@ impl<B: Backend> Engine<B> {
             appointment: moved,
             ..view_of(&stored)?
         };
+        insert_jobs(session, &request.jobs).await?;
         remember(session, claim.as_ref(), &view).await?;
         Ok(Step::Commit(CommandOutcome {
             appointment: view,
@@ -358,6 +361,7 @@ impl<B: Backend> Engine<B> {
             check_notice(request.customer_policy, request.now, &appointment_of(&row)?)?;
             session.cancel_entry(id, Kind::Appointment).await?;
             row.status = EntryStatus::Cancelled;
+            insert_jobs(session, &request.jobs).await?;
         }
         let view = view_of(&row)?;
         remember(session, claim.as_ref(), &view).await?;

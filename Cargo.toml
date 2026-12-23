@@ -109,4 +109,5 @@ module_name_repetitions = "allow"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
-panic = "abort"
+# A panic costs one request or one job, not the process.
+panic = "unwind"

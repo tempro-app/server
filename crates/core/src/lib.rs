@@ -22,6 +22,7 @@ pub mod booking;
 pub mod business;
 pub mod customer;
 pub mod ids;
+pub mod job;
 pub mod manage_token;
 pub mod ports;
 pub mod schedule;
@@ -47,16 +48,20 @@ pub use business::{
 };
 pub use customer::{Customer, CustomerError, CustomerName, EmailAddress, PhoneNumber};
 pub use ids::{
-    AppointmentId, BlockId, BookingId, IdempotencyKey, ServiceId, StaffId, TenantId, UserId,
+    AppointmentId, BlockId, BookingId, IdempotencyKey, JobId, ServiceId, StaffId, TenantId, UserId,
+};
+pub use job::{
+    ClaimedJob, JobClaim, JobError, JobErrorCode, JobKind, JobPayload, MAX_JOB_NAME_LEN, NewJob,
+    RetryPolicy, RetryPolicyError, StoredPayload,
 };
 pub use manage_token::{MANAGE_TOKEN_GRACE, ManageToken, ManageTokenHash, manage_token_expiry};
 pub use ports::{
     AgendaReader, AppointmentView, BlockOutcome, BlockRequest, BlockStore, BookRequest,
     BookingDirectory, BookingStore, BusinessConfigStore, BusinessDirectory, Caller, CancelRequest,
-    CommandOutcome, ConflictingAppointment, EntryStatus, HumanVerifier, IDEMPOTENCY_TTL,
-    IdempotencyRequest, LoadedAgenda, Operation, PayloadHash, RescheduleRequest, StaffConfig,
-    StaffRegistry, StorageError, StorageHealth, Verification, VerificationError,
-    VerificationFuture, VerificationToken,
+    ClaimRequest, ClaimedJobs, CommandOutcome, ConflictingAppointment, EntryStatus, HumanVerifier,
+    IDEMPOTENCY_TTL, IdempotencyRequest, JobQueue, LoadedAgenda, Operation, PayloadHash,
+    RescheduleRequest, Settlement, StaffConfig, StaffRegistry, StorageError, StorageHealth,
+    Verification, VerificationError, VerificationFuture, VerificationToken,
 };
 pub use schedule::{DailyInterval, ScheduleError, WeeklySchedule};
 pub use system::{Clock, Entropy, EntropyError};

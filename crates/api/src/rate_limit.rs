@@ -4,7 +4,7 @@
 use std::hash::{BuildHasher as _, RandomState};
 use std::net::IpAddr;
 use std::num::NonZeroU32;
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
 use std::time::Duration;
 
 use governor::clock::{Clock, MonotonicClock, Reference as _};
@@ -114,9 +114,12 @@ impl<C: Clock + Clone> Limiter<C> {
 
     /// Forgets the clients with a full allowance: a new counter says the same.
     fn sweep(&self) {
-        // Whoever holds the lock is sweeping already.
-        let Ok(mut swept) = self.swept.try_lock() else {
-            return;
+        let mut swept = match self.swept.try_lock() {
+            Ok(swept) => swept,
+            // A sweep panicked: without another one the memory would fill up.
+            Err(TryLockError::Poisoned(swept)) => swept.into_inner(),
+            // Whoever holds the lock is sweeping already.
+            Err(TryLockError::WouldBlock) => return,
         };
         let now = self.clock.now();
         let elapsed: Duration = now.duration_since(*swept).into();
@@ -225,6 +228,20 @@ mod tests {
         limiter.clock.advance(Duration::from_millis(2_100));
         assert_eq!(limiter.admit(Some(client(3))), Ok(()));
         assert_eq!(limiter.counters.len(), 1);
+    }
+
+    #[test]
+    fn a_panic_during_a_sweep_does_not_end_the_sweeps() {
+        let limiter = limiter(1, 60, 100);
+        assert_eq!(limiter.admit(Some(client(1))), Ok(()));
+        let sweep = std::panic::AssertUnwindSafe(|| {
+            let _swept = limiter.swept.lock();
+            panic!("expected by this test");
+        });
+        std::panic::catch_unwind(sweep).expect_err("panics");
+        limiter.clock.advance(Duration::from_mins(1));
+        assert_eq!(limiter.admit(Some(client(2))), Ok(()));
+        assert_eq!(limiter.counters.len(), 1, "swept");
     }
 
     #[test]

@@ -338,6 +338,7 @@ impl<S: BusinessStore> BusinessApi<S> {
                 candidates,
                 record: Some(record.clone()),
                 idempotency,
+                jobs: Vec::new(),
             };
             match self.store.book(request).await {
                 Ok(outcome) if outcome.replayed => {
@@ -438,6 +439,7 @@ impl<S: BusinessStore> BusinessApi<S> {
                 now: managed.now,
                 customer_policy: Some(business.settings.customer_policy),
                 idempotency: managed.idempotency(key, cancel_payload_hash()),
+                jobs: Vec::new(),
             })
             .await?;
         Ok(managed.with(outcome.appointment))
@@ -514,6 +516,7 @@ impl<S: BusinessStore> BusinessApi<S> {
                 start,
                 customer_policy: Some(business.settings.customer_policy),
                 idempotency,
+                jobs: Vec::new(),
             };
             match self.store.reschedule(request).await {
                 Ok(outcome) => return Ok(outcome.appointment),

@@ -18,7 +18,7 @@ use axum::Router;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::middleware::{Next, from_fn_with_state, map_response_with_state};
+use axum::middleware::{Next, from_fn, from_fn_with_state, map_response_with_state};
 use axum::response::{Html, IntoResponse as _, Response};
 use axum::routing::get;
 use tempro_core::Business;
@@ -28,6 +28,7 @@ use self::text::Language;
 use self::view::{BookPage, ErrorPage, ManagePage, Shop};
 use crate::business::{BusinessApi, BusinessStore};
 use crate::error::ApiError;
+use crate::panics::contained;
 use crate::protection::Protection;
 
 type Slug = Result<Path<String>, PathRejection>;
@@ -43,7 +44,8 @@ pub(crate) fn routes<S: BusinessStore>(api: BusinessApi<S>) -> Router {
         .method_not_allowed_fallback(wrong_method)
         .with_state(api)
         // They read the database like the API does.
-        .layer(from_fn_with_state(protection, limit));
+        .layer(from_fn_with_state(protection, limit))
+        .layer(from_fn(contain));
     Router::new()
         .nest("/b", pages)
         .route("/assets/{file}", get(assets::serve))
@@ -135,6 +137,14 @@ async fn limit(State(protection): State<Protection>, request: Request, next: Nex
     }
 }
 
+/// Middleware: [`crate::panics::contained`] with a page for an answer.
+async fn contain(request: Request, next: Next) -> Response {
+    let headers = request.headers().clone();
+    contained(request, next)
+        .await
+        .unwrap_or_else(|error| error_page(error.status(), &headers))
+}
+
 fn page(template: &impl Template) -> Response {
     let mut response = match template.render() {
         Ok(html) => Html(html).into_response(),
@@ -158,4 +168,32 @@ fn error_page(status: StatusCode, headers: &HeaderMap) -> Response {
         .headers_mut()
         .insert(header::VARY, HeaderValue::from_static("accept-language"));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_panic_is_a_page_and_reveals_nothing() {
+        #[allow(clippy::panic)]
+        async fn broken() -> StatusCode {
+            panic!("secret")
+        }
+        let router: Router = Router::new()
+            .route("/", get(broken))
+            .layer(from_fn(contain));
+        let request = Request::get("/").header("accept-language", "es");
+        let request = request.body(Body::empty()).expect("request");
+        let response = router.oneshot(request).await.expect("infallible");
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = response.into_body().collect().await.expect("body");
+        let body = String::from_utf8(body.to_bytes().to_vec()).expect("UTF-8");
+        assert!(body.contains("Algo ha fallado"), "{body}");
+        assert!(!body.contains("secret"), "{body}");
+    }
 }

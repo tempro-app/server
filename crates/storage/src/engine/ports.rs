@@ -160,6 +160,48 @@ macro_rules! impl_ports {
             }
         }
 
+        impl tempro_core::JobQueue for $store {
+            async fn enqueue(
+                &self,
+                tenant: tempro_core::TenantId,
+                jobs: Vec<tempro_core::NewJob>,
+            ) -> Result<(), tempro_core::StorageError> {
+                self.engine.enqueue(tenant, &jobs).await
+            }
+
+            async fn claim(
+                &self,
+                request: tempro_core::ClaimRequest,
+            ) -> Result<tempro_core::ClaimedJobs, tempro_core::StorageError> {
+                self.engine.claim(&request).await
+            }
+
+            async fn complete(
+                &self,
+                claim: tempro_core::JobClaim,
+            ) -> Result<tempro_core::Settlement, tempro_core::StorageError> {
+                self.engine.complete(claim).await
+            }
+
+            async fn retry(
+                &self,
+                claim: tempro_core::JobClaim,
+                run_at: jiff::Timestamp,
+                error: tempro_core::JobErrorCode,
+            ) -> Result<tempro_core::Settlement, tempro_core::StorageError> {
+                self.engine.retry(claim, run_at, error).await
+            }
+
+            async fn fail(
+                &self,
+                claim: tempro_core::JobClaim,
+                now: jiff::Timestamp,
+                error: tempro_core::JobErrorCode,
+            ) -> Result<tempro_core::Settlement, tempro_core::StorageError> {
+                self.engine.fail(claim, now, error).await
+            }
+        }
+
         impl tempro_core::StorageHealth for $store {
             async fn ping(&self) -> Result<(), tempro_core::StorageError> {
                 self.engine.ping().await

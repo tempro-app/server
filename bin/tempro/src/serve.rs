@@ -4,7 +4,8 @@
 //! listener keeps serving for the configured drain delay (so load balancers
 //! stop routing new requests), then it closes and in-flight requests get at
 //! most the configured timeout to finish. A second signal at any point of
-//! the drain exits immediately, and a server failure ends it at once.
+//! the drain exits immediately, and a server failure ends it at once. The
+//! `worker` role follows the same signals (see [`crate::worker`]).
 
 use std::io;
 use std::net::SocketAddr;
@@ -16,6 +17,7 @@ use axum::Router;
 use tempro_api::{
     AppState, BusinessApi, BusinessStore, Protection, PublicUrl, Readiness, Role, RoleSet,
 };
+use tempro_core::JobQueue;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle};
@@ -23,9 +25,10 @@ use tokio::task::{JoinError, JoinHandle};
 use crate::config::{Config, ShutdownConfig};
 use crate::database::Database;
 use crate::system::{SystemClock, SystemEntropy};
+use crate::worker;
 
 /// Starts the HTTP server over the open database: probes in every role, the
-/// public booking API in the `api` role.
+/// public booking API in the `api` role, the job queue in the `worker` role.
 ///
 /// # Errors
 /// Returns an error if the listener cannot be bound or the server fails.
@@ -36,14 +39,34 @@ pub(crate) async fn run(
     protection: Protection,
     public_url: Option<PublicUrl>,
 ) -> anyhow::Result<()> {
+    match db {
+        Database::Sqlite(store) => {
+            run_over(config, roles, store.clone(), protection, public_url).await
+        }
+        Database::Postgres(store) => {
+            run_over(config, roles, store.clone(), protection, public_url).await
+        }
+    }
+}
+
+async fn run_over<S: BusinessStore + JobQueue>(
+    config: Config,
+    roles: RoleSet,
+    store: S,
+    protection: Protection,
+    public_url: Option<PublicUrl>,
+) -> anyhow::Result<()> {
     let state = AppState::new(env!("CARGO_PKG_VERSION"), roles);
     let readiness = state.readiness();
-    let app = match db {
-        Database::Sqlite(store) => app(state, store.clone(), protection, public_url),
-        Database::Postgres(store) => app(state, store.clone(), protection, public_url),
-    };
+    let settings = ShutdownSettings::from(&config.shutdown);
+    let worker = roles
+        .contains(Role::Worker)
+        .then(|| worker::build(store.clone(), settings))
+        .transpose()?;
+    let app = app(state, store, protection, public_url);
 
-    for role in roles.iter().filter(|r| *r != Role::Api) {
+    let implemented = [Role::Api, Role::Worker];
+    for role in roles.iter().filter(|r| !implemented.contains(r)) {
         tracing::warn!(%role, "role selected but not implemented yet");
     }
 
@@ -52,14 +75,20 @@ pub(crate) async fn run(
         .with_context(|| format!("binding {}", config.listen))?;
     tracing::info!(listen = %config.listen, %roles, "tempro started");
 
-    serve_until(
-        listener,
-        app,
-        readiness,
-        ShutdownSettings::from(&config.shutdown),
-        shutdown_signals(),
-    )
-    .await?;
+    let signals = shutdown_signals();
+    if let Some(worker) = worker {
+        let (to_server, server_signals) = mpsc::unbounded_channel();
+        let server = serve_until(listener, app, readiness, settings, server_signals);
+        worker::run_beside(server, to_server, signals, |stop| {
+            worker.run(async move {
+                // The sender only disappears together with the server.
+                let _ = stop.await;
+            })
+        })
+        .await?;
+    } else {
+        serve_until(listener, app, readiness, settings, signals).await?;
+    }
 
     tracing::info!("tempro stopped");
     Ok(())
@@ -204,7 +233,7 @@ fn server_outcome(result: Result<io::Result<()>, JoinError>) -> anyhow::Result<(
 
 /// Waits for the next signal on `signals`; never completes once the channel
 /// is closed (no source left), so a closed channel cannot trigger shutdown.
-async fn next_signal(signals: &mut mpsc::UnboundedReceiver<()>) {
+pub(crate) async fn next_signal(signals: &mut mpsc::UnboundedReceiver<()>) {
     if signals.recv().await.is_none() {
         std::future::pending::<()>().await;
     }

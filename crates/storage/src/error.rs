@@ -7,7 +7,7 @@ use sqlx::sqlite::SqliteError;
 use tempro_core::StorageError;
 
 /// How long a command waits for a free connection.
-pub(crate) const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// SQLSTATE of an exclusion constraint violation: the PostgreSQL overlap
 /// guard fired.

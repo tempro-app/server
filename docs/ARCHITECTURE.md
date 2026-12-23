@@ -8,10 +8,11 @@ Short overview of the server.
 > PostgreSQL (see [Persistence implementation notes](#persistence-implementation-notes));
 > `tempro-api` serves the [public booking API](#public-booking-api) and the
 > [booking page](#booking-page) over them;
-> `tempro-turnstile` verifies new bookings with Cloudflare.
-> The panel API, sign-in, the `Notifier` port, realtime, jobs and the `hub`,
-> `hub-client`, `identity`, `jobs` and `notify` crates are not implemented
-> yet. See the crate status table in the [README](../README.md).
+> `tempro-turnstile` verifies new bookings with Cloudflare;
+> `tempro-jobs` runs the [job queue](#job-queue), for which no kind of job
+> exists yet.
+> The panel API, sign-in, the `Notifier` port, realtime and the `hub`,
+> `hub-client`, `identity` and `notify` crates are not implemented yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
 
@@ -50,7 +51,7 @@ replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
 - `tempro-core` has **no** IO, async runtime, HTTP or database dependency.
   It defines value objects (`TimeRange`, `WeeklySchedule`, ...), domain
   services (availability) and **ports** (traits) such as `BookingStore`,
-  `HumanVerifier`, `Notifier`, `Clock`.
+  `JobQueue`, `HumanVerifier`, `Notifier`, `Clock`.
 - Adapters implement ports and depend on core, never the other way around.
 - All time logic uses `jiff`: civil times in the business time zone are
   converted to absolute instants with explicit DST handling.
@@ -171,6 +172,10 @@ Row-level security scopes every row by `tenant_id`, and only holds when:
 - the tenant is set per transaction with `SET LOCAL app.tenant_id` (or
   `set_config('app.tenant_id', ..., true)`), never per session, so a pooled
   connection cannot carry another tenant's context.
+
+The one exception is the job worker, which serves every tenant: its
+transactions set `app.job_worker` instead of a tenant, and only `jobs` has
+policies for it (see [Job queue](#job-queue)).
 
 SQLSTATE `23P01` (exclusion violation) maps to the domain error "slot
 taken".
@@ -367,6 +372,95 @@ later.
 inline, no framing. `challenges.cloudflare.com` is allowed for scripts and
 frames only with the Turnstile keys. Pages are `no-store`; those that manage a
 booking are also `noindex`.
+
+## Job queue
+
+Work that must happen after a command, such as an email, is a row of `jobs`
+written in the transaction of that command. It exists if and only if the
+command does, and a restart does not lose it. The `worker` role runs it. There
+is no other service to operate, on SQLite or on PostgreSQL.
+
+**Status.** The queue and the worker are complete, but no kind of job has a
+handler and the API stores none. Without handlers the worker logs it once and
+never reads the database.
+
+**Pieces.** `tempro-core` has the values (`NewJob`, `JobKind`, `JobPayload`),
+the retry policy (a pure function) and the port `JobQueue`; `tempro-storage`
+implements it; `tempro-jobs` has the worker, over the port only.
+`BookRequest`, `RescheduleRequest` and `CancelRequest` carry the `jobs` to
+store. A command that fails or replays stores none, nor does cancelling an
+appointment that was already cancelled.
+
+**Payloads** hold identifiers only, never a name, a phone, an email or a
+token. `JobPayload::of_ids` is the only way to make a new one; what is read
+back is another type, `StoredPayload`, which a new job does not accept. `Debug`
+redacts both and logs never show them. Handlers read the current rows. Error
+codes are constants of the source, so `last_error` has no personal data either.
+
+**Life of a job**
+
+| Step | Effect on the row |
+|---|---|
+| Claim | Due (`run_at`), not failed, not held: `attempts + 1` and `locked_until`, ordered by `run_at` and `id`, committed before the handler runs |
+| Done | Deleted |
+| Failed, attempts left | `run_at` moves (exponential backoff with a cap and jitter), the lease is freed |
+| Failed for good, or last attempt | `failed_at` and `last_error`; the row stays |
+| No answer | Claimed again when the lease ends; if that was the last attempt, marked as failed with `lease_expired` |
+
+**Guarantees**
+
+- *At least once.* A handler may run again after it did its work, if the
+  process stops or the database is lost before the row is deleted. After its
+  last attempt it is marked as failed instead, even if the work was done.
+  Handlers pass the job id, the same in every attempt, as the idempotency key.
+- *One holder.* The result of an attempt is accepted only with its id and its
+  attempt number. A worker that lost its lease is told so and changes nothing.
+- *No endless loop.* An attempt counts when it is claimed, so a job that kills
+  the process is given up after its last attempt. A claim whose answer is lost
+  uses an attempt too, although nothing ran.
+- *Blue/green.* A worker claims only the kinds it has handlers for, so the old
+  version never takes, or fails, a kind that only the new one knows.
+
+**The worker** claims only as many jobs as it can start. Each handler has a
+time limit; it is stopped when it takes longer. A handler that panics fails
+that attempt only. Errors of the storage are logged and waited out. Every call
+to the queue has 25 seconds, more than SQLite may wait for a connection (5) and
+the write lock (15). If the result of a job cannot be stored, the worker insists
+until the lease ends, so the lease must outlast the time limit by two calls and
+the pause between them (55 seconds), checked when the settings are built. A
+call without an answer may have worked: the next one then changes nothing.
+Defaults: a poll every 2 seconds, 4 jobs at a time, 1 minute per attempt, leases
+of 2 minutes. Retries wait 30 seconds, then twice as long each time up to 1
+hour, minus a random part of up to half: the first comes after 15 to 30 seconds.
+
+**Shutdown.** The first signal stops claiming at once; running jobs may go on
+for the drain delay plus the timeout of the server, and are then dropped. A
+second signal drops them immediately. When their lease ends they run again, or
+are marked as failed if that was their last attempt.
+
+**PostgreSQL.** `FOR UPDATE SKIP LOCKED`. The worker serves every tenant, so
+besides the tenant policy `jobs` has policies to select, update and delete
+that apply while `app.job_worker` is `on`, set with `set_config(..., true)`
+by the operations of the worker only. It opens no other table and cannot
+insert. With neither setting no row is visible. The application role can
+update the columns of the progress, not the kind, the payload or the tenant.
+
+**SQLite.** `BEGIN IMMEDIATE`, after a read that finds something due: an idle
+worker never takes the write lock.
+
+**Limits**
+
+- Panics are contained because the binary is built with `panic = "unwind"`;
+  it does not compile otherwise. A stack overflow or a lack of memory still
+  ends the whole process, API included when it shares it.
+- The message of a panic goes to the standard error output as plain text, not
+  through the logs. It must not hold personal data.
+- A job whose process died waits for its lease (2 minutes), and jobs dropped
+  at a shutdown too.
+- Leases compare the clocks of the workers; keep them synchronized.
+- There is no order between jobs, no priority and no notification: a job
+  waits up to one poll interval.
+- Failed jobs are never deleted, and are only visible in the logs and with SQL.
 
 ## Persistence decisions
 

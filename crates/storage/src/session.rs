@@ -11,6 +11,7 @@ use tempro_core::{EntryStatus, StorageError};
 use uuid::Uuid;
 
 use crate::business_session::BusinessSession;
+use crate::job_session::JobSession;
 
 /// The kind of an agenda entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,7 +187,7 @@ pub(crate) trait Session: Send + Sized {
 
 /// Opens sessions.
 pub(crate) trait Backend: Send + Sync {
-    type Session: BusinessSession;
+    type Session: BusinessSession + JobSession;
 
     /// Starts a transaction for `tenant`. `write` selects `BEGIN IMMEDIATE`
     /// on SQLite.

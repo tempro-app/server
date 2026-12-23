@@ -12,6 +12,7 @@ mod error;
 mod health;
 mod meta;
 mod pages;
+mod panics;
 mod protection;
 mod public_url;
 mod rate_limit;
@@ -20,6 +21,7 @@ mod site_headers;
 mod state;
 
 use axum::Router;
+use axum::middleware::from_fn;
 use axum::routing::get;
 
 pub use business::{BusinessApi, BusinessStore};
@@ -33,9 +35,7 @@ pub use state::{AppState, Readiness};
 
 /// Builds the HTTP router with the endpoints every role serves.
 pub fn router(state: AppState) -> Router {
-    common(state)
-        .fallback(async || error::ApiError::NOT_FOUND)
-        .method_not_allowed_fallback(async || error::ApiError::METHOD_NOT_ALLOWED)
+    finish(common(state))
 }
 
 /// Like [`router`], plus the public booking endpoints and pages when the
@@ -48,9 +48,15 @@ pub fn router_with_business<S: BusinessStore>(state: AppState, api: BusinessApi<
             .merge(pages::routes(api.clone()))
             .merge(business::routes(api));
     }
+    finish(router)
+}
+
+/// What no route answers, and a panic of any of them.
+fn finish(router: Router) -> Router {
     router
         .fallback(async || error::ApiError::NOT_FOUND)
         .method_not_allowed_fallback(async || error::ApiError::METHOD_NOT_ALLOWED)
+        .layer(from_fn(panics::contain))
 }
 
 fn common(state: AppState) -> Router {

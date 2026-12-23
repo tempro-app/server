@@ -55,6 +55,25 @@ where
     assert_eq!(body["status"], "not_ready");
 }
 
+pub(super) async fn a_panic_is_an_answer_and_reveals_nothing<S>(store: S)
+where
+    S: Store + BusinessStore,
+{
+    let api = Api::new(store, 1).await;
+    let (_, token) = api.booked(PHONE, "2030-03-04T09:00:00Z").await;
+    let booking = api.booking(PHONE, "2030-03-04T10:00:00Z");
+    api.clock.break_down();
+    for _ in 0..2 {
+        let read = api.view(&token).await;
+        assert_eq!(read.code(), (500, "internal_error"));
+        // Nobody knows how far a change got.
+        let write = api.book(&booking).await;
+        assert_eq!(write.code(), (500, "outcome_unknown"));
+        assert!(!write.body.to_string().contains("clock"), "{}", write.body);
+    }
+    api.get("").await.ok(200);
+}
+
 pub(super) async fn a_busy_pool_is_not_an_outage<S>(store: S)
 where
     S: Store + BusinessStore + Closable,

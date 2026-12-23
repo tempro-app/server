@@ -14,7 +14,7 @@ use crate::error::{backend, db};
 use crate::session::{EntryRow, KeyClaim, StoredKey};
 
 /// A write whose foreign keys must exist.
-fn known(result: Result<SqliteQueryResult, sqlx::Error>) -> Result<(), StorageError> {
+pub(super) fn known(result: Result<SqliteQueryResult, sqlx::Error>) -> Result<(), StorageError> {
     match result {
         Ok(_) => Ok(()),
         Err(e)

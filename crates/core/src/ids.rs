@@ -45,6 +45,8 @@ id_types! {
     ServiceId;
     /// A client-generated `Idempotency-Key`.
     IdempotencyKey;
+    /// A background job.
+    JobId;
 }
 
 #[cfg(test)]
@@ -62,6 +64,7 @@ mod tests {
         assert_eq!(UserId::new(uuid).as_uuid(), uuid);
         assert_eq!(ServiceId::new(uuid).as_uuid(), uuid);
         assert_eq!(IdempotencyKey::new(uuid).as_uuid(), uuid);
+        assert_eq!(JobId::new(uuid).as_uuid(), uuid);
     }
 
     #[test]

@@ -32,6 +32,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 - QR code of the booking page at `/b/{slug}/qr.svg`, to print. It needs the
   new setting `TEMPRO_PUBLIC_URL`, the address visitors use.
+- Job queue in the database, run by the `worker` role: work stored in the
+  transaction of a booking command is not lost when the server restarts, and
+  is retried with backoff when it fails. No job exists yet, so the worker does
+  not read the database; there is nothing to configure.
+- Migrations PostgreSQL 0004 and SQLite 0003: the `jobs` table. They only add.
+  Reverting them deletes the jobs that did not run and the record of the
+  failed ones.
 - Booking page at `/b/{slug}`, in the `api` role: a customer books from a phone
   with a name and a phone number, and views, moves or cancels the booking with
   a private link (`/b/{slug}/booking#<token>`). Spanish and English, light and
@@ -122,6 +129,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A panic no longer ends the server (`panic = "unwind"` in release builds): the
+  request gets a `500` in the usual shape, `outcome_unknown` if it could have
+  changed something, and a job counts as a failed attempt.
 - `/readyz` answers `503` while the database does not answer within 2 seconds,
   in every role. Unknown addresses and methods answer with the JSON error
   shape.

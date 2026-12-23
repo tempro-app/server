@@ -20,6 +20,8 @@ mod booking;
 mod business;
 mod customers;
 mod idempotency;
+mod job_atomicity;
+mod jobs;
 mod lifecycle;
 mod tenants;
 
@@ -111,4 +113,17 @@ contract_tests!(
     customers::a_manage_token_only_works_in_its_tenant_and_follows_the_booking,
     customers::a_replay_survives_a_new_configuration_and_a_past_slot,
     customers::a_replay_needs_the_same_payload_and_a_live_key,
+    jobs::a_job_survives_a_restart_and_is_deleted_when_done,
+    jobs::a_held_job_is_claimed_again_only_once_its_lease_expired,
+    jobs::a_worker_that_lost_its_lease_cannot_settle_the_job,
+    jobs::a_failed_attempt_waits_and_then_succeeds,
+    jobs::a_job_that_never_reports_back_ends_as_failed,
+    jobs::a_job_given_up_is_kept_and_never_claimed_again,
+    jobs::only_due_jobs_of_known_kinds_are_claimed_oldest_first,
+    jobs::concurrent_workers_take_each_job_once,
+    jobs::a_refused_batch_stores_no_job,
+    jobs::the_longest_names_and_times_can_be_stored,
+    job_atomicity::every_command_stores_its_jobs_once,
+    job_atomicity::a_command_that_fails_stores_no_job,
+    job_atomicity::a_job_that_cannot_be_stored_undoes_the_command,
 );

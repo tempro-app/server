@@ -16,8 +16,9 @@ use std::time::Duration;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, Executor, Row, SqliteConnection};
-use support::{Fixture, at, fixture, sqlite};
-use tempro_core::{BookingStore, StaffRegistry, StorageError, StorageHealth, TenantId};
+use support::jobs::{claim, job};
+use support::{Fixture, at, fixture, mins, now, sqlite};
+use tempro_core::{BookingStore, JobQueue, StaffRegistry, StorageError, StorageHealth, TenantId};
 use tempro_storage::{BUSY_TIMEOUT, SqliteStore};
 use uuid::Uuid;
 
@@ -339,4 +340,67 @@ async fn reads_do_not_wait_for_the_writer() {
     .expect("agenda");
     assert!(loaded.appointments.is_empty());
     writer.execute("ROLLBACK").await.expect("release");
+}
+
+// ------------------------------------------------------------ the job queue
+
+#[tokio::test]
+async fn an_idle_poll_does_not_need_the_write_lock() {
+    let env = sqlite().await;
+    let f = fixture(&env.store, 0).await;
+    let later = job(now() + mins(1));
+    env.store
+        .enqueue(f.tenant, vec![later])
+        .await
+        .expect("enqueue");
+    let mut writer = env.store.pool().acquire().await.expect("connection");
+    writer.execute("BEGIN IMMEDIATE").await.expect("write lock");
+
+    let polling = env.store.claim(claim(5));
+    let idle = tokio::time::timeout(Duration::from_secs(5), polling)
+        .await
+        .expect("does not wait for the writer")
+        .expect("claim");
+    assert!(idle.jobs.is_empty());
+
+    writer.execute("ROLLBACK").await.expect("release");
+}
+
+/// Producers cannot build such a job; the table refuses it as well.
+#[tokio::test]
+async fn a_payload_that_is_no_object_is_refused() {
+    let env = sqlite().await;
+    let tenant = fixture(&env.store, 0).await.tenant.as_uuid();
+    for (payload, accepted) in [("{}", true), ("[]", false)] {
+        let insert = "INSERT INTO jobs (id, tenant_id, kind, payload, run_at, max_attempts) \
+                      VALUES (?1, ?2, 'test.greet', ?3, 1, 1)";
+        let done = sqlx::query(insert)
+            .bind(job(now()).id.as_uuid())
+            .bind(tenant)
+            .bind(payload)
+            .execute(env.store.pool())
+            .await;
+        assert_eq!(done.is_ok(), accepted, "{payload}: {done:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_index_serves_the_claim_query() {
+    let env = sqlite().await;
+    let explain = format!("EXPLAIN QUERY PLAN {}", tempro_storage::SQLITE_CLAIM);
+    let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(explain))
+        .bind("[\"test.greet\"]")
+        .bind(1_i64)
+        .bind(2_i64)
+        .bind("lease_expired")
+        .bind(5_i64)
+        .fetch_all(env.store.pool())
+        .await
+        .expect("plan")
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect();
+    let plan = plan.join("\n");
+    assert!(plan.contains("jobs_due_idx (run_at<?)"), "{plan}");
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
 }
