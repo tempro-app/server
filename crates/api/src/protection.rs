@@ -1,5 +1,6 @@
-//! Protection of the public booking API against abuse: a limit of requests
-//! per client address, and proof of a person before booking.
+//! Protection against abuse: a limit of requests per client address, for the
+//! public booking API and the panel together, and proof of a person before
+//! booking.
 
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
@@ -16,7 +17,7 @@ use crate::client::TrustedProxies;
 use crate::error::ApiError;
 use crate::rate_limit::{Limiter, RateLimit};
 
-/// How the public booking API is protected. Its clones share the counters.
+/// How the public booking API and that of the panel are protected. Its clones share the counters.
 #[derive(Clone)]
 pub struct Protection {
     proxies: TrustedProxies,

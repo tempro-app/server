@@ -15,7 +15,8 @@ use std::time::Duration;
 use anyhow::Context as _;
 use axum::Router;
 use tempro_api::{
-    AppState, BusinessApi, BusinessStore, Protection, PublicUrl, Readiness, Role, RoleSet,
+    AppState, BusinessApi, BusinessStore, PanelStore, Protection, PublicUrl, Readiness, Role,
+    RoleSet,
 };
 use tempro_core::{BookingEmailStore, JobQueue};
 use tokio::net::TcpListener;
@@ -25,6 +26,7 @@ use tokio::task::{JoinError, JoinHandle};
 use crate::config::{Config, ShutdownConfig};
 use crate::database::Database;
 use crate::mail::Mail;
+use crate::panel;
 use crate::system::{SystemClock, SystemEntropy};
 use crate::worker;
 
@@ -39,7 +41,7 @@ pub(crate) struct Features {
 }
 
 /// Starts the HTTP server over the open database: probes in every role, the
-/// public booking API in the `api` role, the job queue in the `worker` role.
+/// public booking API and that of the panel in the `api` role, the job queue in the `worker` role.
 ///
 /// # Errors
 /// Returns an error if the listener cannot be bound or the server fails.
@@ -55,7 +57,7 @@ pub(crate) async fn run(
     }
 }
 
-async fn run_over<S: BusinessStore + BookingEmailStore + JobQueue>(
+async fn run_over<S: BusinessStore + PanelStore + BookingEmailStore + JobQueue>(
     config: Config,
     roles: RoleSet,
     store: S,
@@ -68,6 +70,9 @@ async fn run_over<S: BusinessStore + BookingEmailStore + JobQueue>(
         .contains(Role::Worker)
         .then(|| worker::build(store.clone(), features.mail.clone(), settings))
         .transpose()?;
+    if roles.contains(Role::Api) {
+        panel::explain(&features);
+    }
     let app = app(state, store, features);
 
     let implemented = [Role::Api, Role::Worker];
@@ -99,7 +104,8 @@ async fn run_over<S: BusinessStore + BookingEmailStore + JobQueue>(
     Ok(())
 }
 
-fn app<S: BusinessStore>(state: AppState, store: S, features: Features) -> Router {
+fn app<S: BusinessStore + PanelStore>(state: AppState, store: S, features: Features) -> Router {
+    let panel = panel::build(store.clone(), &features);
     let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
     let mut api = BusinessApi::new(store, clock, entropy, features.protection);
     if let Some(url) = features.public_url {
@@ -108,7 +114,7 @@ fn app<S: BusinessStore>(state: AppState, store: S, features: Features) -> Route
     if features.mail.is_some() {
         api = api.with_emails();
     }
-    tempro_api::router_with_business(state, api)
+    tempro_api::router_with_panel(state, api, panel)
 }
 
 /// Timing of the graceful shutdown as [`Duration`]s.

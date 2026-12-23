@@ -34,6 +34,7 @@
 mod business;
 mod email;
 mod jobs;
+mod panel;
 mod verification;
 
 use core::future::Future;
@@ -54,6 +55,10 @@ pub use email::{
     EmailRequest, EmailSender,
 };
 pub use jobs::{ClaimRequest, ClaimedJobs, JobQueue, Settlement};
+pub use panel::{
+    CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, MemberStore, OpenedSession, SignIn,
+    SignInStore,
+};
 pub use verification::{
     HumanVerifier, Verification, VerificationError, VerificationFuture, VerificationToken,
 };
@@ -367,6 +372,12 @@ pub enum StorageError {
     /// different one.
     #[error("the slug is not available")]
     SlugTaken,
+    /// The business has an owner already. There is one at most.
+    #[error("the business already has an owner")]
+    OwnerExists,
+    /// The email is a member of the business already.
+    #[error("the email is already a member of the business")]
+    AlreadyMember,
     /// The range to block overlaps active appointments; move or cancel them.
     #[error("the range overlaps {} active appointment(s)", .0.len())]
     BlockConflict(Vec<ConflictingAppointment>),

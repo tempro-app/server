@@ -27,6 +27,7 @@ mod emails;
 mod isolation;
 mod jobs;
 mod network;
+mod panel;
 
 use std::time::Duration;
 

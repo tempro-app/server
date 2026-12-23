@@ -9,7 +9,8 @@
 //!   `SELECT` is the guard.
 //! - [`PostgresStore`]: an `EXCLUDE` constraint is the guard, row-level
 //!   security scopes every transaction to its tenant, except those of the job
-//!   worker, which see the jobs of all tenants and no other table.
+//!   worker, which see the jobs of all tenants and no other table, and those
+//!   of the sign-in to the panel, which see the memberships of one email.
 //!
 //! Both implement every storage port of [`tempro_core::ports`]. The
 //! command flows (claim the idempotency key, lock, reload, re-validate with
@@ -23,6 +24,7 @@ mod engine;
 mod error;
 mod job_session;
 mod migrations;
+mod panel_session;
 mod postgres;
 mod session;
 mod sqlite;

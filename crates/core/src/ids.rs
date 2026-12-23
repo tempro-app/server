@@ -47,6 +47,8 @@ id_types! {
     IdempotencyKey;
     /// A background job.
     JobId;
+    /// A request for a code to sign in to the panel.
+    SignInId;
 }
 
 #[cfg(test)]
@@ -65,6 +67,7 @@ mod tests {
         assert_eq!(ServiceId::new(uuid).as_uuid(), uuid);
         assert_eq!(IdempotencyKey::new(uuid).as_uuid(), uuid);
         assert_eq!(JobId::new(uuid).as_uuid(), uuid);
+        assert_eq!(SignInId::new(uuid).as_uuid(), uuid);
     }
 
     #[test]

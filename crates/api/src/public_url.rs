@@ -1,6 +1,6 @@
 //! The address visitors open this server at, for what is printed or sent.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use axum::http::Uri;
 use tempro_core::{BookingLinks, ManageToken, Slug};
@@ -41,6 +41,39 @@ impl PublicUrl {
         // Does not start with the host when there is user information.
         let port = authority.as_str().strip_prefix(host)?;
         (is_host(host) && (port.is_empty() || is_port(port))).then_some(Self(base))
+    }
+}
+
+impl PublicUrl {
+    /// What a browser sends in `Origin` from a page of this server: without
+    /// the port when it is the usual one.
+    pub(crate) fn origin(&self) -> &str {
+        let usual = if self.is_https() { ":443" } else { ":80" };
+        self.0.strip_suffix(usual).unwrap_or(&self.0)
+    }
+
+    /// Whether the address is that of a server on this very machine without
+    /// TLS, as while developing.
+    #[must_use]
+    pub fn is_local_http(&self) -> bool {
+        let Some(authority) = self.0.strip_prefix("http://") else {
+            return false;
+        };
+        let host = match authority.rsplit_once(':') {
+            Some((host, port)) if !port.ends_with(']') => host,
+            _ => authority,
+        };
+        let address = host.trim_start_matches('[').trim_end_matches(']');
+        host == "localhost"
+            || address
+                .parse()
+                .is_ok_and(|address: IpAddr| address.is_loopback())
+    }
+
+    /// Whether browsers reach the server with TLS.
+    #[must_use]
+    pub fn is_https(&self) -> bool {
+        self.0.starts_with("https://")
     }
 }
 
@@ -105,6 +138,37 @@ mod tests {
         ] {
             let url = PublicUrl::parse(raw).expect(raw);
             assert_eq!(url.0, expected);
+        }
+    }
+
+    #[test]
+    fn origins_are_written_as_browsers_do() {
+        for (raw, origin) in [
+            ("https://book.example:443/", "https://book.example"),
+            ("https://book.example:80", "https://book.example:80"),
+            ("http://book.example:80", "http://book.example"),
+            ("http://localhost:8080", "http://localhost:8080"),
+        ] {
+            assert_eq!(PublicUrl::parse(raw).expect(raw).origin(), origin);
+        }
+    }
+
+    #[test]
+    fn only_this_machine_is_local() {
+        for (raw, local) in [
+            ("http://localhost:8080", true),
+            ("http://localhost", true),
+            ("http://127.0.0.1:8080", true),
+            ("http://127.0.0.1", true),
+            ("http://[::1]:8080", true),
+            ("http://[::1]", true),
+            ("https://localhost:8443", false),
+            ("http://192.168.1.20:8080", false),
+            ("http://localhost.example", false),
+            ("http://book.example", false),
+        ] {
+            let url = PublicUrl::parse(raw).expect(raw);
+            assert_eq!(url.is_local_http(), local, "{raw}");
         }
     }
 

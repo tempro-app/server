@@ -44,7 +44,7 @@ pub(crate) struct Config {
     /// Proxies whose `X-Forwarded-For` is believed: IP addresses and CIDR
     /// ranges. Empty: the client is whoever opens the connection.
     pub(crate) trusted_proxies: List,
-    /// Limits of the public booking API per client address.
+    /// Limits of the public booking API and the panel per client address.
     pub(crate) rate_limit: RateLimitConfig,
     /// Verification of new bookings with Cloudflare Turnstile.
     pub(crate) turnstile: TurnstileConfig,

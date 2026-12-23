@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::business_session::BusinessSession;
 use crate::email_session::EmailSession;
 use crate::job_session::JobSession;
+use crate::panel_session::PanelSession;
 
 /// The kind of an agenda entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,7 +189,7 @@ pub(crate) trait Session: Send + Sized {
 
 /// Opens sessions.
 pub(crate) trait Backend: Send + Sync {
-    type Session: BusinessSession + EmailSession + JobSession;
+    type Session: BusinessSession + EmailSession + JobSession + PanelSession;
 
     /// Starts a transaction for `tenant`. `write` selects `BEGIN IMMEDIATE`
     /// on SQLite.
@@ -203,6 +204,13 @@ pub(crate) trait Backend: Send + Sync {
     fn begin_snapshot(
         &self,
         tenant: Uuid,
+    ) -> impl Future<Output = Result<Self::Session, StorageError>> + Send;
+
+    /// Starts a transaction of the sign-in to the panel, which has no tenant
+    /// until [`PanelSession::enter`].
+    fn begin_panel(
+        &self,
+        write: bool,
     ) -> impl Future<Output = Result<Self::Session, StorageError>> + Send;
 
     /// A round trip to the database.

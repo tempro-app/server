@@ -10,8 +10,9 @@ Short overview of the server.
 > [booking page](#booking-page) over them;
 > `tempro-turnstile` verifies new bookings with Cloudflare;
 > `tempro-jobs` runs the [job queue](#job-queue), and `tempro-notify` sends the
-> [emails to customers](#emails-to-customers) from it.
-> The panel API, sign-in, realtime and the `hub`, `hub-client` and `identity`
+> [emails to customers](#emails-to-customers) from it. Members of a business can
+> [sign in to the panel](#signing-in-to-the-panel), whose API has nothing else
+> yet. The rest of the panel, realtime and the `hub`, `hub-client` and `identity`
 > crates are not implemented yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
@@ -176,9 +177,14 @@ Row-level security scopes every row by `tenant_id`, and only holds when:
   `set_config('app.tenant_id', ..., true)`), never per session, so a pooled
   connection cannot carry another tenant's context.
 
-The one exception is the job worker, which serves every tenant: its
-transactions set `app.job_worker` instead of a tenant, and only `jobs` has
-policies for it (see [Job queue](#job-queue)).
+There are two exceptions, each a policy of its own that only one kind of
+transaction turns on, always with `set_config(..., true)`:
+
+- the job worker serves every tenant: it sets `app.job_worker`, and only `jobs`
+  has policies for it (see [Job queue](#job-queue));
+- signing in starts without a tenant: it sets `app.member_email`, which shows the
+  memberships of that one email, or `app.panel_sign_in`, for three tables that
+  belong to no tenant (see [Signing in to the panel](#signing-in-to-the-panel)).
 
 SQLSTATE `23P01` (exclusion violation) maps to the domain error "slot
 taken".
@@ -230,8 +236,8 @@ leftmost: the client writes it. A range that trusts every address is refused.
 When the peer is unknown (a wiring mistake) all requests share one counter and
 an error is logged once; the limit never turns itself off.
 
-**Rate limit.** A middleware of the `/v1/businesses/` and `/b/` routes, before the body
-is read and before the store is used. Reads and writes have a GCRA counter
+**Rate limit.** A middleware of the `/v1/businesses/`, `/b/` and `/v1/panel/`
+routes, before the body is read and before the store is used. Reads and writes have a GCRA counter
 each (`governor`) per IPv4 address or IPv6 /64. Counters that are full again
 are dropped every 10 seconds; while 100,000 clients are remembered, every
 client uses one of 4,096 shared counters, so memory is bounded and nobody goes
@@ -390,8 +396,9 @@ written in the transaction of that command. It exists if and only if the
 command does, and a restart does not lose it. The `worker` role runs it. There
 is no other service to operate, on SQLite or on PostgreSQL.
 
-**Kinds.** Today only the [emails to customers](#emails-to-customers) that each
-business chose, and only with a mail server. Without one the API stores no job, and the worker, without
+**Kinds.** Today the [emails to customers](#emails-to-customers) that each
+business chose and the codes to [sign in](#signing-in-to-the-panel), and only
+with a mail server. Without one the API stores no job, and the worker, without
 handlers, logs it once and never reads the database.
 
 **Pieces.** `tempro-core` has the values (`NewJob`, `JobKind`, `JobPayload`),
@@ -423,7 +430,8 @@ codes are constants of the source, so `last_error` has no personal data either.
 - *At least once.* A handler may run again after it did its work, if the
   process stops or the database is lost before the row is deleted. After its
   last attempt it is marked as failed instead, even if the work was done.
-  Handlers pass the job id, the same in every attempt, as the idempotency key.
+  Handlers pass the job id, the same in every attempt, as the idempotency key,
+  except for the codes to sign in: each attempt sends another code.
 - *One holder.* The result of an attempt is accepted only with its id and its
   attempt number. A worker that lost its lease is told so and changes nothing.
 - *No endless loop.* An attempt counts when it is claimed, so a job that kills
@@ -453,10 +461,14 @@ are marked as failed if that was their last attempt.
 besides the tenant policy `jobs` has policies to select, update and delete
 that apply while `app.job_worker` is `on`, set with `set_config(..., true)`
 by the operations of the queue only. It opens no other table and cannot
-insert; a handler works in a normal transaction of the tenant of its job. With neither setting no row is visible. The application role can
-update the columns of the progress, not the kind, the payload or the tenant.
-These transactions, and those that prepare an email, wait 10 seconds at most
-for a lock (`lock_timeout`, local to the transaction), less than the limit of a
+insert; a handler works in a normal transaction of the tenant of its job, except
+that of the codes to sign in, whose transaction also opens the tables of
+[the panel](#signing-in-to-the-panel). With neither setting no row is visible.
+The application role can update the columns of the progress, not the kind, the
+payload or the tenant.
+These transactions, those that prepare an email and, in the panel, a request for
+a code and signing out everywhere, wait 10 seconds at most for a lock
+(`lock_timeout`, local to the transaction), less than the limit of a
 call: a blocked worker lets go of its connection and tries again.
 
 **SQLite.** `BEGIN IMMEDIATE`, after a read that finds something due: an idle
@@ -576,6 +588,113 @@ calendars move the event instead of adding another; it has no link.
 - The calendar file of the page uses the clock of the device; if that is wrong,
   a calendar may take an older file for the newest.
 - A message accepted by the mail server and returned later is not noticed.
+
+## Signing in to the panel
+
+A member signs in with a code of six digits sent by email; there are no
+passwords. The endpoints are under `/v1/panel` in the `api` role, and the panel
+itself does not use them yet. The rules are in `tempro-core` (`member`,
+`sign_in`), behind the ports `SignInStore` and `MemberStore`; the email is in
+`tempro-notify`, and the cookies and checks of each request in
+`tempro-api::panel`.
+
+**Members.** An email with a role in one business; the same email can be in
+several. `professional`: only their own agenda, through the optional link to a
+staff row. `admin`: manages the business. `owner`: everything, also naming
+admins. A unique index allows one owner per business. The operator adds that
+one with `tempro owner add`; nothing changes or removes members yet, and the
+application role has no grant for it.
+
+**Codes.** Whoever asks for a code gets a *challenge*, 32 random bytes that only
+that browser has, and the member gets the code. Signing in takes both.
+`panel_codes` has the SHA-256 of the challenge and a hash over that and the
+code. So:
+
+- a copy of the database opens nothing: the code can be found from its hash, as
+  any six digits can, but not the challenge;
+- knowing the email of a member is not enough to guess codes, nor to use up the
+  5 attempts of the code that the member is about to write.
+
+A code works once, for 10 minutes from the request, and until another is asked
+for. Attempts are counted under a lock on the row, and the hashes are compared in
+constant time. Wrong, expired, used and replaced codes get one answer.
+
+**The email.** The job has only the id of the request. The worker makes the code
+when it is about to send it and stores its hash, so the code is never in the
+database, not even while it waits. If sending is repeated the email has another
+code, and the last one works; each has its own `Message-ID`, so mail programs
+do not hide the later one. The subject does not have the code, because phones
+show it while locked. These emails do not depend on what the business chose for
+its customers. Without a mail server the answer is `503 sign_in_unavailable`.
+
+**Who is a member is not told.** Any email gets the same answer, row, count and
+limit; for a member there is one more row, the job, and the answer takes at least
+250 ms to hide it.
+
+**Limits.** The limits per address of the public API count here too, together
+with it. Besides, each email gets 5 codes an hour and 15 a day, counted in the
+database. Asking beyond that does not cancel the last code. So that a stranger
+cannot use up the codes of a member, a browser that signed in before with that
+email has its own count, known by a cookie that opens nothing (`panel_devices`,
+180 days). Only the 10 newest browsers of an email are remembered.
+
+With 5 attempts for each code, somebody who never signed in with an email
+guesses 75 times a day at most, from any number of addresses. The 10 browsers
+have as many each: 825 a day for one email with the same browsers. Another
+browser takes the place of one only by signing in, that is, by reading the
+emails, and then there is nothing to guess. Sign-ins at the same moment do not
+wait for each other and may leave more than 10, until the next one.
+
+**Sessions.** 32 random bytes in a cookie, and their SHA-256 in
+`panel_sessions`. They end after 7 days without use, 30 days after signing in,
+or when signing out, of one browser or of all. Signing in always makes a new one
+and ends the one the browser had. Signing out everywhere also closes the codes
+already sent, and a sign-in or a request for a code under way does not survive
+it. Failing to store the last use of a session is logged and does not end it. A
+session belongs to an email; memberships and roles are read on every request
+(`SignedIn` and `Acting` in `panel::access`), so removing a member takes effect
+at once. In a business the caller is no member
+of the answer is `404`, as if it did not exist; with a role that is not enough,
+`403`.
+
+**Cookies.** `__Host-tempro_session` and `__Host-tempro_device`: `Secure`,
+`HttpOnly`, `SameSite=Strict`, `Path=/`. The panel therefore needs HTTPS. Only
+when `TEMPRO_PUBLIC_URL` is `http://` on `localhost`, `127.0.0.1` or `[::1]` they
+lose the prefix and `Secure`, which not every browser accepts there; the server
+says so when it starts.
+
+**Other sites.** Every request but `GET` must say that it comes from a page of
+this server, with `Sec-Fetch-Site: same-origin` or, without it, an `Origin` equal
+to `TEMPRO_PUBLIC_URL`, and declare a JSON body. A layer checks it for every
+route of the panel, so a new endpoint cannot forget it.
+
+**Row-level security.** `members` is isolated by tenant like any other table.
+Finding the businesses of an email comes before there is a tenant, so a second
+policy, only for `SELECT`, shows the rows whose email is `app.member_email`. A
+`SECURITY DEFINER` function would not avoid it: with `FORCE ROW LEVEL SECURITY`
+its owner needs a policy too. The three `panel_*` tables have no tenant; they are
+empty unless the transaction sets `app.panel_sign_in`.
+
+**Clean-up.** Each request for a code removes up to 100 rows of each kind that
+ended: codes after a day, sessions 7 days after their last use, and browsers
+after 180 days. There is nothing to schedule. It comes last in the transaction:
+it keeps rows of anybody locked, and must not wait for a lock meanwhile.
+
+**Limitations.**
+
+- Somebody who keeps asking for codes for an email, 5 an hour, keeps its member
+  from signing in on a new browser meanwhile. Sessions, and browsers that signed
+  in before, go on.
+- Somebody who can read the database at that moment, and not only a copy of it,
+  can ask for a code and find it. The server has no secret outside the database.
+- If sending is tried again after the mail server took the message, the code
+  that arrived stops working before the new one arrives.
+- A browser that several members share has its own count only for the last one
+  who signed in.
+- The email is in the language of one of the businesses of the member, the first
+  with settings; in English if none has them.
+- A member whose mail server delays the message more than 10 minutes gets a code
+  that no longer works.
 
 ## Persistence decisions
 
@@ -797,7 +916,7 @@ closed).
 | Layer | Gate |
 |---|---|
 | `tempro-core` | 100% line coverage (CI fails below), property tests, mutation tests (`cargo-mutants`, CI fails if a mutant survives) |
-| Adapters | Integration tests against real SQLite and PostgreSQL; every response in the API tests is checked against `api/openapi.yaml`; the real binary runs a whole booking on both databases, and again from the links of the emails it sends to a mail server of the test |
+| Adapters | Integration tests against real SQLite and PostgreSQL; every response in the API tests is checked against `api/openapi.yaml`; the real binary runs a whole booking on both databases, and again from the links of the emails it sends to a mail server of the test, and signs in to the panel with the code of one |
 | Booking page | Rust tests of the HTML, headers and caching; Vitest for phones, dates and calendar files; Playwright and axe on the real binary (Chromium in CI) |
 | Panel | Vitest + Testing Library, Playwright end-to-end tests planned |
 | Everything | `rustfmt`, `clippy -D warnings` (pedantic), `cargo-deny`, at most 600 lines per source file (shared `file-length` workflow, settings in `.file-length.json`) |

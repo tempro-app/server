@@ -70,6 +70,13 @@ errors! {
     /// same.
     INVALID_MANAGE_TOKEN = UNAUTHORIZED, "invalid_manage_token",
         "The manage token is missing, invalid or expired.";
+    /// Missing, unknown and ended sessions all look the same.
+    NOT_SIGNED_IN = UNAUTHORIZED, "not_signed_in", "Sign in to the panel.";
+    /// A member of the business whose role is not enough. Somebody who is no
+    /// member gets [`ApiError::BUSINESS_NOT_FOUND`].
+    FORBIDDEN = FORBIDDEN, "forbidden", "Your role in this business does not allow it.";
+    CROSS_SITE_REQUEST = FORBIDDEN, "cross_site_request",
+        "The request does not come from a page of this server.";
     /// Missing, invalid, expired, spent and foreign proofs all look the same.
     VERIFICATION_FAILED = FORBIDDEN, "verification_failed",
         "The verification is missing, invalid or expired. Complete it again.";
@@ -86,6 +93,10 @@ errors! {
     INVALID_PHONE = UNPROCESSABLE_ENTITY, "invalid_phone",
         "The phone must be international: +, the country code and 8 to 15 digits in total.";
     INVALID_EMAIL = UNPROCESSABLE_ENTITY, "invalid_email", "The email is not a valid address.";
+    /// Wrong, expired, used and replaced codes, and too many attempts, all look
+    /// the same.
+    INVALID_SIGN_IN_CODE = UNPROCESSABLE_ENTITY, "invalid_sign_in_code",
+        "The code is wrong or does not work any more. After several attempts, ask for another.";
     IDEMPOTENCY_KEY_REUSED = UNPROCESSABLE_ENTITY, "idempotency_key_reused",
         "The Idempotency-Key was already used for a different request.";
     OUTSIDE_BOOKING_WINDOW = UNPROCESSABLE_ENTITY, "outside_booking_window",
@@ -99,6 +110,11 @@ errors! {
         "The booking is cancelled and cannot be moved.";
     RATE_LIMITED = TOO_MANY_REQUESTS, "rate_limited",
         "Too many requests from this address. Wait before trying again.";
+    /// For any email, member or not.
+    TOO_MANY_CODES = TOO_MANY_REQUESTS, "too_many_codes",
+        "Too many codes were asked for with this email. Wait before asking again. This request did not cancel the last one.";
+    SIGN_IN_UNAVAILABLE = SERVICE_UNAVAILABLE, "sign_in_unavailable",
+        "This server cannot send emails, so nobody can sign in. Its operator has to set up a mail server.";
     VERIFICATION_UNAVAILABLE = SERVICE_UNAVAILABLE, "verification_unavailable",
         "The verification service does not answer. Nothing was booked. Try again.";
     TEMPORARILY_UNAVAILABLE = SERVICE_UNAVAILABLE, "temporarily_unavailable",
@@ -192,9 +208,12 @@ impl IntoResponse for ApiError {
         });
         let mut response = (self.status, body).into_response();
         if self.status == StatusCode::UNAUTHORIZED {
+            // A session travels in a cookie, for which no scheme is registered.
+            let session = self.code == Self::NOT_SIGNED_IN.code;
+            let scheme = HeaderValue::from_static(if session { "Cookie" } else { "Bearer" });
             response
                 .headers_mut()
-                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+                .insert(header::WWW_AUTHENTICATE, scheme);
         }
         if let Some(seconds) = self.retry_after {
             response

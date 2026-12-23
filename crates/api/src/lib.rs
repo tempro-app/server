@@ -3,7 +3,7 @@
 //! Every process role exposes the operational probes (`/healthz`, `/readyz`);
 //! the versioned API lives under `/v1`. The public booking endpoints and the
 //! HTML pages over them ([`router_with_business`]) are mounted only by the
-//! `api` role. Every error is JSON in one shape (see `api/openapi.yaml`),
+//! `api` role, and so is the API of the panel ([`router_with_panel`]). Every error is JSON in one shape (see `api/openapi.yaml`),
 //! except under `/b/`, where it is a page.
 
 mod business;
@@ -12,9 +12,11 @@ mod error;
 mod health;
 mod meta;
 mod pages;
+mod panel;
 mod panics;
 mod protection;
 mod public_url;
+mod random;
 mod rate_limit;
 mod role;
 mod site_headers;
@@ -26,6 +28,7 @@ use axum::routing::get;
 
 pub use business::{BusinessApi, BusinessStore};
 pub use client::{InvalidProxy, TrustedProxies};
+pub use panel::{PanelApi, PanelStore};
 pub use protection::{InvalidSiteKey, Protection, SiteKey};
 pub use public_url::{InvalidPublicUrl, PublicUrl};
 pub use rate_limit::{InvalidRateLimit, RateLimit};
@@ -41,14 +44,32 @@ pub fn router(state: AppState) -> Router {
 /// Like [`router`], plus the public booking endpoints and pages when the
 /// process runs the `api` role. `/readyz` also checks the database of `api`.
 pub fn router_with_business<S: BusinessStore>(state: AppState, api: BusinessApi<S>) -> Router {
+    finish(with_business(state, api))
+}
+
+/// Like [`router_with_business`], plus the API of the panel in the same role.
+pub fn router_with_panel<S: BusinessStore, P: PanelStore>(
+    state: AppState,
+    api: BusinessApi<S>,
+    panel: PanelApi<P>,
+) -> Router {
     let mount = state.roles.contains(Role::Api);
-    let mut router = common(state.with_database(api.store().clone()));
+    let mut router = with_business(state, api);
     if mount {
-        router = router
-            .merge(pages::routes(api.clone()))
-            .merge(business::routes(api));
+        router = router.merge(panel::routes(panel));
     }
     finish(router)
+}
+
+fn with_business<S: BusinessStore>(state: AppState, api: BusinessApi<S>) -> Router {
+    let mount = state.roles.contains(Role::Api);
+    let router = common(state.with_database(api.store().clone()));
+    if !mount {
+        return router;
+    }
+    router
+        .merge(pages::routes(api.clone()))
+        .merge(business::routes(api))
 }
 
 /// What no route answers, and a panic of any of them.

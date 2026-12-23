@@ -17,8 +17,12 @@ use std::time::Duration;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, Executor, Row, SqliteConnection};
 use support::jobs::{claim, job};
+use support::panel;
 use support::{Fixture, at, fixture, mins, now, sqlite};
-use tempro_core::{BookingStore, JobQueue, StaffRegistry, StorageError, StorageHealth, TenantId};
+use tempro_core::{
+    BookingStore, JobQueue, MemberStore, Role, SignInStore, StaffRegistry, StorageError,
+    StorageHealth, TenantId,
+};
 use tempro_storage::{BUSY_TIMEOUT, SqliteStore};
 use uuid::Uuid;
 
@@ -403,4 +407,26 @@ async fn the_index_serves_the_claim_query() {
     let plan = plan.join("\n");
     assert!(plan.contains("jobs_due_idx (run_at<?)"), "{plan}");
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}
+
+#[tokio::test]
+async fn a_session_works_when_its_last_use_cannot_be_stored() {
+    let env = sqlite().await;
+    let tenant = support::business::business(&env.store, 1)
+        .await
+        .fixture
+        .tenant;
+    let owner = panel::member(tenant, panel::OWNER, Role::Owner);
+    env.store.add_member(owner).await.expect("owner");
+    panel::sign_in(&env.store, 1, tenant, panel::OWNER, now()).await;
+    sqlx::query(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON panel_sessions \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(env.store.pool())
+    .await
+    .expect("trigger");
+    let later = now() + panel::hours(2);
+    let found = env.store.find_session(panel::session(1), later).await;
+    assert_eq!(found, Ok(Some(panel::email(panel::OWNER))));
 }

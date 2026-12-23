@@ -18,7 +18,7 @@ use uuid::{Builder, Uuid};
 use crate::content::Draft;
 use crate::smtp::CONTENT;
 
-/// The job does not say which booking it is about.
+/// The job does not say what it is about.
 pub(crate) const PAYLOAD: JobErrorCode = JobErrorCode::new("email_payload");
 /// The database did not answer, or the answer makes no sense.
 pub(crate) const STORAGE: JobErrorCode = JobErrorCode::new("email_storage");
@@ -124,17 +124,18 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
         };
         let message = draft.write(&*self.links);
         let message = message.map_err(|_| JobFailure::Permanent(CONTENT))?;
-        self.sender
-            .send(&message)
-            .await
-            .map_err(|error| match error {
-                DeliveryError::Temporary(code) => JobFailure::Retry(code),
-                DeliveryError::Permanent(code) => JobFailure::Permanent(code),
-            })
+        self.sender.send(&message).await.map_err(delivery_failure)
     }
 }
 
-fn storage_failure(error: &StorageError) -> JobFailure {
+pub(crate) fn delivery_failure(error: DeliveryError) -> JobFailure {
+    match error {
+        DeliveryError::Temporary(code) => JobFailure::Retry(code),
+        DeliveryError::Permanent(code) => JobFailure::Permanent(code),
+    }
+}
+
+pub(crate) fn storage_failure(error: &StorageError) -> JobFailure {
     tracing::warn!(%error, "the database failed while an email was prepared");
     JobFailure::Retry(STORAGE)
 }
@@ -151,6 +152,11 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> JobHandler for Handler<
 }
 
 fn booking_of(job: &ClaimedJob) -> Option<BookingId> {
+    id_in(job, BOOKING_ID_FIELD).map(BookingId::new)
+}
+
+/// An identifier in the payload of a job.
+pub(crate) fn id_in(job: &ClaimedJob, field: &str) -> Option<Uuid> {
     let ids: BTreeMap<String, Uuid> = serde_json::from_str(job.payload.as_json()).ok()?;
-    ids.get(BOOKING_ID_FIELD).copied().map(BookingId::new)
+    ids.get(field).copied()
 }

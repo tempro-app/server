@@ -35,11 +35,15 @@ async fn the_application_role_is_not_an_owner_superuser_or_bypassrls() {
 
 /// Tables without row-level security, and why. Everything else is
 /// tenant-scoped: a new table fails the test below until it has a policy.
-const NOT_TENANT_SCOPED: [&str; 2] = [
+const NOT_TENANT_SCOPED: [&str; 5] = [
     // Resolves the tenant, so it is read before there is one.
     "business_slugs",
     // Bookkeeping of the migrations; the application role has no access.
     "_sqlx_migrations",
+    // Of an email, not of a tenant. They have a policy of their own, below.
+    "panel_codes",
+    "panel_devices",
+    "panel_sessions",
 ];
 
 #[tokio::test]
@@ -72,14 +76,14 @@ async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
             "{table}: the tenant policy with USING and WITH CHECK"
         );
         let others: Option<Vec<String>> = row.get(4);
-        let expected: &[&str] = if table == "jobs" {
-            &[
+        let expected: &[&str] = match table.as_str() {
+            "jobs" => &[
                 "job_worker_delete",
                 "job_worker_select",
                 "job_worker_update",
-            ]
-        } else {
-            &[]
+            ],
+            "members" => &["member_by_email"],
+            _ => &[],
         };
         assert_eq!(others.unwrap_or_default(), expected, "{table}: policies");
         scoped.push(table);
@@ -94,6 +98,7 @@ async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
             "business_settings",
             "idempotency_keys",
             "jobs",
+            "members",
             "services",
             "staff",
             "staff_services",
@@ -101,6 +106,28 @@ async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
             "tenants",
         ]
     );
+}
+
+/// Without a tenant to tell rows apart, only a sign-in opens these tables.
+#[tokio::test]
+async fn the_tables_of_the_sign_in_force_their_only_policy() {
+    let env = require_pg!();
+    let condition = "(current_setting('app.panel_sign_in'::text, true) = 'on'::text)";
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::text FROM pg_class c \
+         JOIN pg_policies p ON p.tablename = c.relname AND p.schemaname = 'public' \
+         WHERE c.relnamespace = 'public'::regnamespace AND c.relname LIKE 'panel\\_%' \
+           AND c.relrowsecurity AND c.relforcerowsecurity \
+         GROUP BY c.oid \
+         HAVING count(*) = 1 AND bool_and(p.policyname = 'panel_sign_in' AND p.cmd = 'ALL' \
+           AND p.qual = $1 AND p.with_check = $1) \
+         ORDER BY 1",
+    )
+    .bind(condition)
+    .fetch_all(&env.admin)
+    .await
+    .expect("tables");
+    assert_eq!(tables, ["panel_codes", "panel_devices", "panel_sessions"]);
 }
 
 /// What the application role may do with each table added for the public API.
@@ -118,6 +145,10 @@ async fn the_application_role_has_minimal_grants() {
         ("staff_services", "DELETE,INSERT,SELECT"),
         // Plus UPDATE of some columns: see the tests of the jobs.
         ("jobs", "DELETE,INSERT,SELECT"),
+        ("members", "INSERT,SELECT"),
+        ("panel_codes", "DELETE,INSERT,SELECT"),
+        ("panel_sessions", "DELETE,INSERT,SELECT"),
+        ("panel_devices", "DELETE,INSERT,SELECT"),
     ] {
         let granted: String = sqlx::query_scalar(
             "SELECT string_agg(privilege_type::text, ',' ORDER BY privilege_type::text) \

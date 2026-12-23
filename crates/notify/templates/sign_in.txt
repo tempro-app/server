@@ -1,0 +1,10 @@
+{{ c.t.title }}
+
+{{ c.code }}
+
+{{ c.t.intro }} {{ c.t.expires.0 }} {{ c.minutes }} {{ c.t.expires.1 }}
+
+{{ c.t.secret }}
+
+--
+{{ c.t.reason }}

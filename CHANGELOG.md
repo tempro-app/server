@@ -30,6 +30,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Signing in to the business panel with a code of six digits sent by email,
+  under `/v1/panel`: ask for a code, sign in, see the session, and sign out of
+  this browser or of all. Members have a role: owner, admin or professional.
+  There are no panel pages yet. It needs a mail server (`TEMPRO_SMTP__*`) and a
+  `TEMPRO_PUBLIC_URL` with `https://`; without the first the answer is
+  `503 sign_in_unavailable` and everything else works as before.
+- `tempro owner add --business <slug> --email <email>` adds the first owner of a
+  business. The demo business has `owner@example.com`.
+- Migrations PostgreSQL 0006 and SQLite 0005: `members`, `panel_codes`,
+  `panel_sessions` and `panel_devices`. They only add. Reverting them removes
+  every member, owners included, and signs everybody out.
 - Emails to customers who leave an address when they book: confirmation with a
   calendar file, reminder, change and cancellation, in Spanish or English, with
   a link that manages the booking. No server sends any until

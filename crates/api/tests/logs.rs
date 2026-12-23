@@ -13,13 +13,16 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::Request;
-use common::support::{Store, postgres, sqlite};
+use common::support::business::business;
+use common::support::panel::{line_with, member};
+use common::support::{Store, now, postgres, sqlite};
 use common::{
-    Api, Counter, FakeVerifier, OTHER_PHONE, PHONE, router_protected, router_with_emails, send,
-    site_key, unlimited,
+    Api, Counter, FakeVerifier, ORIGIN, OTHER_PHONE, PHONE, panel_router, router_protected,
+    router_with_emails, send, site_key, unlimited,
 };
-use serde_json::json;
-use tempro_api::{BusinessStore, Protection, RateLimit, TrustedProxies};
+use serde_json::{Value, json};
+use tempro_api::{BusinessStore, PanelStore, Protection, RateLimit, TrustedProxies};
+use tempro_core::{CodeToIssue, Role, SignInCode, SignInId};
 use tracing_subscriber::filter::LevelFilter;
 use uuid::Uuid;
 
@@ -109,6 +112,57 @@ async fn exercise<S: Store + BusinessStore>(store: S) -> Vec<String> {
     ]
 }
 
+/// Asks for a code, signs in with it and out. Returns what must not be logged.
+async fn sign_in<S: Store + BusinessStore + PanelStore>(store: S) -> Vec<String> {
+    let tenant = business(&store, 1).await.fixture.tenant;
+    let owner = member(tenant, "the.owner@salon.example", Role::Owner);
+    store.add_member(owner).await.expect("owner");
+    let (router, _) = panel_router(store.clone(), true, |panel| panel);
+    let post = async |path: &str, cookies: &str, body: Value| {
+        let request = Request::post(format!("/v1/panel/{path}"))
+            .header("origin", ORIGIN)
+            .header("content-type", "application/json")
+            .header("cookie", cookies)
+            .body(Body::from(body.to_string()));
+        send(&router, request.expect("request")).await
+    };
+    let email = json!({ "email": "the.owner@salon.example" });
+    let sent = post("sign-in/code", "", email).await.ok(202);
+    let challenge = sent["challenge"].as_str().expect("challenge").to_owned();
+    let jobs = store.stored_jobs(tenant).await;
+    let payload: Value = serde_json::from_str(&jobs[0].payload).expect("JSON");
+    let id = payload["sign_in_id"].as_str().expect("id");
+    let issue = CodeToIssue {
+        tenant,
+        request: SignInId::new(Uuid::parse_str(id).expect("uuid")),
+        code: SignInCode::parse("918273").expect("code"),
+        now: now(),
+    };
+    store.issue_code(issue).await.expect("issue");
+    for (code, expected) in [("617283", 422), ("918273", 200)] {
+        let body = json!({ "challenge": challenge, "code": code });
+        let reply = post("sign-in", "", body).await;
+        assert_eq!(reply.status.as_u16(), expected);
+        if expected == 200 {
+            let mut secrets = vec![challenge.clone(), "the.owner".to_owned()];
+            secrets.extend(["617283".to_owned(), "918273".to_owned()]);
+            let mut cookies = Vec::new();
+            for cookie in reply.headers.get_all("set-cookie") {
+                let cookie = cookie.to_str().expect("cookie");
+                let (pair, _) = cookie.split_once(';').expect("attributes");
+                let (_, value) = pair.split_once('=').expect("value");
+                secrets.push(value.to_owned());
+                cookies.push(pair.to_owned());
+            }
+            let cookies = cookies.join("; ");
+            let everywhere = post("sign-out/everywhere", &cookies, json!({})).await;
+            everywhere.ok(200);
+            return secrets;
+        }
+    }
+    unreachable!("the second code is right")
+}
+
 #[tokio::test]
 async fn logs_hold_no_token_and_no_personal_data() {
     let capture = Capture::default();
@@ -120,17 +174,20 @@ async fn logs_hold_no_token_and_no_personal_data() {
 
     let env = sqlite().await;
     let mut secrets = exercise(env.store.clone()).await;
+    secrets.extend(sign_in(env.store.clone()).await);
     secrets.push(refuse(env.store.clone()).await);
     env.store.pool().close().await;
     let mut servers = 1;
     if let Some(env) = postgres().await {
         secrets.extend(exercise(env.store.clone()).await);
+        secrets.extend(sign_in(env.store.clone()).await);
         servers += 1;
     }
 
     let logs = String::from_utf8(capture.0.lock().expect("logs").clone()).expect("UTF-8");
     // The capture works: the API and the database driver are in it.
     assert_eq!(logs.matches("booking created").count(), 3 * servers);
+    assert_eq!(logs.matches("somebody signed in").count(), servers);
     assert!(logs.contains("sqlx"), "the driver logs are captured");
     // One line for all the refusals of this minute.
     let refusals = logs
@@ -140,7 +197,34 @@ async fn logs_hold_no_token_and_no_personal_data() {
     assert_eq!(refusals.len(), 1, "{refusals:?}");
     assert!(refusals[0].contains("WARN"), "{refusals:?}");
     for secret in secrets {
-        let line = logs.lines().find(|line| line.contains(&secret));
+        let line = line_with(&logs, &secret);
         assert!(line.is_none(), "{secret:?} was logged: {line:?}");
     }
+}
+
+/// With the same format as the server, colours included.
+#[test]
+fn a_code_that_is_logged_is_found_and_a_duration_is_not() {
+    let shown = |log: fn()| {
+        let capture = Capture::default();
+        let writer = capture.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(true)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, log);
+        let logs = String::from_utf8(capture.0.lock().expect("logs").clone()).expect("UTF-8");
+        assert!(logs.contains("918273"), "{logs}");
+        line_with(&logs, "918273").is_some()
+    };
+    assert!(shown(|| tracing::info!(code = "918273", "sent")));
+    assert!(shown(|| tracing::info!(code = %"918273", "sent")));
+    assert!(shown(|| tracing::info!("the code is 918273.")));
+    assert!(shown(|| tracing::info!(r#"{{"code":"918273"}}"#)));
+    assert!(shown(
+        || tracing::info!(text = ?"code:\n\n918273\n", "sent")
+    ));
+    assert!(!shown(|| tracing::info!(elapsed_secs = 0.918_273, "query")));
+    assert!(!shown(|| tracing::info!(elapsed = "1.918273ms", "query")));
+    assert!(!shown(|| tracing::info!(rows = 9_182_730, "query")));
 }
