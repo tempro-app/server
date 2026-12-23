@@ -29,7 +29,7 @@ tempro-turnstile = { path = "crates/turnstile" }
 # Third party
 # The template engine and the HTML sanitizer are security boundaries for
 # business sites: they are pinned exactly so every upgrade is reviewed.
-ammonia = "=4.2.6"
+ammonia = "=4.2.7"
 anyhow = "1.0.105"
 # Compile-time templates of our own pages; business sites use minijinja below.
 askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
