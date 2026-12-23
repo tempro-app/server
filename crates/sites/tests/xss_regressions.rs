@@ -113,6 +113,8 @@ fn dangerous_elements_and_attributes() {
         "<svg><script>alert(1)</script></svg>",
         "<svg onload=alert(1)><a xlink:href=\"javascript:alert(1)\">x</a></svg>",
         r#"<math><mi xlink:href="javascript:alert(1)">x</mi></math>"#,
+        // RUSTSEC-2026-0716.
+        r#"<math><set href="javascript:alert(1)"><mi>x</mi></set></math>"#,
         r#"<meta http-equiv="refresh" content="0;url=javascript:alert(1)">"#,
         r#"<base href="https://evil.example/">"#,
         r#"<div style="background:url(javascript:alert(1))">x</div>"#,
