@@ -135,6 +135,10 @@ pub fn line_with<'a>(logs: &'a str, secret: &str) -> Option<&'a str> {
         let plain = parts.fold(first, |plain, part| {
             plain + " " + part.split_once('m').map_or(part, |(_, text)| text)
         });
+        // Escaped line breaks would stick to the word too.
+        let plain = ["\\n", "\\r", "\\t"]
+            .iter()
+            .fold(plain, |plain, escape| plain.replace(escape, " "));
         plain
             .split(|c: char| !c.is_alphanumeric() && c != '.')
             .any(|word| word.trim_matches('.') == secret)

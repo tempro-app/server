@@ -205,10 +205,10 @@ async fn an_owner_signs_in_with_the_code_of_the_email(database: &Database) {
 
     let logs = server.logs();
     secrets.extend([challenge, "nobody@".to_owned(), "ana@".to_owned()]);
-    for secret in &secrets {
-        let line = support::panel::line_with(&logs, secret);
-        assert!(line.is_none(), "{secret} was logged: {line:?}");
-    }
+    // Says which one, not what: the output of a test is a log too.
+    let is_logged = |secret: &String| support::panel::line_with(&logs, secret).is_some();
+    let logged = secrets.iter().position(is_logged);
+    assert_eq!(logged, None, "the position of a secret that was logged");
 }
 
 #[tokio::test(flavor = "multi_thread")]

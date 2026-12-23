@@ -221,6 +221,9 @@ fn a_code_that_is_logged_is_found_and_a_duration_is_not() {
     assert!(shown(|| tracing::info!(code = %"918273", "sent")));
     assert!(shown(|| tracing::info!("the code is 918273.")));
     assert!(shown(|| tracing::info!(r#"{{"code":"918273"}}"#)));
+    assert!(shown(
+        || tracing::info!(text = ?"code:\n\n918273\n", "sent")
+    ));
     assert!(!shown(|| tracing::info!(elapsed_secs = 0.918_273, "query")));
     assert!(!shown(|| tracing::info!(elapsed = "1.918273ms", "query")));
     assert!(!shown(|| tracing::info!(rows = 9_182_730, "query")));
