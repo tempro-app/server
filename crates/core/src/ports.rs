@@ -251,7 +251,8 @@ pub struct RescheduleRequest {
     pub customer_policy: Option<CustomerPolicy>,
     /// Idempotency key of the command, if the client sent one.
     pub idempotency: Option<IdempotencyRequest>,
-    /// Jobs to store in the same transaction, as in [`BookRequest::jobs`].
+    /// Jobs to store in the same transaction, as in [`BookRequest::jobs`]. An
+    /// appointment that already had this start stores none.
     pub jobs: Vec<NewJob>,
 }
 

@@ -1,24 +1,29 @@
 //! Which emails each command leaves in the job queue.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use jiff::SignedDuration;
 use serde_json::json;
 use tempro_api::BusinessStore;
-use tempro_core::REMINDER_LEAD;
+use tempro_core::{EmailPreferences, ReminderLead};
 use uuid::Uuid;
 
 use super::common::support::Store;
-use super::common::support::business::business;
+use super::common::support::business::{all_emails, business};
 use super::common::support::jobs::StoredJob;
 use super::common::{Api, Counter, OTHER_PHONE, PHONE, router_with_emails};
 
 const NOON: &str = "2030-03-04T12:00:00+00:00";
 const THREE: &str = "2030-03-04T15:00:00+00:00";
 
+/// Two servers on one database never draw the same identifiers.
+static DRAWN: AtomicU64 = AtomicU64::new(0);
+
 async fn api<S: Store + BusinessStore>(store: S) -> Api {
     let business = business(&store, 1).await;
-    let (router, clock) = router_with_emails(store, Arc::new(Counter(AtomicU64::default())));
+    let first = DRAWN.fetch_add(1_000, Ordering::Relaxed);
+    let (router, clock) = router_with_emails(store, Arc::new(Counter(AtomicU64::new(first))));
     Api {
         router,
         clock,
@@ -39,7 +44,7 @@ fn plan(jobs: &[StoredJob]) -> Vec<(&str, i64)> {
 
 fn day_before(start: &str) -> i64 {
     let start: jiff::Timestamp = start.parse().expect("timestamp");
-    (start - REMINDER_LEAD).as_second()
+    (start - SignedDuration::from_hours(24)).as_second()
 }
 
 pub(super) async fn every_change_leaves_its_emails_in_the_queue<S>(store: S)
@@ -144,4 +149,71 @@ where
         "booking.rescheduled",
     ];
     assert_eq!(jobs, expected);
+}
+
+/// A business decides which emails its customers get, and when.
+pub(super) async fn only_the_emails_of_the_business_are_queued<S>(store: S)
+where
+    S: Store + BusinessStore,
+{
+    let off = EmailPreferences::default();
+    let lead = ReminderLead::new(3).expect("lead");
+    let cases = [
+        (off, vec![]),
+        (
+            EmailPreferences {
+                confirmation: true,
+                ..off
+            },
+            vec!["booking.confirmation"],
+        ),
+        (
+            EmailPreferences {
+                rescheduled: true,
+                ..off
+            },
+            vec!["booking.rescheduled"],
+        ),
+        (
+            EmailPreferences {
+                cancelled: true,
+                ..off
+            },
+            vec!["booking.cancelled"],
+        ),
+        (
+            EmailPreferences {
+                reminder: Some(lead),
+                ..off
+            },
+            vec!["booking.reminder", "booking.reminder"],
+        ),
+    ];
+    for (emails, expected) in cases {
+        let api = api(store.clone()).await;
+        api.business.choose(&store, emails).await;
+        let (_, token) = api.booked(PHONE, NOON).await;
+        api.reschedule(&token, THREE).await.ok(200);
+        api.cancel(&token).await.ok(200);
+        let jobs = queued(&store, &api).await;
+        let plan = plan(&jobs);
+        let kinds: Vec<_> = plan.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, expected, "{emails:?}");
+        if emails.reminder.is_some() {
+            let due = |start| day_before(start) + 21 * 3600;
+            let times: Vec<_> = plan.iter().map(|(_, due)| *due).collect();
+            assert_eq!(times, [due(NOON), due(THREE)]);
+        }
+    }
+
+    // Turned on later: from the next change on.
+    let api = api(store.clone()).await;
+    api.business.choose(&store, off).await;
+    let (_, token) = api.booked(PHONE, NOON).await;
+    api.business.choose(&store, all_emails(24)).await;
+    assert_eq!(queued(&store, &api).await, []);
+    api.cancel(&token).await.ok(200);
+    let jobs = queued(&store, &api).await;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].kind, "booking.cancelled");
 }

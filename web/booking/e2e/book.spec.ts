@@ -67,7 +67,11 @@ test('a page opened from the printed code books like any other', async ({ page }
 });
 
 test('the booking and the details are remembered until they are forgotten', async ({ page }) => {
-  const { start, phone } = await book(page);
+  const start = await reachDetails(page);
+  const phone = await fillDetails(page);
+  await page.locator('#email').fill('ana@mail.example');
+  await confirm(page);
+  await expect(page.locator('#title-done')).toBeFocused();
   await page.reload();
   const upcoming = page.getByRole('region', { name: 'Tu próxima cita' });
   await expect(upcoming).toContainText(clock(start));
@@ -76,6 +80,7 @@ test('the booking and the details are remembered until they are forgotten', asyn
   await reachDetails(page, 'Luis');
   await expect(page.locator('#name')).toHaveValue('Ana María López');
   await expect(page.locator('#phone')).toHaveValue(`+34${phone}`);
+  await expect(page.locator('#email')).toHaveValue('ana@mail.example');
   await page.getByRole('button', { name: 'Olvidar mis datos' }).click();
   await expect(page.locator('#name')).toHaveValue('');
   expect(await page.evaluate(() => localStorage.length)).toBe(0);

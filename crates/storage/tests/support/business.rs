@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use tempro_core::{
     BookRequest, BookingRecord, BookingSource, Business, BusinessDirectory, BusinessSettings,
     BusinessTimeZone, CommandOutcome, Currency, Customer, CustomerName, CustomerPolicy,
-    DisplayName, EmailAddress, Locale, ManageToken, PhoneNumber, Professional, Service, ServiceId,
-    Slug, StorageError,
+    DisplayName, EmailAddress, EmailPreferences, Locale, ManageToken, PhoneNumber, Professional,
+    ReminderLead, Service, ServiceId, Slug, StorageError,
 };
 use uuid::Uuid;
 
@@ -43,6 +43,17 @@ pub fn settings(slug: &str) -> BusinessSettings {
         opening_hours: calendar().opening_hours,
         booking_policy: calendar().policy,
         customer_policy: customer_policy(),
+        emails: all_emails(24),
+    }
+}
+
+/// Every email, with a reminder `hours` before.
+pub fn all_emails(hours: u8) -> EmailPreferences {
+    EmailPreferences {
+        confirmation: true,
+        rescheduled: true,
+        cancelled: true,
+        reminder: Some(ReminderLead::new(hours).expect("lead")),
     }
 }
 
@@ -107,6 +118,16 @@ pub fn professional(id: tempro_core::StaffId, name: &str, services: &[ServiceId]
 }
 
 impl Configured {
+    /// Saves which emails the business sends.
+    pub async fn choose<S: Store>(&self, store: &S, emails: EmailPreferences) {
+        let settings = BusinessSettings {
+            emails,
+            ..self.settings.clone()
+        };
+        let saved = store.save_settings(self.fixture.tenant, settings).await;
+        saved.expect("settings");
+    }
+
     pub async fn load<S: BusinessDirectory>(&self, store: &S) -> Business {
         store
             .load_business(self.fixture.tenant)

@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use jiff::Timestamp;
 use tempro_core::{
-    Business, DeliveryFuture, EmailMessage, EmailSkip, EntropyError, JobId, LoadedAgenda,
-    REMINDER_LEAD, Slug, StaffId, StoredPayload, TenantId, TimeRange,
+    Business, DeliveryFuture, EmailMessage, EmailSkip, EntropyError, JobId, LoadedAgenda, Slug,
+    StaffId, StoredPayload, TenantId, TimeRange,
 };
 
 use super::*;
@@ -88,7 +88,7 @@ impl EmailSender for World {
 
 impl Clock for World {
     fn now(&self) -> Timestamp {
-        start() - REMINDER_LEAD
+        start() - jiff::SignedDuration::from_hours(24)
     }
 }
 
@@ -166,12 +166,15 @@ async fn an_email_links_with_the_token_it_stored() {
 }
 
 #[tokio::test]
-async fn every_attempt_has_a_token_of_its_own() {
+async fn every_attempt_has_a_token_and_an_identifier_of_its_own() {
     let world = Arc::new(World::new());
     for _ in 0..3 {
         let sent = run(&world, BookingEmail::Reminder, &job()).await;
         assert_eq!(sent, Ok(()));
     }
+    let next: BTreeSet<_> = world.asked().iter().map(|asked| asked.next).collect();
+    assert_eq!(next.len(), 3);
+    assert!(!next.contains(&job().id));
     let tokens: BTreeSet<_> = world
         .asked()
         .into_iter()
@@ -182,7 +185,7 @@ async fn every_attempt_has_a_token_of_its_own() {
 
 #[tokio::test]
 async fn a_stale_email_is_done_without_sending() {
-    for skip in [EmailSkip::NoBooking, EmailSkip::Cancelled] {
+    for skip in [EmailSkip::NoBooking, EmailSkip::TurnedOff] {
         let world = Arc::new(World {
             decision: Ok(EmailDecision::Skip(skip)),
             ..World::new()

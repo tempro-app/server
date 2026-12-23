@@ -15,22 +15,28 @@ use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::booking::BookingDetails;
+use crate::email_preferences::{EmailPreferences, ReminderLead};
 use crate::ids::{BookingId, JobId};
 use crate::job::{JobError, JobKind, JobPayload, NewJob};
 use crate::ports::EntryStatus;
 
-/// How long before the start the reminder is due.
-pub const REMINDER_LEAD: SignedDuration = SignedDuration::from_hours(24);
-
-/// How much earlier than [`REMINDER_LEAD`] a reminder may still be sent: the
-/// times of jobs are whole seconds, and clocks are corrected now and then.
+/// How much earlier than its lead a reminder may still be sent: the times of
+/// jobs are whole seconds, and clocks are corrected now and then.
 pub const REMINDER_TOLERANCE: SignedDuration = SignedDuration::from_mins(1);
+
+/// How many emails about new or moved bookings one address gets from one
+/// business within [`NEWS_PERIOD`]. Whoever books may give the address of
+/// somebody else, and move the booking again and again.
+pub const NEWS_LIMIT: u32 = 20;
+
+/// The period of [`NEWS_LIMIT`].
+pub const NEWS_PERIOD: SignedDuration = SignedDuration::from_hours(24);
 
 /// The name of the booking in the payload of the jobs.
 pub const BOOKING_ID_FIELD: &str = "booking_id";
 
-/// With the default waits between attempts, a mail server can be down for
-/// about five hours before an email is given up.
+/// With the default waits between attempts, whose random part takes away up to
+/// half, an email is given up after two and a half to five hours.
 const MAX_ATTEMPTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(11);
 
 /// An email to the customer of a booking.
@@ -38,7 +44,7 @@ const MAX_ATTEMPTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(11);
 pub enum BookingEmail {
     /// The booking was made.
     Confirmation,
-    /// The appointment is tomorrow.
+    /// The appointment is near, as near as the business chose.
     Reminder,
     /// The booking has another start.
     Rescheduled,
@@ -53,16 +59,23 @@ pub enum EmailSkip {
     NoBooking,
     /// The customer left no email.
     NoAddress,
+    /// The business does not send this email, or not any more.
+    TurnedOff,
     /// The booking is cancelled, and the email is about keeping it.
     Cancelled,
     /// The email says that the booking is cancelled, and it is not.
     NotCancelled,
     /// The appointment began.
     Started,
-    /// It moved to a later start, which has a reminder of its own.
+    /// It moved to a later start, or the business reminds closer to it now.
+    /// Another job was stored for the right time.
     TooEarly,
+    /// Too little time is left: [`ReminderLead::min_notice`].
+    TooLate,
     /// Another job already reminded of the same start.
     AlreadyReminded,
+    /// The address got [`NEWS_LIMIT`] emails already.
+    TooMany,
 }
 
 impl BookingEmail {
@@ -109,13 +122,29 @@ impl BookingEmail {
         matches!(self, Self::Confirmation | Self::Rescheduled)
     }
 
-    /// Whether to send it at `now`, given the booking as it is then.
+    /// Whether it counts towards [`NEWS_LIMIT`] and stops there. Reminders and
+    /// cancellations do not: a booking has few of them.
+    #[must_use]
+    pub const fn is_limited(self) -> bool {
+        matches!(self, Self::Confirmation | Self::Rescheduled)
+    }
+
+    /// Whether to send it at `now`, given the booking and the preferences of
+    /// the business as they are then.
     ///
     /// # Errors
     /// The [`EmailSkip`] that says why not.
-    pub fn check(self, booking: &BookingDetails, now: Timestamp) -> Result<(), EmailSkip> {
+    pub fn check(
+        self,
+        booking: &BookingDetails,
+        preferences: &EmailPreferences,
+        now: Timestamp,
+    ) -> Result<(), EmailSkip> {
         if booking.customer.email.is_none() {
             return Err(EmailSkip::NoAddress);
+        }
+        if !preferences.allows(self) {
+            return Err(EmailSkip::TurnedOff);
         }
         let cancelled = booking.appointment.status == EntryStatus::Cancelled;
         if cancelled != (self == Self::Cancelled) {
@@ -129,13 +158,14 @@ impl BookingEmail {
         if now >= start {
             return Err(EmailSkip::Started);
         }
-        let in_time = now
-            .checked_add(REMINDER_LEAD + REMINDER_TOLERANCE)
-            .is_ok_and(|reach| reach >= start);
-        if self == Self::Reminder && !in_time {
-            return Err(EmailSkip::TooEarly);
+        let left = start.duration_since(now);
+        match (self, preferences.reminder) {
+            (Self::Reminder, Some(lead)) if left > lead.duration() + REMINDER_TOLERANCE => {
+                Err(EmailSkip::TooEarly)
+            }
+            (Self::Reminder, Some(lead)) if left < lead.min_notice() => Err(EmailSkip::TooLate),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     fn job(self, id: JobId, booking: BookingId, run_at: Timestamp) -> Result<NewJob, JobError> {
@@ -147,6 +177,24 @@ impl BookingEmail {
             max_attempts: MAX_ATTEMPTS,
         })
     }
+}
+
+/// The job that reminds of an appointment at `start`, or `None` when it would
+/// be due already: a job that is due at once could store the next one, forever.
+///
+/// # Errors
+/// None in practice: the payload has a valid field name.
+pub fn reminder_job(
+    id: JobId,
+    booking: BookingId,
+    start: Timestamp,
+    lead: ReminderLead,
+    now: Timestamp,
+) -> Result<Option<NewJob>, JobError> {
+    let due = start.checked_sub(lead.duration()).ok();
+    due.filter(|due| *due > now)
+        .map(|due| BookingEmail::Reminder.job(id, booking, due))
+        .transpose()
 }
 
 /// A change of a booking that its customer is told about.
@@ -161,9 +209,10 @@ pub enum BookingChange {
 }
 
 impl BookingChange {
-    /// The jobs to store with the command that makes the change: the news, due
-    /// at once, and a reminder unless the appointment is too close for one.
-    /// `ids` are fresh random identifiers; the second is for the reminder.
+    /// The jobs to store with the command that makes the change, of those the
+    /// business wants: the news, due at once, and a reminder unless the
+    /// appointment is too close for one. `ids` are fresh random identifiers;
+    /// the second is for the reminder.
     ///
     /// Only for a booking with an email and where emails can be sent.
     ///
@@ -172,6 +221,7 @@ impl BookingChange {
     pub fn email_jobs(
         self,
         booking: BookingId,
+        preferences: &EmailPreferences,
         now: Timestamp,
         ids: [Uuid; 2],
     ) -> Result<Vec<NewJob>, JobError> {
@@ -181,10 +231,12 @@ impl BookingChange {
             Self::Cancelled => (BookingEmail::Cancelled, None),
         };
         let [news_id, reminder_id] = ids.map(JobId::new);
-        let mut jobs = vec![news.job(news_id, booking, now)?];
-        let due = start.and_then(|start| start.checked_sub(REMINDER_LEAD).ok());
-        if let Some(due) = due.filter(|due| *due > now) {
-            jobs.push(BookingEmail::Reminder.job(reminder_id, booking, due)?);
+        let mut jobs = Vec::new();
+        if preferences.allows(news) {
+            jobs.push(news.job(news_id, booking, now)?);
+        }
+        if let (Some(start), Some(lead)) = (start, preferences.reminder) {
+            jobs.extend(reminder_job(reminder_id, booking, start, lead, now)?);
         }
         Ok(jobs)
     }

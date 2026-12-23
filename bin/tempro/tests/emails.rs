@@ -111,6 +111,28 @@ impl Database {
             }
         }
     }
+
+    /// For a booking that moved from `first` to `last`, with a reminder each.
+    async fn let_reminders_come(&self, server: &Server, first: &Value, last: &Value) {
+        // The day before the first start: its reminder is too early for the new
+        // one, and waits for it.
+        let day_before = |start: &Value| -> i64 {
+            let start: Timestamp = start.as_str().expect("start").parse().expect("timestamp");
+            let until = start - SignedDuration::from_hours(23) - Timestamp::now();
+            until.as_mins() * 60
+        };
+        let (stale, due) = (day_before(first), day_before(last));
+        assert!(due - stale > 2 * 3600, "the starts are too close");
+        self.let_time_pass(server, stale).await;
+        let began = Instant::now();
+        while !server.logs().contains("TooEarly") {
+            assert!(began.elapsed() < Duration::from_secs(30), "no job ran");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        // The day before the new one: two jobs are due, and one sends.
+        self.let_time_pass(server, due - stale).await;
+    }
 }
 
 async fn a_customer_manages_the_booking_from_the_emails(database: &Database) {
@@ -175,10 +197,7 @@ async fn a_customer_manages_the_booking_from_the_emails(database: &Database) {
     assert_eq!(start_of(&rescheduled), compact(last));
     let moved = token_of(&rescheduled);
 
-    // The day before: both reminders are due by then, of which one is stale.
-    let start: Timestamp = last.as_str().expect("start").parse().expect("timestamp");
-    let until = start - SignedDuration::from_hours(23) - Timestamp::now();
-    database.let_time_pass(&server, until.as_mins() * 60).await;
+    database.let_reminders_come(&server, first, last).await;
     let reminder = nth(&mail, &server, 3).await;
     assert!(!reminder.has_part("text/calendar"));
     let last_token = token_of(&reminder);
@@ -205,7 +224,10 @@ async fn a_customer_manages_the_booking_from_the_emails(database: &Database) {
     }
 
     let logs = server.logs();
-    assert!(logs.contains("customers get emails"), "{logs}");
+    assert!(
+        logs.contains("customers get the emails that each business chose"),
+        "{logs}"
+    );
     for private in [
         &*original,
         &*confirmed,

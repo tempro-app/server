@@ -10,10 +10,10 @@ use std::sync::Arc;
 use tempro_core::{
     BOOKING_ID_FIELD, BookingEmail, BookingEmailStore, BookingId, BookingLinks, BusinessDirectory,
     ClaimedJob, Clock, DeliveryError, EmailDecision, EmailRequest, EmailSender, Entropy,
-    JobErrorCode, ManageToken, StorageError,
+    JobErrorCode, JobId, ManageToken, StorageError,
 };
 use tempro_jobs::{HandlerFuture, JobFailure, JobHandler, JobRegistry, RegistryError};
-use uuid::Uuid;
+use uuid::{Builder, Uuid};
 
 use crate::content::Draft;
 use crate::smtp::CONTENT;
@@ -73,6 +73,18 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
         Ok(())
     }
 
+    /// 32 bytes that nobody can guess.
+    fn random(&self) -> Result<[u8; 32], JobFailure> {
+        let random = self.entropy.random();
+        random.map_err(|_| JobFailure::Retry(ENTROPY))
+    }
+
+    fn fresh_id(&self) -> Result<JobId, JobFailure> {
+        let random = self.random()?;
+        let bytes = core::array::from_fn(|i| random[i]);
+        Ok(JobId::new(Builder::from_random_bytes(bytes).into_uuid()))
+    }
+
     async fn run(&self, email: BookingEmail, job: &ClaimedJob) -> Result<(), JobFailure> {
         let booking = booking_of(job).ok_or(JobFailure::Permanent(PAYLOAD))?;
         let business = self.store.load_business(job.tenant).await;
@@ -80,9 +92,7 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
             .map_err(|error| storage_failure(&error))?
             .ok_or(JobFailure::Permanent(BUSINESS))?;
         let token = if email.has_manage_link() {
-            let random = self.entropy.random();
-            let random = random.map_err(|_| JobFailure::Retry(ENTROPY))?;
-            Some(ManageToken::from_random(random))
+            Some(ManageToken::from_random(self.random()?))
         } else {
             None
         };
@@ -93,13 +103,14 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
             email,
             job: job.id,
             now,
+            next: self.fresh_id()?,
             token: token.as_ref().map(ManageToken::hash),
         };
         let decision = self.store.prepare_email(request).await;
         let booking = match decision.map_err(|error| storage_failure(&error))? {
             EmailDecision::Send(booking) => booking,
             EmailDecision::Skip(reason) => {
-                tracing::info!(?reason, "an email is not needed any more");
+                tracing::info!(?reason, "an email is not sent");
                 return Ok(());
             }
         };

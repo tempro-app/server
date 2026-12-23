@@ -1,17 +1,20 @@
 //! Preparing an email: decide on the current booking and store its token, in
 //! one transaction.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tempro_core::{
-    BookingEmail, BookingId, EmailDecision, EmailRequest, EmailSkip, JobId, ManageToken,
-    REMINDER_LEAD, StorageError,
+    AppointmentView, BookingChange, BookingEmail, BookingId, EmailAddress, EmailDecision,
+    EmailPreferences, EmailRequest, EmailSkip, JobId, ManageToken, NEWS_LIMIT, NEWS_PERIOD,
+    StorageError,
 };
 use uuid::Uuid;
 
-use super::support::business::{Configured, business, token};
+use super::support::business::{Configured, all_emails, business, token};
 use super::support::{Store, at, mins, now};
 
 const PHONE: &str = "+34600111222";
+/// The lead of a new business in these tests.
+const DAY: SignedDuration = SignedDuration::from_hours(24);
 
 fn request(b: &Configured, booking: BookingId, email: BookingEmail) -> EmailRequest {
     EmailRequest {
@@ -20,6 +23,7 @@ fn request(b: &Configured, booking: BookingId, email: BookingEmail) -> EmailRequ
         email,
         job: JobId::new(Uuid::new_v4()),
         now: now(),
+        next: JobId::new(Uuid::new_v4()),
         token: email.has_manage_link().then(|| fresh().hash()),
     }
 }
@@ -30,7 +34,7 @@ fn fresh() -> ManageToken {
 
 fn reminder(b: &Configured, booking: BookingId, start: Timestamp) -> EmailRequest {
     EmailRequest {
-        now: start - REMINDER_LEAD,
+        now: start - DAY,
         ..request(b, booking, BookingEmail::Reminder)
     }
 }
@@ -95,8 +99,8 @@ pub(super) async fn a_skipped_email_stores_no_token<S: Store>(store: S) {
     foreign.tenant = other.fixture.tenant;
     let mut late = news(booked.booking);
     late.now = at(9, 0);
-    let mut early = reminder(&b, booked.booking, at(9, 0));
-    early.now = at(9, 0) - REMINDER_LEAD - mins(2);
+    let mut held_up = reminder(&b, booked.booking, at(9, 0));
+    held_up.now = at(9, 0) - mins(60);
     let cancellation = request(&b, booked.booking, BookingEmail::Cancelled);
     for (request, reason) in [
         (news(BookingId::new(Uuid::new_v4())), EmailSkip::NoBooking),
@@ -104,7 +108,7 @@ pub(super) async fn a_skipped_email_stores_no_token<S: Store>(store: S) {
         (foreign, EmailSkip::NoBooking),
         (news(anonymous.booking), EmailSkip::NoAddress),
         (late, EmailSkip::Started),
-        (early, EmailSkip::TooEarly),
+        (held_up, EmailSkip::TooLate),
         (cancellation, EmailSkip::NotCancelled),
     ] {
         assert_eq!(store.prepare_email(request).await, Ok(skipped(reason)));
@@ -112,6 +116,8 @@ pub(super) async fn a_skipped_email_stores_no_token<S: Store>(store: S) {
             let found = store.find_by_token(request.tenant, token).await;
             assert_eq!(found, Ok(None), "{reason:?}");
         }
+        let jobs = store.stored_jobs(request.tenant).await;
+        assert_eq!(jobs, [], "{reason:?}");
     }
 
     store.cancel(b.fixture.cancel(booked.id)).await.expect("ok");
@@ -165,4 +171,275 @@ pub(super) async fn simultaneous_reminders_make_one<S: Store>(store: S) {
         }
     }
     assert_eq!(sending, 1);
+}
+
+async fn book_as<S: Store>(store: &S, b: &Configured, hour: i8, email: &str) -> AppointmentView {
+    // A phone each: the limit is not about them.
+    let phone = format!("+346001112{hour}");
+    let mut book = b.request(&phone, at(hour, 0), &[0]);
+    let record = book.record.as_mut().expect("record");
+    record.customer.email = Some(EmailAddress::new(email).expect("email"));
+    store.book(book).await.expect("book").appointment
+}
+
+/// Somebody who books with the address of another person cannot fill their
+/// mailbox by moving the booking.
+pub(super) async fn one_address_gets_a_limited_number_of_news<S: Store>(store: S) {
+    let b = business(&store, 1).await;
+    let elsewhere = business(&store, 1).await;
+    let first = book_as(&store, &b, 15, "Ana@Mail.example").await;
+    let second = book_as(&store, &b, 16, "ana@mail.EXAMPLE").await;
+    let neighbour = book_as(&store, &b, 17, "anna@mail.example").await;
+    let foreign = book_as(&store, &elsewhere, 15, "ana@mail.example").await;
+    let began = at(15, 0) - SignedDuration::from_hours(30);
+    let news = |b: &Configured, booking, email, now| EmailRequest {
+        now,
+        ..request(b, booking, email)
+    };
+    let retry = |request: EmailRequest, now| EmailRequest {
+        now,
+        token: Some(fresh().hash()),
+        ..request
+    };
+
+    let mut sending = Vec::new();
+    for n in 0..NEWS_LIMIT {
+        let email = [BookingEmail::Confirmation, BookingEmail::Rescheduled][n as usize % 2];
+        let booking = [first.booking, second.booking][n as usize % 2];
+        let request = news(&b, booking, email, began);
+        assert!(sent(&store.prepare_email(request).await), "{n}");
+        // Another attempt of the same job is not another email.
+        let again = retry(request, began);
+        assert!(sent(&store.prepare_email(again).await), "{n}");
+        sending.push(request);
+    }
+
+    // The next one is not sent, whichever the booking, until a day passes.
+    let day_later = began + NEWS_PERIOD;
+    let just_before = day_later - SignedDuration::from_secs(1);
+    for now in [began, just_before] {
+        for booking in [first.booking, second.booking] {
+            let request = news(&b, booking, BookingEmail::Rescheduled, now);
+            let decision = store.prepare_email(request).await;
+            assert_eq!(decision, Ok(skipped(EmailSkip::TooMany)));
+            let token = request.token.expect("token");
+            let found = store.find_by_token(request.tenant, token).await;
+            assert_eq!(found, Ok(None));
+        }
+    }
+    // Those that were let through may try again.
+    let again = retry(sending[0], just_before);
+    assert!(sent(&store.prepare_email(again).await));
+    // Other people, and other businesses, have their own count.
+    let other = news(&b, neighbour.booking, BookingEmail::Confirmation, began);
+    assert!(sent(&store.prepare_email(other).await));
+    let other = news(
+        &elsewhere,
+        foreign.booking,
+        BookingEmail::Confirmation,
+        began,
+    );
+    assert!(sent(&store.prepare_email(other).await));
+    // Reminders and cancellations are not limited.
+    let due = reminder(&b, first.booking, at(15, 0));
+    assert!(sent(&store.prepare_email(due).await));
+    let cancelled = b.fixture.cancel(second.id);
+    store.cancel(cancelled).await.expect("cancel");
+    let goodbye = news(&b, second.booking, BookingEmail::Cancelled, began);
+    assert!(sent(&store.prepare_email(goodbye).await));
+
+    // Only the second attempt of the first job is recent now, and the
+    // reminder, which does not count.
+    for _ in 1..NEWS_LIMIT {
+        let request = news(&b, first.booking, BookingEmail::Rescheduled, day_later);
+        assert!(sent(&store.prepare_email(request).await));
+    }
+    let last = news(&b, first.booking, BookingEmail::Rescheduled, day_later);
+    let decision = store.prepare_email(last).await;
+    assert_eq!(decision, Ok(skipped(EmailSkip::TooMany)));
+}
+
+/// Whatever the queue already holds when the business changes its mind.
+pub(super) async fn an_email_that_was_turned_off_is_not_sent<S: Store>(store: S) {
+    let b = business(&store, 1).await;
+    let going = b.book_for(&store, PHONE, at(9, 0), &[0]).await.appointment;
+    let gone = b.book_for(&store, PHONE, at(10, 0), &[0]).await.appointment;
+    store.cancel(b.fixture.cancel(gone.id)).await.expect("ok");
+    let request = |email| {
+        let booking = if email == BookingEmail::Cancelled {
+            gone.booking
+        } else {
+            going.booking
+        };
+        EmailRequest {
+            now: at(9, 0) - DAY,
+            ..request(&b, booking, email)
+        }
+    };
+    for off in BookingEmail::ALL {
+        let mut chosen = all_emails(24);
+        match off {
+            BookingEmail::Confirmation => chosen.confirmation = false,
+            BookingEmail::Reminder => chosen.reminder = None,
+            BookingEmail::Rescheduled => chosen.rescheduled = false,
+            BookingEmail::Cancelled => chosen.cancelled = false,
+        }
+        b.choose(&store, chosen).await;
+        let refused = request(off);
+        let decision = store.prepare_email(refused).await;
+        assert_eq!(decision, Ok(skipped(EmailSkip::TurnedOff)), "{off:?}");
+        if let Some(token) = refused.token {
+            let found = store.find_by_token(refused.tenant, token).await;
+            assert_eq!(found, Ok(None), "{off:?}");
+        }
+        let others = BookingEmail::ALL.into_iter().filter(|email| *email != off);
+        for other in others.filter(|email| *email != BookingEmail::Reminder) {
+            let decision = store.prepare_email(request(other)).await;
+            assert!(sent(&decision), "{other:?} without {off:?}");
+        }
+    }
+    b.choose(&store, EmailPreferences::default()).await;
+    for email in BookingEmail::ALL {
+        let decision = store.prepare_email(request(email)).await;
+        assert_eq!(decision, Ok(skipped(EmailSkip::TurnedOff)), "{email:?}");
+    }
+    assert_eq!(store.stored_jobs(b.fixture.tenant).await, []);
+}
+
+/// `(id, kind, due)` of everything in the queue.
+async fn queue<S: Store>(store: &S, b: &Configured) -> Vec<(JobId, String, i64)> {
+    let jobs = store.stored_jobs(b.fixture.tenant).await;
+    jobs.into_iter()
+        .map(|job| (job.id, job.kind, job.run_at))
+        .collect()
+}
+
+fn waiting(request: &EmailRequest, due: Timestamp) -> (JobId, String, i64) {
+    let kind = BookingEmail::Reminder.job_kind();
+    (request.next, kind.to_string(), due.as_second())
+}
+
+/// A job is stored for the lead of the moment, and the lead changes.
+pub(super) async fn a_reminder_follows_the_lead_of_the_business<S: Store>(store: S) {
+    let hours = SignedDuration::from_hours;
+    let b = business(&store, 1).await;
+    let booked = b.book_for(&store, PHONE, at(9, 0), &[0]).await.appointment;
+
+    // Shorter: the job that was waiting comes too early.
+    b.choose(&store, all_emails(3)).await;
+    let early = reminder(&b, booked.booking, at(9, 0));
+    let decision = store.prepare_email(early).await;
+    assert_eq!(decision, Ok(skipped(EmailSkip::TooEarly)));
+    let expected = [waiting(&early, at(9, 0) - hours(3))];
+    assert_eq!(queue(&store, &b).await, expected);
+    let token = early.token.expect("token");
+    let found = store.find_by_token(early.tenant, token).await;
+    assert_eq!(found, Ok(None));
+
+    // Longer: it comes later than the business wants, and is sent.
+    b.choose(&store, all_emails(48)).await;
+    let late = EmailRequest {
+        job: early.next,
+        ..reminder(&b, booked.booking, at(9, 0))
+    };
+    assert!(sent(&store.prepare_email(late).await));
+    assert_eq!(queue(&store, &b).await, expected);
+
+    // Reminded already: nothing waits for the new time.
+    b.choose(&store, all_emails(1)).await;
+    let decision = store
+        .prepare_email(reminder(&b, booked.booking, at(9, 0)))
+        .await;
+    assert_eq!(decision, Ok(skipped(EmailSkip::AlreadyReminded)));
+    assert_eq!(queue(&store, &b).await, expected);
+}
+
+/// The booking moved where nobody stored a job for its new start.
+pub(super) async fn a_reminder_that_is_too_early_waits_for_its_time<S: Store>(store: S) {
+    let b = business(&store, 1).await;
+    let booked = b.book_for(&store, PHONE, at(9, 0), &[0]).await.appointment;
+    let moved = b.fixture.reschedule(booked.id, 0, at(15, 0));
+    store.reschedule(moved).await.expect("move");
+    let early = reminder(&b, booked.booking, at(9, 0));
+    let decision = store.prepare_email(early).await;
+    assert_eq!(decision, Ok(skipped(EmailSkip::TooEarly)));
+    let expected = [waiting(&early, at(15, 0) - DAY)];
+    assert_eq!(queue(&store, &b).await, expected);
+
+    // When its time comes, and even a little before, it stores no other.
+    let next = EmailRequest {
+        job: early.next,
+        now: at(15, 0) - DAY - mins(1),
+        ..reminder(&b, booked.booking, at(15, 0))
+    };
+    assert!(sent(&store.prepare_email(next).await));
+    assert_eq!(queue(&store, &b).await, expected);
+}
+
+/// Each move stores a job, and those that come too early store more.
+pub(super) async fn several_moves_end_in_one_reminder<S: Store>(store: S) {
+    let b = business(&store, 1).await;
+    let booked = b.book_for(&store, PHONE, at(9, 0), &[0]).await.appointment;
+    let mut starts = vec![at(9, 0)];
+    for (hour, change) in [(11, false), (13, true), (16, true)] {
+        let start = at(hour, 0);
+        let mut moved = b.fixture.reschedule(booked.id, 0, start);
+        if change {
+            let ids = [Uuid::new_v4(), Uuid::new_v4()];
+            let jobs = BookingChange::Rescheduled(start).email_jobs(
+                booked.booking,
+                &all_emails(24),
+                start - DAY * 2,
+                ids,
+            );
+            moved.jobs = jobs.expect("jobs");
+        }
+        store.reschedule(moved).await.expect("move");
+        starts.push(start);
+    }
+    // The first one is not in the queue: these tests book without jobs.
+    let (last, mut sending) = (at(16, 0), 0);
+    let first = reminder(&b, booked.booking, starts[0]);
+    let decision = store.prepare_email(first).await;
+    assert_eq!(decision, Ok(skipped(EmailSkip::TooEarly)));
+    let mut done = Vec::new();
+    loop {
+        let kind = BookingEmail::Reminder.job_kind().to_string();
+        let jobs = queue(&store, &b).await;
+        let pending = |(id, of, _): &&(JobId, String, i64)| *of == kind && !done.contains(id);
+        let Some((id, _, due)) = jobs.iter().find(pending).cloned() else {
+            break;
+        };
+        done.push(id);
+        let request = EmailRequest {
+            job: id,
+            now: Timestamp::from_second(due).expect("timestamp"),
+            ..request(&b, booked.booking, BookingEmail::Reminder)
+        };
+        let decision = store.prepare_email(request).await;
+        if sent(&decision) {
+            sending += 1;
+            assert_eq!(request.now, last - DAY);
+        }
+    }
+    assert_eq!(sending, 1);
+    // Two of the moves, and one for each that came too early.
+    assert_eq!(done.len(), 4);
+}
+
+/// The mail server was away when the reminder was due, and the lead got
+/// shorter before the next attempt.
+pub(super) async fn a_reminder_that_was_begun_is_finished<S: Store>(store: S) {
+    let b = business(&store, 1).await;
+    let booked = b.book_for(&store, PHONE, at(9, 0), &[0]).await.appointment;
+    let first = reminder(&b, booked.booking, at(9, 0));
+    assert!(sent(&store.prepare_email(first).await));
+    b.choose(&store, all_emails(2)).await;
+    let retry = EmailRequest {
+        now: first.now + mins(1),
+        token: Some(fresh().hash()),
+        ..first
+    };
+    assert!(sent(&store.prepare_email(retry).await));
+    assert_eq!(queue(&store, &b).await, []);
 }

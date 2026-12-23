@@ -12,13 +12,22 @@ import { setTimeout as sleep } from 'node:timers/promises';
 /** Another one, and the port after it, let several runs share a machine. */
 const PORT = Number(process.env.E2E_PORT ?? 4180);
 
-/** The demo business as it is. */
+/** The demo business as it is, on a server that sends emails. */
 export const SPANISH = `http://127.0.0.1:${String(PORT)}`;
-/** The same in English, with prices in yen and verified bookings. */
+/** The same in English, with prices in yen, verified bookings and no emails. */
 export const VERIFIED = `http://127.0.0.1:${String(PORT + 1)}`;
 
 /** Published by Cloudflare: the widget always passes. */
 export const SITE_KEY = '1x00000000000000000000AA';
+
+/** Nothing listens there: the emails wait, and never leave. */
+const MAIL = {
+  TEMPRO_PUBLIC_URL: SPANISH,
+  TEMPRO_SMTP__HOST: '127.0.0.1',
+  TEMPRO_SMTP__PORT: '1',
+  TEMPRO_SMTP__TLS: 'none',
+  TEMPRO_SMTP__FROM: 'bookings@book.example',
+};
 
 const executable = process.platform === 'win32' ? 'tempro.exe' : 'tempro';
 const binary = resolve(
@@ -91,7 +100,7 @@ export default async function start() {
     }
   };
   try {
-    servers.push(await serve(SPANISH, spanish, { TEMPRO_SEED_DEMO: 'true' }));
+    servers.push(await serve(SPANISH, spanish, { TEMPRO_SEED_DEMO: 'true', ...MAIL }));
     execFileSync(binary, ['seed-demo'], {
       env: environment(VERIFIED, verified, {}),
       stdio: 'ignore',

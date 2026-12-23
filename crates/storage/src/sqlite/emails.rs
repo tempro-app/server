@@ -1,6 +1,7 @@
 //! Emails about a booking on SQLite.
 
-use tempro_core::StorageError;
+use tempro_core::{BookingEmail, StorageError};
+use uuid::Uuid;
 
 use super::SqliteSession;
 use super::business::known;
@@ -13,5 +14,5 @@ impl EmailSession for SqliteSession {
         Ok(())
     }
 
-    email_queries!("$4");
+    email_queries!("$4", "$7");
 }

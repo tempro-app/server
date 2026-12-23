@@ -49,7 +49,7 @@ pub(crate) fn build(
         host,
         port,
         ?tls,
-        "customers get emails about their bookings"
+        "customers get the emails that each business chose"
     );
     Ok(Some(Mail {
         sender: Arc::new(sender),

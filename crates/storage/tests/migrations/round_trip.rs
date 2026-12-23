@@ -224,3 +224,86 @@ async fn postgres_databases_of_older_binaries_are_accepted() {
     db.migrator = as_plain_files(&db.migrator);
     databases_of_older_binaries_are_accepted(&db).await;
 }
+
+/// What the previous binary writes.
+macro_rules! older_settings {
+    ($tenant:literal) => {
+        concat!(
+            "INSERT INTO business_settings (tenant_id, name, time_zone, currency, locale, \
+             slot_step_seconds, buffer_policy, min_advance_seconds, max_advance_seconds, \
+             min_notice_seconds, max_active_per_phone) VALUES (",
+            $tenant,
+            ", 'Luna', 'UTC', 'EUR', 'es-ES', 900, 'may_exceed_closing', 0, 3600, 0, 2)"
+        )
+    };
+}
+
+/// Settings from before the emails, or saved by the previous binary after the
+/// migration, send none. `$one` and `$two` are tenants.
+macro_rules! settings_without_emails {
+    ($db:ident, $before:literal, $one:literal, $two:literal, $off:literal) => {
+        $db.up_to($before).await;
+        for sql in [
+            concat!("INSERT INTO tenants (id) VALUES (", $one, "), (", $two, ")"),
+            older_settings!($one),
+        ] {
+            $db.execute(sql).await;
+        }
+        $db.up_to($before + 1).await;
+        $db.execute(older_settings!($two)).await;
+        let off: i64 = sqlx::query_scalar(concat!(
+            "SELECT COUNT(*) FROM business_settings WHERE email_confirmation = ",
+            $off,
+            " AND email_rescheduled = ",
+            $off,
+            " AND email_cancelled = ",
+            $off,
+            " AND email_reminder_hours IS NULL"
+        ))
+        .fetch_one($db.pool())
+        .await
+        .expect("settings");
+        assert_eq!(off, 2);
+
+        for (hours, accepted) in [(0, false), (1, true), (168, true), (169, false)] {
+            let saved = sqlx::query("UPDATE business_settings SET email_reminder_hours = $1")
+                .bind(hours)
+                .execute($db.pool())
+                .await;
+            assert_eq!(saved.is_ok(), accepted, "{hours} h");
+        }
+        // The settings survive the down.
+        assert_eq!($db.revert($before).await, Ok(vec![$before + 1]));
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM business_settings")
+            .fetch_one($db.pool())
+            .await
+            .expect("settings");
+        assert_eq!(kept, 2);
+    };
+}
+
+#[tokio::test]
+async fn sqlite_older_settings_send_no_emails() {
+    let db = Sqlite::new().await;
+    settings_without_emails!(
+        db,
+        3,
+        "x'00000000000000000000000000000001'",
+        "x'00000000000000000000000000000002'",
+        "0"
+    );
+}
+
+#[tokio::test]
+async fn postgres_older_settings_send_no_emails() {
+    let Some(db) = Postgres::new().await else {
+        return;
+    };
+    settings_without_emails!(
+        db,
+        4,
+        "'00000000-0000-0000-0000-000000000001'",
+        "'00000000-0000-0000-0000-000000000002'",
+        "false"
+    );
+}

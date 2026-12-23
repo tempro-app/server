@@ -25,6 +25,10 @@ pub(crate) struct SettingsRow {
     pub(crate) max_advance: i64,
     pub(crate) min_notice: i64,
     pub(crate) max_active_per_phone: i64,
+    pub(crate) email_confirmation: bool,
+    pub(crate) email_rescheduled: bool,
+    pub(crate) email_cancelled: bool,
+    pub(crate) email_reminder_hours: Option<i64>,
 }
 
 /// One interval of a weekly schedule: ISO weekday and minutes of the day.
@@ -208,7 +212,8 @@ macro_rules! shared_queries {
             let row = db(sqlx::query(
                 "SELECT g.slug, s.name, s.time_zone, s.currency, s.locale, s.slot_step_seconds, \
                         s.buffer_policy, s.min_advance_seconds, s.max_advance_seconds, \
-                        s.min_notice_seconds, s.max_active_per_phone \
+                        s.min_notice_seconds, s.max_active_per_phone, s.email_confirmation, \
+                        s.email_rescheduled, s.email_cancelled, s.email_reminder_hours \
                  FROM business_settings s JOIN business_slugs g ON g.tenant_id = s.tenant_id \
                  WHERE s.tenant_id = $1",
             )
@@ -228,6 +233,10 @@ macro_rules! shared_queries {
                     max_advance: db(r.try_get(8))?,
                     min_notice: db(r.try_get(9))?,
                     max_active_per_phone: db(r.try_get(10))?,
+                    email_confirmation: db(r.try_get(11))?,
+                    email_rescheduled: db(r.try_get(12))?,
+                    email_cancelled: db(r.try_get(13))?,
+                    email_reminder_hours: db(r.try_get(14))?,
                 })
             })
             .transpose()
@@ -238,8 +247,9 @@ macro_rules! shared_queries {
                 "INSERT INTO business_settings \
                  (tenant_id, name, time_zone, currency, locale, slot_step_seconds, buffer_policy, \
                   min_advance_seconds, max_advance_seconds, min_notice_seconds, \
-                  max_active_per_phone) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+                  max_active_per_phone, email_confirmation, email_rescheduled, \
+                  email_cancelled, email_reminder_hours) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) \
                  ON CONFLICT (tenant_id) DO UPDATE SET \
                   name = excluded.name, time_zone = excluded.time_zone, \
                   currency = excluded.currency, locale = excluded.locale, \
@@ -248,7 +258,11 @@ macro_rules! shared_queries {
                   min_advance_seconds = excluded.min_advance_seconds, \
                   max_advance_seconds = excluded.max_advance_seconds, \
                   min_notice_seconds = excluded.min_notice_seconds, \
-                  max_active_per_phone = excluded.max_active_per_phone",
+                  max_active_per_phone = excluded.max_active_per_phone, \
+                  email_confirmation = excluded.email_confirmation, \
+                  email_rescheduled = excluded.email_rescheduled, \
+                  email_cancelled = excluded.email_cancelled, \
+                  email_reminder_hours = excluded.email_reminder_hours",
             )
             .bind(self.tenant)
             .bind(&row.name)
@@ -261,6 +275,10 @@ macro_rules! shared_queries {
             .bind(row.max_advance)
             .bind(row.min_notice)
             .bind(row.max_active_per_phone)
+            .bind(row.email_confirmation)
+            .bind(row.email_rescheduled)
+            .bind(row.email_cancelled)
+            .bind(row.email_reminder_hours)
             .execute(&mut *self.tx)
             .await)?;
             Ok(())

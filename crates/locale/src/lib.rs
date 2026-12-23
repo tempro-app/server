@@ -1,9 +1,12 @@
-//! How tempro writes prices, dates, times and phone numbers for the customers of a business,
-//! the same on its pages and in its emails.
+//! How tempro writes for the customers of a business.
+//!
+//! Languages, calling codes and prices are for its pages and its emails; dates
+//! and times only for the emails, because the pages format them in the browser
+//! with `Intl`. The expected values of the tests are those of `Intl`, so both
+//! read alike.
 //!
 //! Two languages, Spanish and English, and the customs of the region of the
-//! business. The expected values of the tests are those of `Intl`, which the
-//! script of the booking pages uses.
+//! business.
 
 #![warn(missing_docs)]
 

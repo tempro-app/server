@@ -3,7 +3,7 @@
 -- Mirrors PostgreSQL 0005.
 --
 -- Expand only: the previous binary never reads or writes this table, so it
--- does not accept the links of emails.
+-- does not accept the links of emails. The settings it writes send none.
 
 CREATE TABLE booking_email_tokens (
     tenant_id  BLOB    NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE booking_email_tokens (
     purpose    TEXT    NOT NULL,
     -- The start of the appointment the email was about.
     start_at   INTEGER NOT NULL,
-    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    created_at INTEGER NOT NULL,
     PRIMARY KEY (tenant_id, token_hash),
     FOREIGN KEY (tenant_id, booking_id) REFERENCES bookings (tenant_id, id),
     CONSTRAINT booking_email_tokens_hash_check CHECK (length(token_hash) = 32),
@@ -27,3 +27,19 @@ CREATE TABLE booking_email_tokens (
 -- Serves the foreign key and the search for an earlier reminder.
 CREATE INDEX booking_email_tokens_booking_idx
     ON booking_email_tokens (tenant_id, booking_id, purpose, start_at);
+
+-- Serves the limit of recent emails to one address.
+CREATE INDEX booking_email_tokens_created_idx
+    ON booking_email_tokens (tenant_id, created_at);
+
+-- Which emails the customers of a business get: none until it chooses.
+ALTER TABLE business_settings ADD COLUMN email_confirmation INTEGER NOT NULL DEFAULT 0
+    CHECK (email_confirmation IN (0, 1));
+ALTER TABLE business_settings ADD COLUMN email_rescheduled INTEGER NOT NULL DEFAULT 0
+    CHECK (email_rescheduled IN (0, 1));
+ALTER TABLE business_settings ADD COLUMN email_cancelled INTEGER NOT NULL DEFAULT 0
+    CHECK (email_cancelled IN (0, 1));
+-- Hours before the appointment. NULL: no reminder.
+ALTER TABLE business_settings ADD COLUMN email_reminder_hours INTEGER
+    CONSTRAINT business_settings_email_reminder_check
+    CHECK (email_reminder_hours BETWEEN 1 AND 168);

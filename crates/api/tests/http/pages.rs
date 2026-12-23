@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use axum::Router;
 use axum::body::Body;
@@ -10,12 +11,14 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use http_body_util::BodyExt as _;
 use serde_json::Value;
 use tempro_api::{Protection, RateLimit, RoleSet, TrustedProxies};
-use tempro_core::{BusinessConfigStore as _, Currency, DisplayName, Locale};
+use tempro_core::{BusinessConfigStore as _, Currency, DisplayName, EmailPreferences, Locale};
 use tower::ServiceExt as _;
 
 use super::common::support::business::professional;
 use super::common::support::{SqliteEnv, sqlite};
-use super::common::{Api, FakeVerifier, router_protected, site_key, unlimited};
+use super::common::{
+    Api, Counter, FakeVerifier, router_protected, router_with_emails, site_key, unlimited,
+};
 
 const SITE_KEY: &str = "1x00000000000000000000AA";
 const CLOUDFLARE: &str = "https://challenges.cloudflare.com";
@@ -95,6 +98,38 @@ async fn talk(api: &Api, env: &SqliteEnv, locale: &str, currency: &str) {
 fn guarded(env: &SqliteEnv) -> Router {
     let protection = unlimited().with_verifier(Arc::new(FakeVerifier::default()), site_key());
     router_protected(env.store.clone(), protection).0
+}
+
+/// An address is only asked for where some email can be sent. Without it the
+/// script finds an element whose value is always empty in its place.
+#[tokio::test]
+async fn the_address_is_asked_for_when_there_is_a_use_for_it() {
+    let asked = |page: &Page| {
+        let field = page.body.contains(r#"type="email""#);
+        assert_eq!(page.body.contains("Correo electrónico"), field);
+        let nothing = r#"<select id="email" hidden></select>"#;
+        assert_ne!(page.body.contains(nothing), field);
+        assert_eq!(page.body.matches(r#"id="email""#).count(), 1);
+        assert_eq!(page.body.matches(r#"id="email-error""#).count(), 1);
+        field
+    };
+    let (api, env) = shop().await;
+    let entropy = Arc::new(Counter(AtomicU64::default()));
+    let (sending, _) = router_with_emails(env.store.clone(), entropy);
+    let path = book_path(&api);
+    // The business wants them all, but this server sends none.
+    assert!(!asked(&open(&api.router, &path).await));
+    assert!(asked(&open(&sending, &path).await));
+
+    let off = EmailPreferences::default();
+    api.business.choose(&env.store, off).await;
+    assert!(!asked(&open(&sending, &path).await));
+    let only_one = EmailPreferences {
+        cancelled: true,
+        ..off
+    };
+    api.business.choose(&env.store, only_one).await;
+    assert!(asked(&open(&sending, &path).await));
 }
 
 #[tokio::test]

@@ -119,7 +119,9 @@ async fn business<S: BusinessStore>(
 
 async fn shop<S: BusinessStore>(api: &BusinessApi<S>, slug: Slug) -> Result<Shop, ApiError> {
     let business = business(api, slug).await?;
-    Shop::new(&business, api.protection().site_key()).map_err(|error| ApiError::internal(&error))
+    let emails = api.sends_emails(&business);
+    Shop::new(&business, emails, api.protection().site_key())
+        .map_err(|error| ApiError::internal(&error))
 }
 
 /// Middleware: [`crate::protection::limit`] with a page for an answer.

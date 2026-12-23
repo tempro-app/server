@@ -29,6 +29,8 @@ pub struct EmailRequest {
     pub job: JobId,
     /// The current instant.
     pub now: Timestamp,
+    /// A fresh random identifier, for the job of a reminder that is too early.
+    pub next: JobId,
     /// The hash of a fresh token for its manage link, if it has one. Storage
     /// only has the hash of earlier tokens, so each attempt needs its own.
     pub token: Option<ManageTokenHash>,
@@ -39,19 +41,29 @@ pub struct EmailRequest {
 pub enum EmailDecision {
     /// Send it, with the booking as it is now. Its token is stored.
     Send(Box<BookingDetails>),
-    /// Do not. Nothing was stored.
+    /// Do not. Nothing was stored, but for the job of a later reminder with
+    /// [`EmailSkip::TooEarly`].
     Skip(EmailSkip),
 }
 
 /// The bookings, for whoever writes to their customers.
 pub trait BookingEmailStore: Send + Sync {
-    /// Reads the booking, decides with [`BookingEmail::check`] and stores the
-    /// token, in one transaction that no change of the booking and no other
-    /// email about it can interleave with.
+    /// Reads the booking and the preferences of the business, decides with
+    /// [`BookingEmail::check`] and stores the token, in one transaction that no
+    /// change of the booking and no other email about it can interleave with.
     ///
     /// The token then manages the booking like the one it was made with,
     /// which keeps working, and so do those of earlier emails. A reminder is
-    /// skipped when another job stored a token to remind of the same start.
+    /// skipped when another job stored a token to remind of the same start. One
+    /// that is too early stores the job [`reminder_job`](crate::reminder_job)
+    /// makes, so moving the booking or changing the lead loses none.
+    ///
+    /// An email with [`BookingEmail::is_limited`] is skipped when, within
+    /// [`NEWS_PERIOD`](crate::NEWS_PERIOD), [`NEWS_LIMIT`](crate::NEWS_LIMIT)
+    /// other jobs of the same business stored a token for one of those to the
+    /// same address, in upper or lower case. Emails about different bookings
+    /// prepared at the same moment may not see each other and exceed it a
+    /// little.
     ///
     /// Waits a limited time for a lock held by somebody else.
     ///

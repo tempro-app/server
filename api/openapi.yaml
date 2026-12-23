@@ -11,7 +11,8 @@ info:
     **Booking without an account.** Under `/v1/businesses/{slug}` a customer
     sees a business and its openings, books with a name and a phone, and
     manages the booking with the secret `manage_token` returned once by the
-    booking request. These endpoints are served by processes with the `api`
+    booking request. The links in the emails about the booking, if the server
+    sends them, carry other tokens that are equally valid for it. These endpoints are served by processes with the `api`
     role and always answer `Cache-Control: no-store`.
 
     **Instants** are RFC 3339 with an offset. Responses use the offset of the
@@ -229,8 +230,9 @@ paths:
       summary: Book an appointment
       description: |
         Without `staff_id` the server picks a professional who is free. The
-        response is the only time the `manage_token` is shown: the server
-        keeps just a hash.
+        response is the only time this `manage_token` is shown: the server
+        keeps just a hash. Links in emails about the booking carry other tokens,
+        equally valid.
 
         A repeated request with the same `Idempotency-Key` and the same
         content returns the first booking as it was made, with
@@ -518,8 +520,8 @@ paths:
       operationId: rescheduleBooking
       summary: Move the booking of the manage token
       description: |
-        Keeps the professional, the duration and the price. The same manage
-        token stays valid, and its expiry follows the new start.
+        Keeps the professional, the duration and the price. Every manage token
+        of the booking stays valid, and their expiry follows the new start.
       tags: [booking]
       security: [{ manageToken: [] }]
       parameters:
@@ -638,9 +640,10 @@ components:
       type: http
       scheme: bearer
       description: |
-        The `manage_token` of the booking. It opens one booking of one
-        business and expires 7 days after the appointment ends. Never put it
-        in a URL that reaches a server.
+        The `manage_token` of the booking, or the token of a link in an email
+        about it, equally valid. It opens one booking of one business and
+        expires 7 days after the appointment ends. Never put it in a URL that
+        reaches a server.
   headers:
     RetryAfter:
       description: Whole seconds to wait before trying again, at least 1.

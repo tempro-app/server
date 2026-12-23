@@ -4,7 +4,7 @@
 
 import { type Page, expect, test } from '@playwright/test';
 
-import { BOOKINGS, chooseService, chooseStaff, chooseTime, confirm, fillDetails, next } from './customer.ts';
+import { BOOKINGS, chooseService, chooseStaff, chooseTime, confirm, expectAccessible, fillDetails, next } from './customer.ts';
 import { SITE_KEY, VERIFIED } from './servers.ts';
 
 const SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js*';
@@ -26,13 +26,13 @@ const WIDGET = `
 
 test.use({ baseURL: VERIFIED });
 
-async function reachForm(page: Page) {
+async function reachForm(page: Page, fill = true) {
   await page.goto('/b/demo');
   await chooseService(page);
   await chooseStaff(page, 'Anyone available');
   await chooseTime(page);
   await next(page);
-  await fillDetails(page, '+34 600 111 222');
+  if (fill) await fillDetails(page, '+34 600 111 222');
 }
 
 const created = {
@@ -80,6 +80,33 @@ test('every try has a token of its own', async ({ page }) => {
     () => (window as unknown as { given: Record<string, unknown> }).given,
   );
   expect(given).toMatchObject({ sitekey: SITE_KEY, action: 'booking', language: 'en' });
+});
+
+test('where no emails are sent, no address is asked for nor sent', async ({ page }) => {
+  await page.route(SCRIPT, (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: WIDGET }),
+  );
+  const customers: unknown[] = [];
+  await page.route(BOOKINGS, (route) => {
+    customers.push((route.request().postDataJSON() as { customer: unknown }).customer);
+    return route.fulfill({ status: 201, json: created });
+  });
+  // The device has one from a booking made when there were emails.
+  await page.goto('/b/demo');
+  await page.evaluate(() => {
+    const customer = { name: 'Ana', phone: '+34600111222', email: 'ana@mail.example' };
+    localStorage.setItem('tempro:demo', JSON.stringify({ bookings: [], customer }));
+  });
+  await reachForm(page, false);
+  await expect(page.locator('#name')).toHaveValue('Ana');
+  await expect(page.locator('#phone')).toHaveValue('+34600111222');
+  await expect(page.locator('#email')).toBeHidden();
+  await expect(page.locator('#email')).toHaveValue('');
+  await expect(page.locator('form')).not.toContainText(/email|mail\.example/i);
+  await expectAccessible(page);
+  await confirm(page);
+  await expect(page.getByRole('heading', { name: 'You are booked' })).toBeVisible();
+  expect(customers).toEqual([{ name: 'Ana', phone: '+34600111222', email: null }]);
 });
 
 test('a widget that does not load can be tried again', async ({ page }) => {

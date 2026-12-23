@@ -12,8 +12,8 @@ use jiff::civil::{Time, Weekday, time};
 use tempro_core::{
     BookingPolicy, BufferPolicy, Business, BusinessConfigStore, BusinessDirectory,
     BusinessSettings, BusinessTimeZone, Currency, CustomerPolicy, DEFAULT_MAX_ACTIVE_PER_PHONE,
-    DailyInterval, DisplayName, Locale, Professional, Service, ServiceId, ServiceTiming, Slug,
-    StaffId, StaffRegistry, StorageError, TenantId, WeeklySchedule,
+    DailyInterval, DisplayName, EmailPreferences, Locale, Professional, ReminderLead, Service,
+    ServiceId, ServiceTiming, Slug, StaffId, StaffRegistry, StorageError, TenantId, WeeklySchedule,
 };
 use uuid::Uuid;
 
@@ -141,6 +141,13 @@ fn settings() -> anyhow::Result<BusinessSettings> {
             SignedDuration::from_hours(2),
             DEFAULT_MAX_ACTIVE_PER_PHONE,
         )?,
+        // All of them, to try them with a mail server.
+        emails: EmailPreferences {
+            confirmation: true,
+            rescheduled: true,
+            cancelled: true,
+            reminder: Some(ReminderLead::new(24)?),
+        },
     })
 }
 
@@ -208,6 +215,7 @@ mod tests {
     use crate::database::tests::TempSqlite;
 
     use super::*;
+    use tempro_core::BookingEmail;
 
     async fn stored(store: &SqliteStore) -> Business {
         let business = store.load_business(DEMO_TENANT).await;
@@ -228,6 +236,9 @@ mod tests {
         );
         let business = stored(&db.store).await;
         assert_eq!(business.settings, settings().expect("settings"));
+        let emails = business.settings.emails;
+        assert!(BookingEmail::ALL.iter().all(|email| emails.allows(*email)));
+        assert_eq!(emails.reminder.map(ReminderLead::hours), Some(24));
         let mut expected = services().expect("services");
         expected.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
         assert_eq!(business.services, expected);

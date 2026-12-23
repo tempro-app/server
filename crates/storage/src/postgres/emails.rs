@@ -1,6 +1,7 @@
 //! Emails about a booking on PostgreSQL.
 
-use tempro_core::StorageError;
+use tempro_core::{BookingEmail, StorageError};
+use uuid::Uuid;
 
 use super::business::known;
 use super::{PgSession, limit_lock_wait};
@@ -12,5 +13,5 @@ impl EmailSession for PgSession {
         limit_lock_wait(&mut self.tx).await
     }
 
-    email_queries!("to_timestamp($4::bigint)");
+    email_queries!("to_timestamp($4::bigint)", "to_timestamp($7::bigint)");
 }

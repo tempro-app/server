@@ -132,7 +132,7 @@ mod tests {
             line.expect("sequence").parse::<i32>().expect("an integer")
         };
         let first = sequence("2026-12-23T00:00:00Z".parse().expect("timestamp"));
-        assert!(first > 0, "the file of the page has none, which means zero");
+        assert!(first > 0, "a file without one counts as zero");
         assert!(sequence(now() + SignedDuration::from_secs(1)) > sequence(now()));
         // The limits hold: RFC 5545 allows no more than an `i32`.
         assert_eq!(sequence(Timestamp::MIN), 0);

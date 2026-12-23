@@ -42,6 +42,7 @@ fn short() -> Timeouts {
     Timeouts {
         connect: Duration::from_secs(1),
         total: Duration::from_secs(2),
+        close: Duration::from_millis(200),
     }
 }
 
@@ -177,12 +178,107 @@ async fn failures_are_told_apart() {
     );
 }
 
+/// What the server said about the email is final. An accepted one that counted
+/// as a failure would be sent again.
+#[tokio::test]
+async fn the_goodbye_does_not_change_the_result() {
+    use DeliveryError::{Permanent, Temporary};
+    let cases: [(Replies, Result<(), DeliveryError>); 9] = [
+        (&[("QUIT", SILENCE)], Ok(())),
+        (&[("QUIT", CLOSE)], Ok(())),
+        (&[("QUIT", "554 no")], Ok(())),
+        (
+            &[(".", "552 no"), ("QUIT", SILENCE)],
+            Err(Permanent(REFUSED)),
+        ),
+        (
+            &[("DATA", "554 no"), ("QUIT", SILENCE)],
+            Err(Permanent(REFUSED)),
+        ),
+        (
+            &[("RCPT", "550 no"), ("QUIT", SILENCE)],
+            Err(Permanent(REFUSED)),
+        ),
+        (
+            &[("MAIL", "550 no"), ("QUIT", SILENCE)],
+            Err(Permanent(REFUSED)),
+        ),
+        (
+            &[(".", "451 no"), ("QUIT", SILENCE)],
+            Err(Temporary(DEFERRED)),
+        ),
+        (
+            &[("AUTH", "535 no"), ("QUIT", SILENCE)],
+            Err(Temporary(AUTHENTICATION)),
+        ),
+    ];
+    for (replies, expected) in cases {
+        let (sent, server) = send_to(replies).await;
+        assert_eq!(sent, expected, "{replies:?}");
+        assert_eq!(server.messages().len(), usize::from(expected.is_ok()));
+        assert_eq!(server.commands().last().map(String::as_str), Some("QUIT"));
+    }
+}
+
+/// A positive answer to another question is not a yes.
+#[tokio::test]
+async fn an_answer_out_of_place_is_not_an_acceptance() {
+    let cases: [Replies; 2] = [&[("DATA", "250 fine")], &[(".", "354 go on")]];
+    for replies in cases {
+        let (sent, server) = send_to(replies).await;
+        assert_eq!(
+            sent,
+            Err(DeliveryError::Temporary(CONNECTION)),
+            "{replies:?}"
+        );
+        assert!(server.messages().is_empty());
+    }
+}
+
+/// Whoever runs the mail server can correct what is missing.
+#[tokio::test]
+async fn what_the_server_lacks_is_not_the_fault_of_the_address() {
+    let without_login: Replies = &[("EHLO", "250-test\r\n250 SMTPUTF8")];
+    for (replies, tls) in [
+        (&[][..], SmtpTls::None),
+        (without_login, SmtpTls::None),
+        (&[], SmtpTls::StartTls),
+    ] {
+        let server = SmtpServer::start(replies).await;
+        let settings = SmtpSettings {
+            tls,
+            ..settings(&server)
+        };
+        let sender = SmtpSender::with(settings, short()).expect("sender");
+        let mut message = message();
+        message.to = EmailAddress::new("peluquería@mail.example").expect("email");
+        let sent = sender.send(&message).await;
+        assert_eq!(
+            sent,
+            Err(DeliveryError::Temporary(UNSUPPORTED)),
+            "{replies:?}"
+        );
+        assert!(server.messages().is_empty());
+    }
+    let able: Replies = &[(
+        "EHLO",
+        "250-test\r\n250-SMTPUTF8\r\n250-8BITMIME\r\n250 AUTH PLAIN",
+    )];
+    let server = SmtpServer::start(able).await;
+    let sender = SmtpSender::with(settings(&server), short()).expect("sender");
+    let mut message = message();
+    message.to = EmailAddress::new("peluquería@mail.example").expect("email");
+    assert_eq!(sender.send(&message).await, Ok(()));
+    assert_eq!(server.messages()[0].to, "peluquería@mail.example");
+}
+
 #[tokio::test]
 async fn a_slow_server_is_given_up_in_time_whatever_it_does() {
     let server = SmtpServer::start(&[(".", SILENCE)]).await;
     let timeouts = Timeouts {
         connect: Duration::from_mins(5),
         total: Duration::from_millis(500),
+        close: Duration::from_millis(200),
     };
     let sender = SmtpSender::with(settings(&server), timeouts).expect("sender");
     let started = Instant::now();
@@ -190,7 +286,7 @@ async fn a_slow_server_is_given_up_in_time_whatever_it_does() {
     assert_eq!(sent, Err(DeliveryError::Temporary(TIMEOUT)));
     assert!(started.elapsed() < Duration::from_secs(10));
     // Well below the minute a handler has.
-    assert!(TIMEOUTS.total <= Duration::from_secs(30));
+    assert!(TIMEOUTS.total + TIMEOUTS.close <= Duration::from_secs(35));
     assert!(TIMEOUTS.connect < TIMEOUTS.total);
 }
 
@@ -217,13 +313,7 @@ async fn nothing_is_sent_before_the_connection_is_encrypted() {
 async fn addresses_that_cannot_be_written_to_are_given_up() {
     let server = SmtpServer::start(&[]).await;
     let sender = SmtpSender::new(settings(&server)).expect("sender");
-    for address in [
-        "a,b@mail.example",
-        "a<b@mail.example",
-        "ana@-mail.example",
-        // Needs SMTPUTF8, which this server does not have.
-        "peluquería@mail.example",
-    ] {
+    for address in ["a,b@mail.example", "a<b@mail.example", "ana@-mail.example"] {
         let mut message = message();
         message.to = EmailAddress::new(address).expect("basic shape");
         let sent = sender.send(&message).await;

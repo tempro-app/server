@@ -113,6 +113,16 @@ describe('calendar files', () => {
     expect(file).toContain('\r\nDTEND:20300304T093000Z\r\n');
   });
 
+  test('rank with those of the emails: seconds since 2025', () => {
+    // The same instant and number as in the test of the emails.
+    const sequence = (now: string) =>
+      /\r\nSEQUENCE:(.*)\r\n/.exec(calendarFile(event, new Date(now)))?.[1];
+    expect(sequence('2030-03-02T09:00:00Z')).toBe('162982800');
+    expect(sequence('2025-01-01T00:00:01.9Z')).toBe('1');
+    // A device with a wrong clock.
+    expect(sequence('1970-01-01T00:00:00Z')).toBe('0');
+  });
+
   test('escape text', () => {
     expect(file).toContain('\r\nSUMMARY:Corte\\; barba\\, y \\\\ más\r\n');
     expect(file).toContain('\r\nDESCRIPTION:uno\\ndos\\nBEGIN:VALARM\r\n');

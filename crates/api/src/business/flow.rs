@@ -74,10 +74,11 @@ impl Managed {
     fn jobs<S>(
         &self,
         api: &BusinessApi<S>,
+        business: &Business,
         change: BookingChange,
     ) -> Result<Vec<NewJob>, ApiError> {
         let (customer, booking) = (&self.details.customer, self.details.appointment.booking);
-        api.email_jobs(customer, booking, change, self.now)
+        api.email_jobs(business, customer, booking, change, self.now)
     }
 
     fn with(mut self, appointment: AppointmentView) -> Self {
@@ -318,9 +319,10 @@ impl<S: BusinessStore> BusinessApi<S> {
     ) -> Result<Booked, ApiError> {
         let identity = self.identity()?;
         let change = BookingChange::Booked(command.start);
-        let jobs = self.email_jobs(&command.customer, identity.booking, change, now)?;
         for _ in 0..CONFIGURATION_ATTEMPTS {
             let business = self.load(tenant).await?;
+            let customer = &command.customer;
+            let jobs = self.email_jobs(&business, customer, identity.booking, change, now)?;
             let service = find_service(&business, command.service)?;
             let wanted = Wanted::service(&business, service, command.staff)?;
             let start = command.start;
@@ -332,7 +334,7 @@ impl<S: BusinessStore> BusinessApi<S> {
             }
             let record = BookingRecord {
                 service: business.booked(service),
-                customer: command.customer.clone(),
+                customer: customer.clone(),
                 source: BookingSource::Online,
                 manage_token: identity.token.hash(),
                 policy: business.settings.customer_policy,
@@ -348,7 +350,7 @@ impl<S: BusinessStore> BusinessApi<S> {
                 candidates,
                 record: Some(record.clone()),
                 idempotency,
-                jobs: jobs.clone(),
+                jobs,
             };
             match self.store.book(request).await {
                 Ok(outcome) if outcome.replayed => {
@@ -431,7 +433,7 @@ impl<S: BusinessStore> BusinessApi<S> {
         key: Option<IdempotencyKey>,
     ) -> Result<Managed, ApiError> {
         let business = self.load(managed.tenant).await?;
-        let jobs = managed.jobs(self, BookingChange::Cancelled)?;
+        let jobs = managed.jobs(self, &business, BookingChange::Cancelled)?;
         // A repeated request replays inside the command: an already
         // cancelled booking has nothing left to validate.
         let outcome = self
@@ -487,9 +489,9 @@ impl<S: BusinessStore> BusinessApi<S> {
             current.appointment.buffer_after(),
         )
         .map_err(|error| ApiError::internal(&error))?;
-        let jobs = managed.jobs(self, BookingChange::Rescheduled(start))?;
         for _ in 0..CONFIGURATION_ATTEMPTS {
             let business = self.load(managed.tenant).await?;
+            let jobs = managed.jobs(self, &business, BookingChange::Rescheduled(start))?;
             let wanted = Wanted {
                 staff: business
                     .active_staff()
@@ -520,7 +522,7 @@ impl<S: BusinessStore> BusinessApi<S> {
                 start,
                 customer_policy: Some(business.settings.customer_policy),
                 idempotency,
-                jobs: jobs.clone(),
+                jobs,
             };
             match self.store.reschedule(request).await {
                 Ok(outcome) => return Ok(outcome.appointment),

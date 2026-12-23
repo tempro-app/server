@@ -26,7 +26,7 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `crates/hub`, `crates/hub-client` | planned | Hub module and the client instances use to talk to it. |
 | `crates/jobs` | working | Worker of the database-backed job queue: at-least-once delivery, retries with backoff, leases that survive a crash. |
 | `crates/notify` | working | Emails to customers over SMTP: confirmation with a calendar file, reminder, change and cancellation, in Spanish and English. |
-| `crates/locale` | working | How prices, dates, times and phone numbers are written, shared by the pages and the emails. |
+| `crates/locale` | working | Languages, calling codes and how prices are written, for the pages and the emails, and dates and times for the emails. The pages format those in the browser. |
 | `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `--version`. The `api` role serves the public booking API; the `worker` role runs the job queue, which sends the emails to customers; the `realtime` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
 | `web/booking` | working | Browser and unit tests of the booking page. Its templates, scripts and styles are in `crates/api`, embedded in the binary without a build step. |
 | `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
@@ -218,11 +218,18 @@ address it was made with. The address is never taken from the request.
 
 ### Emails to customers
 
-With a mail server, customers who leave an email when they book get a
-confirmation with a calendar file, a reminder 24 hours before, and a message
-when the booking is moved or cancelled. They are in the language and time zone
-of the business. All but the cancellation have a private link that manages the
-booking, so whoever can read the email can also move or cancel it.
+With a mail server, customers who leave an email when they book can get a
+confirmation with a calendar file, a reminder, and a message when the booking is
+moved or cancelled. They are in the language and time zone of the business. All
+but the cancellation have a private link that manages the booking, so whoever
+can read the email can also move or cancel it.
+
+**Each business chooses** which of them its customers get, and how many hours
+before the appointment the reminder is sent (1 to 168). They are all off until
+it does, and turning one off also stops those that wait. The choice will be made
+in the panel, which does not exist yet; for now only the demo business has them
+on, with a reminder 24 hours before. The booking page does not ask for an email
+address when no email can be sent.
 
 ```sh
 TEMPRO_PUBLIC_URL=https://book.example      # required: the links start with it
@@ -240,10 +247,14 @@ role, which sends them.
 
 - An email may arrive twice, for example if the connection is lost just after
   the mail server accepted it. Both copies have the same `Message-ID`.
-- If the mail server fails, sending is tried again for about five hours, and
-  then given up (see the failed jobs in the logs).
-- Bookings made before the mail server was configured get no reminder, unless
-  they are moved afterwards.
+- If the mail server fails, sending is tried again for two and a half to five
+  hours, and then given up (see the failed jobs in the logs).
+- A reminder that is late is only sent while there is time for it: half of the
+  hours the business chose, and 2 hours at most.
+- Bookings made before the mail server was configured, or while the business
+  had reminders off, get no reminder unless they are moved afterwards.
+- An address gets at most about 20 emails about new or moved bookings from one
+  business in 24 hours, so nobody can fill the mailbox of somebody else.
 - After a rollback to a version without emails, the links of the emails
   already sent do not open the booking until the newer version is back. The
   link shown when booking always works.
@@ -252,7 +263,8 @@ In development, `docker compose -f compose.dev.yml --profile mail up -d --wait`
 starts [Mailpit](https://mailpit.axllent.org), which shows every email at
 <http://127.0.0.1:8025> and delivers none. Use `TEMPRO_SMTP__HOST=127.0.0.1`,
 `TEMPRO_SMTP__PORT=1025`, `TEMPRO_SMTP__TLS=none`, any sender, and
-`TEMPRO_PUBLIC_URL=http://127.0.0.1:8080`.
+`TEMPRO_PUBLIC_URL=http://127.0.0.1:8080`. A demo business created by an earlier
+version keeps its settings, so it sends none: use a new database.
 
 ### Protection against abuse
 

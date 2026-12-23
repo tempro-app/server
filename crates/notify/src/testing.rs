@@ -4,8 +4,9 @@ use jiff::{SignedDuration, Timestamp};
 use tempro_core::{
     Appointment, AppointmentId, AppointmentView, BookedService, BookingDetails, BookingId,
     BookingLinks, BookingPolicy, BookingSource, BufferPolicy, BusinessSettings, BusinessTimeZone,
-    Currency, Customer, CustomerName, CustomerPolicy, DisplayName, EmailAddress, EntryStatus,
-    Locale, ManageToken, PhoneNumber, Price, ServiceId, Slug, StaffId, TimeRange, WeeklySchedule,
+    Currency, Customer, CustomerName, CustomerPolicy, DisplayName, EmailAddress, EmailPreferences,
+    EntryStatus, Locale, ManageToken, PhoneNumber, Price, ServiceId, Slug, StaffId, TimeRange,
+    WeeklySchedule,
 };
 use uuid::Uuid;
 
@@ -60,6 +61,7 @@ pub(crate) fn settings(locale: &str) -> BusinessSettings {
         )
         .expect("policy"),
         customer_policy: CustomerPolicy::new(hour, 2).expect("policy"),
+        emails: EmailPreferences::default(),
     }
 }
 

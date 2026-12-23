@@ -315,7 +315,9 @@ impl<B: Backend> Engine<B> {
             appointment: moved,
             ..view_of(&stored)?
         };
-        insert_jobs(session, &request.jobs).await?;
+        if moved.start() != old.start() {
+            insert_jobs(session, &request.jobs).await?;
+        }
         remember(session, claim.as_ref(), &view).await?;
         Ok(Step::Commit(CommandOutcome {
             appointment: view,

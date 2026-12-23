@@ -76,6 +76,8 @@ pub(super) struct Shop {
     services: Vec<ServiceRow>,
     /// The professionals, as one text.
     team: String,
+    /// Whether there is a use for the address of the customer.
+    emails: bool,
     verified: bool,
     data: Embedded,
 }
@@ -83,6 +85,7 @@ pub(super) struct Shop {
 impl Shop {
     pub(super) fn new(
         business: &Business,
+        emails: bool,
         site_key: Option<&SiteKey>,
     ) -> Result<Self, serde_json::Error> {
         let settings = &business.settings;
@@ -120,6 +123,7 @@ impl Shop {
             name: settings.name.as_str().to_owned(),
             services,
             team: team.join(", "),
+            emails,
             verified: site_key.is_some(),
             data,
         })

@@ -53,6 +53,7 @@ fn confirmation(b: &Configured, booking: tempro_core::BookingId) -> EmailRequest
         email: BookingEmail::Confirmation,
         job: JobId::new(Uuid::new_v4()),
         now: now(),
+        next: JobId::new(Uuid::new_v4()),
         token: Some(token(Uuid::new_v4().as_u128()).hash()),
     }
 }

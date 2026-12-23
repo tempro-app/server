@@ -6,9 +6,10 @@ use jiff::{SignedDuration, Timestamp};
 use tempro_core::{
     AppointmentView, BookedService, BookingDetails, BookingId, BookingPolicy, BookingSource,
     BufferPolicy, Business, BusinessSettings, BusinessTimeZone, Currency, Customer, CustomerName,
-    CustomerPolicy, DailyInterval, DisplayName, EmailAddress, IdempotencyRequest, LoadedAgenda,
-    Locale, ManageTokenHash, Operation, PhoneNumber, Price, Professional, Service, ServiceId,
-    ServiceTiming, Slug, StaffId, StaffMember, StorageError, TenantId, TimeRange, WeeklySchedule,
+    CustomerPolicy, DailyInterval, DisplayName, EmailAddress, EmailPreferences, IdempotencyRequest,
+    LoadedAgenda, Locale, ManageTokenHash, Operation, PhoneNumber, Price, Professional,
+    ReminderLead, Service, ServiceId, ServiceTiming, Slug, StaffId, StaffMember, StorageError,
+    TenantId, TimeRange, WeeklySchedule,
 };
 use uuid::Uuid;
 
@@ -35,7 +36,7 @@ const MAY_EXCEED_CLOSING: &str = "may_exceed_closing";
 
 /// A stored value no domain constructor accepts. The value is not part of
 /// the message: it may be personal data.
-fn invalid<E>(column: &'static str) -> impl FnOnce(E) -> StorageError {
+pub(super) fn invalid<E>(column: &'static str) -> impl FnOnce(E) -> StorageError {
     move |_| corrupt(format!("invalid {column}"))
 }
 
@@ -83,6 +84,7 @@ fn schedule_of(
 fn settings_row(settings: &BusinessSettings) -> SettingsRow {
     let policy = &settings.booking_policy;
     let customer = &settings.customer_policy;
+    let emails = &settings.emails;
     SettingsRow {
         slug: settings.slug.as_str().to_owned(),
         name: settings.name.as_str().to_owned(),
@@ -99,6 +101,10 @@ fn settings_row(settings: &BusinessSettings) -> SettingsRow {
         max_advance: policy.max_advance().as_secs(),
         min_notice: customer.min_notice().as_secs(),
         max_active_per_phone: i64::from(customer.max_active_per_phone()),
+        email_confirmation: emails.confirmation,
+        email_rescheduled: emails.rescheduled,
+        email_cancelled: emails.cancelled,
+        email_reminder_hours: emails.reminder.map(|lead| lead.hours().into()),
     }
 }
 
@@ -129,6 +135,19 @@ fn settings_of(
         .map_err(invalid("booking policy"))?,
         customer_policy: CustomerPolicy::new(secs(row.min_notice), limit)
             .map_err(invalid("customer policy"))?,
+        emails: preferences_of(row)?,
+    })
+}
+
+pub(super) fn preferences_of(row: &SettingsRow) -> Result<EmailPreferences, StorageError> {
+    let hours = row.email_reminder_hours.map(u8::try_from).transpose();
+    let reminder = hours.map_err(invalid("email_reminder_hours"))?;
+    let reminder = reminder.map(ReminderLead::new).transpose();
+    Ok(EmailPreferences {
+        confirmation: row.email_confirmation,
+        rescheduled: row.email_rescheduled,
+        cancelled: row.email_cancelled,
+        reminder: reminder.map_err(invalid("email_reminder_hours"))?,
     })
 }
 

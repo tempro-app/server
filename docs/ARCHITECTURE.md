@@ -53,8 +53,9 @@ replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
   services (availability) and **ports** (traits) such as `BookingStore`,
   `JobQueue`, `HumanVerifier`, `EmailSender`, `Clock`.
 - Adapters implement ports and depend on core, never the other way around.
-- `tempro-locale` is pure too: how prices, dates and phone numbers are written
-  in each language. The pages and the emails share it, so they say the same.
+- `tempro-locale` is pure too: languages, calling codes and how prices are
+  written, for the pages and the emails, and dates and times for the emails. The
+  pages format dates and times in the browser, with `Intl`.
 - All time logic uses `jiff`: civil times in the business time zone are
   converted to absolute instants with explicit DST handling.
 
@@ -351,6 +352,12 @@ in the `Authorization` header. The device also keeps it in `localStorage` until
 the link expires or the booking is cancelled. The customer's name, phone and
 email are kept there without expiry. "Forget my details" removes everything.
 
+**Email address.** The form only asks for one where the business sends some
+email and there is a mail server. Elsewhere the server puts an empty hidden list
+in the place of the field, whose value is always empty: the scripts are the
+same, and an address remembered from an earlier booking is neither shown nor
+sent. The JSON API accepts an address in any case.
+
 **Writes.** Each has an `Idempotency-Key` that is kept, across reloads too,
 while the content is the same; `sessionStorage` holds it with the content, so
 with the customer's details, until it succeeds or is forgotten. If the result is
@@ -382,16 +389,17 @@ written in the transaction of that command. It exists if and only if the
 command does, and a restart does not lose it. The `worker` role runs it. There
 is no other service to operate, on SQLite or on PostgreSQL.
 
-**Kinds.** Today only the [emails to customers](#emails-to-customers), and only
-with a mail server. Without one the API stores no job, and the worker, without
+**Kinds.** Today only the [emails to customers](#emails-to-customers) that each
+business chose, and only with a mail server. Without one the API stores no job, and the worker, without
 handlers, logs it once and never reads the database.
 
 **Pieces.** `tempro-core` has the values (`NewJob`, `JobKind`, `JobPayload`),
 the retry policy (a pure function) and the port `JobQueue`; `tempro-storage`
 implements it; `tempro-jobs` has the worker, over the port only.
 `BookRequest`, `RescheduleRequest` and `CancelRequest` carry the `jobs` to
-store. A command that fails or replays stores none, nor does cancelling an
-appointment that was already cancelled.
+store. A command that fails or replays stores none, nor does one that changes
+nothing: cancelling what was already cancelled, or moving an appointment to the
+start it has.
 
 **Payloads** hold identifiers only, never a name, a phone, an email or a
 token. `JobPayload::of_ids` is the only way to make a new one; what is read
@@ -469,8 +477,17 @@ worker never takes the write lock.
 
 ## Emails to customers
 
-A customer who left an email gets a confirmation, a reminder 24 hours before,
-and a message when the booking moves or is cancelled.
+A customer who left an email can get a confirmation, a reminder, and a message
+when the booking moves or is cancelled. The operator of the server provides the
+mail server; each business decides which of them its customers get.
+
+**Preferences.** `EmailPreferences`, part of the settings of a business: the
+confirmation, the change and the cancellation, each on or off, and how long
+before the appointment the reminder is sent, from 1 to 168 whole hours, if at
+all. Everything is off until the business chooses, also in settings from before
+the emails and in those saved by the previous version. There is no endpoint to
+change them yet: the panel will. The demo business has all of them, with a
+reminder 24 hours before.
 
 **Pieces.** `tempro-core` (`booking_email`) decides which jobs a command stores
 and whether an email still makes sense when its turn comes; both are pure
@@ -478,21 +495,40 @@ functions. `tempro-storage` implements `BookingEmailStore`; `tempro-notify` has
 the handlers, the content and `EmailSender` over SMTP (`lettre`, with `rustls`
 and the certificates of the system).
 
-**Storing.** The API adds the jobs to the command when emails are on and the
-customer left an address: the message, due at once, and for a new start also a
-reminder, unless it is less than 24 hours away. The payload is the booking id.
+**Storing.** The API adds the jobs to the command when there is a mail server,
+the customer left an address and the business wants the email: the message, due
+at once, and for a new start also a reminder, unless the start is closer than
+that. The payload is the booking id.
 
-**Sending.** The handler reads the booking again, and the current state
-decides. Nothing ever searches for an older job to delete it:
+**Sending.** The transaction that prepares the email reads the booking and the
+preferences again, and the current state decides. Turning an email off thus
+also stops those that wait. Nothing ever searches for an older job to delete it:
 
 | Email | Not sent when |
 |---|---|
-| Any | The booking or its email is gone, or the appointment began |
-| Confirmation, change | The booking is cancelled |
-| Reminder | It is cancelled, it moved to a start more than 24 hours away, or another job already reminded of this start |
+| Any | The booking or its email is gone, the business turned it off, or the appointment began |
+| Confirmation, change | The booking is cancelled, or the address got 20 of these in the last 24 hours |
+| Reminder | It is cancelled, it is too early, too little time is left (half the lead, 2 hours at most), or another job already reminded of this start |
 | Cancellation | The booking is not cancelled |
 
-A late confirmation therefore tells the current time, not the first one.
+A late confirmation therefore tells the current time, not the first one. A
+reminder that was held up, or whose appointment moved closer, is not sent
+minutes before the start.
+
+**A reminder that is too early** is not lost: the appointment moved to a later
+start, or the business chose a shorter lead. The same transaction stores another
+job for the right time, always in the future, so jobs never follow each other
+without a wait. There may then be several jobs for one start, and the rule of
+the earlier reminder leaves one email. A job that already tried to send for this
+start goes on trying, even if the lead is shorter now.
+
+**Limit per address.** Whoever books can give the address of somebody else and
+move the booking again and again. So a confirmation or a change is not sent when
+20 other jobs stored a token for one of those in the last 24 hours, for any
+booking of the business with the same address, in upper or lower case. Attempts
+of one job count once and do not stop it. Emails about different bookings
+prepared at the same moment do not see each other, so the limit may be exceeded
+by a few: as many as jobs run at once.
 
 **Manage links.** Only the hash of a manage token is stored, so an email cannot
 repeat the one the customer already has. Each attempt makes a new token, stores
@@ -507,9 +543,10 @@ accepted until the newer version is back.
 **Delivery** is at least once, so an email can be repeated: when the connection
 is lost after the server accepted it, nobody knows. The `Message-ID` comes from
 the job id and is the same in every attempt. An attempt takes 30 seconds at
-most, half the limit of a handler. What may pass (no connection, time out,
-4xx, a refused login, which someone can correct) is tried again, 12 times in
-about five hours; any other 5xx is final. Codes such as `smtp_connection` are
+most, half the limit of a handler, plus 2 to say goodbye: what the server said
+about the email stands, even if it never answers to `QUIT`. What may pass (no connection, time out,
+4xx, a refused login or a missing extension, which someone can correct) is tried
+12 times, over two and a half to five hours because the waits have a random part; any other 5xx is final. Codes such as `smtp_connection` are
 all that is stored or logged: the words of the mail server may repeat the
 address of the customer.
 
@@ -518,13 +555,21 @@ language and the time zone of the business. Nothing remote: no images, scripts
 or tracking. The sender shows the name of the business. The name of the
 customer is not in it: anybody can book with the address of someone else, and
 the name would carry their words to that person. The calendar file has the same
-`UID` as the one of the booking page and a `SEQUENCE` that grows with time, so
+`UID` as the one of the booking page, and both have a `SEQUENCE` that grows with
+time (seconds since 2025), so
 calendars move the event instead of adding another; it has no link.
 
 **Limits**
 
-- Bookings made before emails were turned on have no reminder until they move.
+- A booking made while there were no reminders (the business had them off, there
+  was no mail server, or the version had no emails) has none until it moves.
+  One that had a reminder waiting and is moved to a later start meanwhile keeps
+  it; moved to an earlier one, it may get none.
+- A longer lead applies to the bookings made or moved from then on. A reminder
+  that already waits is sent at its first time.
 - Addresses with letters outside ASCII need a mail server with `SMTPUTF8`.
+- The calendar file of the page uses the clock of the device; if that is wrong,
+  a calendar may take an older file for the newest.
 - A message accepted by the mail server and returned later is not noticed.
 
 ## Persistence decisions

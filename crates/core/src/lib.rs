@@ -22,6 +22,7 @@ pub mod booking;
 pub mod booking_email;
 pub mod business;
 pub mod customer;
+pub mod email_preferences;
 pub mod ids;
 pub mod job;
 pub mod manage_token;
@@ -44,13 +45,15 @@ pub use booking::{
     cancel_payload_hash, reschedule_payload_hash,
 };
 pub use booking_email::{
-    BOOKING_ID_FIELD, BookingChange, BookingEmail, EmailSkip, REMINDER_LEAD, REMINDER_TOLERANCE,
+    BOOKING_ID_FIELD, BookingChange, BookingEmail, EmailSkip, NEWS_LIMIT, NEWS_PERIOD,
+    REMINDER_TOLERANCE, reminder_job,
 };
 pub use business::{
     Business, BusinessError, BusinessSettings, BusinessTimeZone, Currency, DisplayName, Locale,
     Professional, Service, Slug, StaffMember,
 };
 pub use customer::{Customer, CustomerError, CustomerName, EmailAddress, PhoneNumber};
+pub use email_preferences::{EmailPreferences, EmailPreferencesError, ReminderLead};
 pub use ids::{
     AppointmentId, BlockId, BookingId, IdempotencyKey, JobId, ServiceId, StaffId, TenantId, UserId,
 };

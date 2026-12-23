@@ -21,7 +21,7 @@ fn written(
         booking,
         business,
         token: email.has_manage_link().then_some(&token),
-        now: start() - tempro_core::REMINDER_LEAD,
+        now: start() - jiff::SignedDuration::from_hours(24),
     };
     draft.write(&Links).expect("templates")
 }

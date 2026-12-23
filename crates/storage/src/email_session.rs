@@ -13,6 +13,7 @@ pub(crate) struct EmailTokenRow {
     pub(crate) job: Uuid,
     pub(crate) purpose: &'static str,
     pub(crate) start: i64,
+    pub(crate) created: i64,
 }
 
 /// Emails inside the transaction of a tenant.
@@ -21,11 +22,22 @@ pub(crate) trait EmailSession: Send {
     /// always does.
     fn limit_lock_wait(&mut self) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// Whether another job stored a token for the same purpose and start.
-    fn has_token_of_another_job(
+    /// The job that stored a token to remind of this start, if any did.
+    fn job_that_reminded(
         &mut self,
-        row: &EmailTokenRow,
-    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+        booking: Uuid,
+        start: i64,
+    ) -> impl Future<Output = Result<Option<Uuid>, StorageError>> + Send;
+
+    /// How many other jobs stored a token after `since` to tell the same
+    /// address about a new or moved booking. Upper and lower case count as the
+    /// same, outside ASCII only as far as the database knows them.
+    fn count_news_of_other_jobs(
+        &mut self,
+        job: Uuid,
+        address: &str,
+        since: i64,
+    ) -> impl Future<Output = Result<i64, StorageError>> + Send;
 
     fn insert_email_token(
         &mut self,
@@ -34,37 +46,63 @@ pub(crate) trait EmailSession: Send {
 }
 
 /// [`EmailSession`] for a session with `tx` and `tenant` fields. The SQL only
-/// differs in how a bound instant (`$start`) is written.
+/// differs in how a bound instant is written: the fourth parameter
+/// (`$fourth`) and the seventh.
 macro_rules! email_queries {
-    ($start:literal) => {
-        async fn has_token_of_another_job(
+    ($fourth:literal, $seventh:literal) => {
+        // The first one keeps every other job from storing a token.
+        async fn job_that_reminded(
             &mut self,
-            row: &EmailTokenRow,
-        ) -> Result<bool, StorageError> {
-            let found = db(sqlx::query(concat!(
-                "SELECT 1 FROM booking_email_tokens \
+            booking: Uuid,
+            start: i64,
+        ) -> Result<Option<Uuid>, StorageError> {
+            db(sqlx::query_scalar(concat!(
+                "SELECT job_id FROM booking_email_tokens \
                  WHERE tenant_id = $1 AND booking_id = $2 AND purpose = $3 AND start_at = ",
-                $start,
-                " AND job_id <> $5 LIMIT 1"
+                $fourth,
+                " LIMIT 1"
             ))
             .bind(self.tenant)
-            .bind(row.booking)
-            .bind(row.purpose)
-            .bind(row.start)
-            .bind(row.job)
+            .bind(booking)
+            .bind(BookingEmail::Reminder.as_str())
+            .bind(start)
             .fetch_optional(&mut *self.tx)
-            .await)?;
-            Ok(found.is_some())
+            .await)
+        }
+
+        // By time first: a business sends few emails a day.
+        async fn count_news_of_other_jobs(
+            &mut self,
+            job: Uuid,
+            address: &str,
+            since: i64,
+        ) -> Result<i64, StorageError> {
+            db(sqlx::query_scalar(concat!(
+                "SELECT COUNT(DISTINCT t.job_id) FROM booking_email_tokens t \
+                 JOIN bookings b ON b.tenant_id = t.tenant_id AND b.id = t.booking_id \
+                 WHERE t.tenant_id = $1 AND t.created_at > ",
+                $fourth,
+                " AND t.purpose IN ('confirmation', 'rescheduled') AND t.job_id <> $2 \
+                 AND lower(b.customer_email) = lower($3)"
+            ))
+            .bind(self.tenant)
+            .bind(job)
+            .bind(address)
+            .bind(since)
+            .fetch_one(&mut *self.tx)
+            .await)
         }
 
         async fn insert_email_token(&mut self, row: &EmailTokenRow) -> Result<(), StorageError> {
             known(
                 sqlx::query(concat!(
                     "INSERT INTO booking_email_tokens \
-                     (tenant_id, booking_id, purpose, start_at, job_id, token_hash) \
+                     (tenant_id, booking_id, purpose, start_at, job_id, token_hash, created_at) \
                      VALUES ($1, $2, $3, ",
-                    $start,
-                    ", $5, $6)"
+                    $fourth,
+                    ", $5, $6, ",
+                    $seventh,
+                    ")"
                 ))
                 .bind(self.tenant)
                 .bind(row.booking)
@@ -72,6 +110,7 @@ macro_rules! email_queries {
                 .bind(row.start)
                 .bind(row.job)
                 .bind(&row.token_hash)
+                .bind(row.created)
                 .execute(&mut *self.tx)
                 .await,
             )
