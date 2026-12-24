@@ -35,6 +35,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   holidays of the business and the vacations of a professional). Each change
   says in `If-Match` which version it is based on, so nobody overwrites the
   change of somebody else. There are no panel pages yet.
+- Owners and admins manage the members of the business, under
+  `/v1/panel/businesses/{slug}/members`: who signs in, with which role and as
+  which professional. Only the owner adds, changes or removes admins, and the
+  owner stays. It takes effect with the next request of the member.
+- Migration PostgreSQL 0008: lets the application remove members and change
+  their role and professional. It only grants; SQLite needs none.
 - The public availability, booking and rescheduling respect the days off.
   Appointments that were there stay, and adding a day off says how many it
   affects.

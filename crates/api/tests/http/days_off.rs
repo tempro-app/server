@@ -50,7 +50,7 @@ where
 
     let added = desk.add(day_off(MONDAY, MONDAY)).await.ok(201);
     let id = added["id"].as_str().expect("id").to_owned();
-    assert_eq!(added["version"], 4);
+    assert_eq!(added["version"], 5);
     assert_eq!(added["affected_appointments"], 1);
     let stored = desk.configuration().await;
     let expected = json!({
@@ -89,7 +89,7 @@ where
 
     let path = format!("days-off/{id}");
     let removed = desk.change(Method::DELETE, &path, None).await.ok(200);
-    assert_eq!(removed, json!({ "version": 5 }));
+    assert_eq!(removed, json!({ "version": 6 }));
     assert_eq!(desk.starts(MONDAY, "").await, open);
     let again = desk.change(Method::DELETE, &path, None).await;
     assert_eq!(again.code(), (404, "day_off_not_found"));

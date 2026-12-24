@@ -6,7 +6,9 @@ use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use tempro_core::{CustomerError, DayOffError, LimitError, StorageError, VerificationError};
+use tempro_core::{
+    CustomerError, DayOffError, LimitError, StorageError, TeamError, VerificationError,
+};
 
 use crate::business::dto::DayDto;
 
@@ -68,6 +70,7 @@ errors! {
     STAFF_NOT_FOUND = NOT_FOUND, "staff_not_found",
         "The professional does not exist or is not available for this.";
     DAY_OFF_NOT_FOUND = NOT_FOUND, "day_off_not_found", "The day off does not exist.";
+    MEMBER_NOT_FOUND = NOT_FOUND, "member_not_found", "The business has no such member.";
     /// Missing, malformed, unknown, expired and foreign tokens all look the
     /// same.
     INVALID_MANAGE_TOKEN = UNAUTHORIZED, "invalid_manage_token",
@@ -105,6 +108,9 @@ errors! {
         "A day off has 1 to 366 days in order, has not ended, and ends within 1830 days.";
     INVALID_REASON = UNPROCESSABLE_ENTITY, "invalid_reason",
         "The reason must have 1 to 200 characters and no control characters.";
+    /// An unknown one, or that of owner for somebody else.
+    INVALID_ROLE = UNPROCESSABLE_ENTITY, "invalid_role",
+        "The role must be admin or professional. Only the owner has, and keeps, the role of owner.";
     INVALID_PHONE = UNPROCESSABLE_ENTITY, "invalid_phone",
         "The phone must be international: +, the country code and 8 to 15 digits in total.";
     INVALID_EMAIL = UNPROCESSABLE_ENTITY, "invalid_email", "The email is not a valid address.";
@@ -123,7 +129,13 @@ errors! {
         "It is too late to change the booking online. Contact the business.";
     BOOKING_CANCELLED = CONFLICT, "booking_cancelled",
         "The booking is cancelled and cannot be moved.";
-    /// Services, professionals or days off.
+    ALREADY_MEMBER = CONFLICT, "already_member",
+        "The email is already a member of this business.";
+    STAFF_ALREADY_LINKED = CONFLICT, "staff_already_linked",
+        "Another member is this professional. Unlink that member first.";
+    OWNER_REQUIRED = CONFLICT, "owner_required",
+        "The owner of the business cannot be removed or get another role.";
+    /// Services, professionals, days off or members.
     LIMIT_REACHED = CONFLICT, "limit_reached",
         "The business has as many of these as it can have.";
     /// Nothing was written: whoever asks has not seen the last change.
@@ -211,6 +223,24 @@ impl From<DayOffError> for ApiError {
     }
 }
 
+impl From<TeamError> for ApiError {
+    fn from(error: TeamError) -> Self {
+        match error {
+            // Since the request was let in. The same as from now on.
+            TeamError::NotAMember => Self::BUSINESS_NOT_FOUND,
+            TeamError::Forbidden => Self::FORBIDDEN,
+            TeamError::StaleVersion => Self::CONFIGURATION_CHANGED,
+            TeamError::UnknownMember => Self::MEMBER_NOT_FOUND,
+            TeamError::RoleNotGiven => Self::INVALID_ROLE,
+            TeamError::OwnerStays => Self::OWNER_REQUIRED,
+            TeamError::AlreadyMember => Self::ALREADY_MEMBER,
+            TeamError::UnknownStaff => Self::STAFF_NOT_FOUND,
+            TeamError::StaffTaken => Self::STAFF_ALREADY_LINKED,
+            TeamError::Limit(limit) => limit.into(),
+        }
+    }
+}
+
 impl From<VerificationError> for ApiError {
     fn from(error: VerificationError) -> Self {
         match error {
@@ -234,6 +264,8 @@ impl From<StorageError> for ApiError {
             StorageError::StaleVersion => Self::CONFIGURATION_CHANGED,
             StorageError::UnknownService => Self::SERVICE_NOT_FOUND,
             StorageError::LimitExceeded(limit) => limit.into(),
+            StorageError::AlreadyMember => Self::ALREADY_MEMBER,
+            StorageError::Team(refused) => refused.into(),
             StorageError::Unavailable(_) => {
                 tracing::warn!(%error, "storage temporarily unavailable");
                 Self::TEMPORARILY_UNAVAILABLE

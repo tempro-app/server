@@ -11,8 +11,9 @@ Short overview of the server.
 > `tempro-turnstile` verifies new bookings with Cloudflare;
 > `tempro-jobs` runs the [job queue](#job-queue), and `tempro-notify` sends the
 > [emails to customers](#emails-to-customers) from it. Members of a business can
-> [sign in to the panel](#signing-in-to-the-panel), whose API has nothing else
-> yet. The rest of the panel, realtime and the `hub`, `hub-client` and `identity`
+> [sign in to the panel](#signing-in-to-the-panel), whose API manages
+> [the business](#managing-the-business-from-the-panel) and
+> [its members](#managing-the-members). The agenda and the pages of the panel, realtime and the `hub`, `hub-client` and `identity`
 > crates are not implemented yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
@@ -469,8 +470,8 @@ that of the codes to sign in, whose transaction also opens the tables of
 The application role can update the columns of the progress, not the kind, the
 payload or the tenant.
 These transactions, those that prepare an email and, in the panel, a request for
-a code, signing out everywhere and a change of the configuration, wait 10 seconds at most for a lock
-(`lock_timeout`, local to the transaction), less than the limit of a
+a code, signing out everywhere and a change of the configuration or the members,
+wait 10 seconds at most for a lock (`lock_timeout`, local to the transaction), less than the limit of a
 call: a blocked worker lets go of its connection and tries again.
 
 **SQLite.** `BEGIN IMMEDIATE`, after a read that finds something due: an idle
@@ -604,8 +605,8 @@ itself does not use them yet. The rules are in `tempro-core` (`member`,
 several. `professional`: only their own agenda, through the optional link to a
 staff row. `admin`: manages the business. `owner`: everything, also naming
 admins. A unique index allows one owner per business. The operator adds that
-one with `tempro owner add`; nothing else changes or removes members yet, and the
-application role has no grant for it.
+one with `tempro owner add`; the others are [managed from the
+panel](#managing-the-members).
 
 **Codes.** Whoever asks for a code gets a *challenge*, 32 random bytes that only
 that browser has, and the member gets the code. Signing in takes both.
@@ -761,6 +762,7 @@ within, because a `PUT` replaces the whole of it: as it was, it is refused.
 | Services, inactive ones too | 200 | `409 limit_reached` |
 | Professionals, inactive ones too | 100 | `409 limit_reached` |
 | Days off that have not ended, of everybody | 500 | `409 limit_reached` |
+| Members, the owner included | 200 | `409 limit_reached` |
 | Duration of a service | 12 hours | `422 invalid_service` |
 | Buffer | 4 hours | `422 invalid_service` |
 | Price | 10,000,000 minor units | `422 invalid_service` |
@@ -786,6 +788,58 @@ booking it takes on a day off is kept, like any made before it.
 - Shortening the hours or a shift, or making somebody inactive, does not say how
   many appointments it leaves outside.
 - There are no special opening hours for one date.
+
+### Managing the members
+
+| Endpoint | What it does |
+|---|---|
+| `GET /members` | Everybody with their role and professional, and the `version` |
+| `POST /members` | Adds a member: email, role and professional, if any |
+| `PUT /members/{id}` | Replaces the role and the professional |
+| `DELETE /members/{id}` | Removes the member |
+
+They need `Permission::ManageBusiness` and use the same version as the rest of
+the configuration, so everything above about who gets in and `If-Match` holds. A
+change raises `config_version` but not the versions of the staff rows: no booking
+depends on it. The email never changes, because it is who the member is. Nobody
+is told that they were added or removed.
+
+**Who may change whom.** `Permission::NameAdmins`, which only the owner has, is
+needed when the member is an admin or the owner before the change, or an admin
+after it. An admin therefore manages professionals only, and cannot change their
+own row. The ownership does not move: nobody is given the role `owner`
+(`422 invalid_role`), and the owner cannot be removed or get another role
+(`409 owner_required`). The owner may be a professional too, and only they say
+which one.
+
+**Decided when it is written.** `Team::check` in `tempro-core` is the whole
+decision. It runs in the transaction of the write, under the configuration lock,
+with the members read there, and gets the id of whoever asks, not their role. So
+an admin who is removed or demoted while their change waits does not make it.
+
+**A professional is one member at most** (`409 staff_already_linked`). It has to
+be one that the panel shows, active or not; any other id, also of another
+business, is `404 staff_not_found`. No constraint enforces the single link: it is
+checked under the lock. `tempro owner add` takes the same lock and raises the
+version, if the business has settings.
+
+**Other businesses.** Adding an email that belongs to another business is like
+adding any other, and says nothing about it. Removing a member deletes the row
+and keeps their sessions, which belong to the email and may serve other
+businesses; here the next request is `404`. A code already sent opens nothing for
+who is no member anywhere.
+
+**Row-level security.** The application role may delete members and update only
+`role` and `staff_id`. The policy that shows the memberships of an email is only
+for `SELECT`, so it lets nobody write in another business.
+
+**Limitations.**
+
+- An owner who loses their email account cannot be replaced from the panel or
+  with `tempro owner add`.
+- During a deployment, `tempro owner add` of the previous binary neither takes
+  the lock nor raises the version.
+- The limit does not apply to `tempro owner add`, which adds only the owner.
 
 ## Persistence decisions
 

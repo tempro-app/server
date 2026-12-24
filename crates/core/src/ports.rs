@@ -54,6 +54,7 @@ use crate::days_off::DayRange;
 use crate::ids::{AppointmentId, BlockId, BookingId, IdempotencyKey, StaffId, TenantId, UserId};
 use crate::job::NewJob;
 use crate::schedule::WeeklySchedule;
+use crate::team::TeamError;
 use crate::time_range::TimeRange;
 
 pub use business::{
@@ -404,6 +405,9 @@ pub enum StorageError {
     /// The email is a member of the business already.
     #[error("the email is already a member of the business")]
     AlreadyMember,
+    /// The change to the members of the business is refused.
+    #[error("change to the members refused: {0}")]
+    Team(TeamError),
     /// The range to block overlaps active appointments; move or cancel them.
     #[error("the range overlaps {} active appointment(s)", .0.len())]
     BlockConflict(Vec<ConflictingAppointment>),
@@ -431,6 +435,18 @@ pub enum StorageError {
     /// The database failed. The message never includes connection details.
     #[error("storage backend failure: {0}")]
     Backend(String),
+}
+
+/// What other changes can fail with too keeps its own error.
+impl From<TeamError> for StorageError {
+    fn from(error: TeamError) -> Self {
+        match error {
+            TeamError::StaleVersion => Self::StaleVersion,
+            TeamError::AlreadyMember => Self::AlreadyMember,
+            TeamError::Limit(limit) => Self::LimitExceeded(limit),
+            other => Self::Team(other),
+        }
+    }
 }
 
 /// Appointment commands. Every command runs in one transaction.

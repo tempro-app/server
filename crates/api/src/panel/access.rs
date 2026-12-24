@@ -8,7 +8,7 @@ mod tests;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use tempro_core::{MemberEmail, Membership, Permission, StaffId, TenantId};
+use tempro_core::{MemberEmail, Membership, Permission, StaffId, TenantId, UserId};
 
 use super::{PanelApi, PanelStore};
 use crate::business::extract::SlugPath;
@@ -67,9 +67,10 @@ impl Acting {
     }
 }
 
-/// The business a member with [`Permission::ManageBusiness`] acts on. An
-/// extractor, so that nobody else learns what is wrong with their request.
-pub(super) struct Managing(pub(super) TenantId);
+/// The business a member with [`Permission::ManageBusiness`] acts on, and that
+/// member. An extractor, so that nobody else learns what is wrong with their
+/// request.
+pub(super) struct Managing(pub(super) TenantId, pub(super) UserId);
 
 impl<S: PanelStore> FromRequestParts<PanelApi<S>> for Managing {
     type Rejection = ApiError;
@@ -77,7 +78,7 @@ impl<S: PanelStore> FromRequestParts<PanelApi<S>> for Managing {
     async fn from_request_parts(parts: &mut Parts, api: &PanelApi<S>) -> Result<Self, ApiError> {
         let acting = Acting::from_request_parts(parts, api).await?;
         acting.require(Permission::ManageBusiness)?;
-        Ok(Self(acting.0.tenant))
+        Ok(Self(acting.0.tenant, acting.0.member))
     }
 }
 

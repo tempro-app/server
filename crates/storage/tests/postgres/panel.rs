@@ -18,7 +18,7 @@ use super::{app_conn, code, postgres, set_tenant};
 const PANEL: [&str; 3] = ["panel_codes", "panel_sessions", "panel_devices"];
 const EVA: &str = "eva@salon.example";
 
-async fn set(conn: &mut PgConnection, name: &str, value: &str) {
+pub(super) async fn set(conn: &mut PgConnection, name: &str, value: &str) {
     sqlx::query("SELECT set_config($1, $2, true)")
         .bind(name)
         .bind(value)
@@ -174,13 +174,15 @@ async fn a_removed_member_has_nothing_left_at_once() {
 }
 
 #[tokio::test]
-async fn nobody_changes_a_member_yet_and_codes_keep_their_owner() {
+async fn members_and_codes_keep_their_email() {
     let env = require_pg!();
     let [a, _] = two_owners(&env).await;
     let mut conn = app_conn(&env).await;
     for sql in [
-        "UPDATE members SET role = 'admin'",
-        "DELETE FROM members",
+        "UPDATE members SET email = 'x@y.example'",
+        "UPDATE members SET id = gen_random_uuid()",
+        "UPDATE members SET tenant_id = gen_random_uuid()",
+        "UPDATE members SET created_at = now()",
         "UPDATE panel_codes SET email = 'x@y.example'",
         "UPDATE panel_sessions SET email = 'x@y.example'",
         "UPDATE panel_devices SET email = 'x@y.example'",
@@ -195,7 +197,7 @@ async fn nobody_changes_a_member_yet_and_codes_keep_their_owner() {
 }
 
 /// Waits until `count` connections of this database wait for a lock.
-async fn blocked(env: &PostgresEnv, count: i64) {
+pub(super) async fn blocked(env: &PostgresEnv, count: i64) {
     for _ in 0..500 {
         let waiting: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity \

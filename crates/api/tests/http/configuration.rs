@@ -119,12 +119,13 @@ pub(super) fn holiday() -> Value {
     json!({ "first_day": "2030-03-04", "last_day": "2030-03-04" })
 }
 
-/// Every endpoint with a request that works.
+/// Every endpoint with a valid request. All work but the last one: the owner
+/// stays.
 pub(super) fn endpoints<S: Store + BusinessStore + PanelStore>(
     desk: &Desk<S>,
     day_off: &str,
 ) -> Vec<(Method, String, Option<Value>)> {
-    let (service, staff) = (desk.service(), desk.staff());
+    let (service, staff, owner) = (desk.service(), desk.staff(), desk.panel.owner);
     vec![
         (Method::GET, "configuration".to_owned(), None),
         (Method::POST, "services".to_owned(), Some(service_body())),
@@ -150,7 +151,30 @@ pub(super) fn endpoints<S: Store + BusinessStore + PanelStore>(
         ),
         (Method::POST, "days-off".to_owned(), Some(holiday())),
         (Method::DELETE, format!("days-off/{day_off}"), None),
+        (Method::GET, "members".to_owned(), None),
+        (
+            Method::POST,
+            "members".to_owned(),
+            Some(
+                json!({ "email": "new@salon.example", "role": "professional", "staff_id": staff }),
+            ),
+        ),
+        (
+            Method::PUT,
+            format!("members/{owner}"),
+            Some(json!({ "role": "owner", "staff_id": staff })),
+        ),
+        (Method::DELETE, format!("members/{owner}"), None),
     ]
+}
+
+/// Those that change something.
+pub(super) fn changes<S: Store + BusinessStore + PanelStore>(
+    desk: &Desk<S>,
+    day_off: &str,
+) -> impl Iterator<Item = (Method, String, Option<Value>)> + use<S> {
+    let endpoints = endpoints(desk, day_off).into_iter();
+    endpoints.filter(|(method, ..)| method != Method::GET)
 }
 
 pub(super) async fn new_holiday<S: Store + BusinessStore + PanelStore>(
@@ -167,7 +191,7 @@ where
     let mut desk = Desk::new(store).await;
     let (service, staff) = (desk.service(), desk.staff());
     let mut found = desk.configuration().await;
-    assert_eq!(found["version"], 3);
+    assert_eq!(found["version"], 4);
     let hours = found["opening_hours"].take();
     let hours = hours.as_array().expect("hours");
     let monday = json!({ "weekday": "monday", "start": "08:00", "end": "20:00" });
@@ -179,7 +203,7 @@ where
     assert_eq!(
         found,
         json!({
-            "version": 3,
+            "version": 4,
             "time_zone": "UTC",
             "currency": "EUR",
             "opening_hours": null,
@@ -212,10 +236,10 @@ where
         .change(Method::POST, "services", Some(service_body()))
         .await;
     let added = added.ok(201);
-    assert_eq!(added["version"], 4);
+    assert_eq!(added["version"], 5);
     let id = added["id"].as_str().expect("id").to_owned();
     let stored = desk.configuration().await;
-    assert_eq!(stored["version"], 4);
+    assert_eq!(stored["version"], 5);
     // By name.
     let expected = json!({
         "id": id,
@@ -235,7 +259,7 @@ where
     body["price"]["amount_minor"] = json!(10_000_000);
     let path = format!("services/{id}");
     let changed = desk.change(Method::PUT, &path, Some(body)).await.ok(200);
-    assert_eq!(changed, json!({ "version": 5 }));
+    assert_eq!(changed, json!({ "version": 6 }));
     let stored = desk.configuration().await;
     let mut expected = expected;
     expected["name"] = json!("Barba");
@@ -326,7 +350,7 @@ where
     let before = configuration(&store, desk.tenant()).await;
     let current = before.version;
     let (older, newer) = (current - 1, current + 1);
-    for (method, path, body) in endpoints(&desk, &day_off).into_iter().skip(1) {
+    for (method, path, body) in changes(&desk, &day_off) {
         let context = format!("{method} {path}");
         for (version, expected) in [
             (format!("\"{older}\""), (412, "configuration_changed")),

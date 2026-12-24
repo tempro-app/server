@@ -29,6 +29,7 @@ mod panel_session;
 mod postgres;
 mod session;
 mod sqlite;
+mod team_session;
 
 pub use backend::{Backend, BackendError};
 pub use error::ACQUIRE_TIMEOUT;

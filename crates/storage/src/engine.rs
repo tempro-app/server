@@ -14,6 +14,7 @@ mod emails;
 mod jobs;
 mod panel;
 mod ports;
+mod team;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};

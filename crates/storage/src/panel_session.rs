@@ -190,16 +190,7 @@ macro_rules! panel_queries {
             .bind(email)
             .fetch_all(&mut *self.tx)
             .await)?;
-            let member = |row| {
-                Ok(MemberRow {
-                    tenant: db(sqlx::Row::try_get(row, 0))?,
-                    id: db(sqlx::Row::try_get(row, 1))?,
-                    email: db(sqlx::Row::try_get(row, 2))?,
-                    role: db(sqlx::Row::try_get(row, 3))?,
-                    staff: db(sqlx::Row::try_get(row, 4))?,
-                })
-            };
-            rows.iter().map(member).collect()
+            rows.iter().map(|row| db(member_of(row))).collect()
         }
 
         async fn is_member(&mut self, email: &str) -> Result<bool, StorageError> {

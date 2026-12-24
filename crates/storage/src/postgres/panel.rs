@@ -5,6 +5,7 @@
 //! members of other tenants only for the email in `app.member_email`. Both are
 //! set here and nowhere else, for one transaction at a time.
 
+use sqlx::Row as _;
 use tempro_core::StorageError;
 use uuid::Uuid;
 
@@ -14,6 +15,7 @@ use crate::error::db;
 use crate::panel_session::{
     CodeKey, CodeRow, Ended, MemberRow, PanelSession, SessionRow, panel_queries,
 };
+use crate::team_session::{TeamSession, team_queries};
 
 macro_rules! at {
     ($parameter:literal) => {
@@ -39,6 +41,17 @@ impl PgBackend {
         )?;
         Ok(session)
     }
+}
+
+/// A row of `tenant_id, id, email, role, staff_id`.
+fn member_of(row: &sqlx::postgres::PgRow) -> Result<MemberRow, sqlx::Error> {
+    Ok(MemberRow {
+        tenant: row.try_get(0)?,
+        id: row.try_get(1)?,
+        email: row.try_get(2)?,
+        role: row.try_get(3)?,
+        staff: row.try_get(4)?,
+    })
 }
 
 impl PanelSession for PgSession {
@@ -68,4 +81,8 @@ impl PanelSession for PgSession {
     }
 
     panel_queries!(at, secs, lock: " FOR UPDATE", skip: " FOR UPDATE SKIP LOCKED");
+}
+
+impl TeamSession for PgSession {
+    team_queries!();
 }

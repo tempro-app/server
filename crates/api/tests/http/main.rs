@@ -22,6 +22,7 @@ mod panel;
 mod qr;
 mod rate_limit;
 mod requests;
+mod team;
 mod verification;
 
 macro_rules! api_tests {
@@ -115,6 +116,14 @@ api_tests! {
     days_off::invalid_days_off_are_refused,
     days_off::days_off_that_ended_are_not_listed,
     days_off::bookings_and_a_day_off_at_the_same_time_agree,
+    team::the_owner_manages_the_members,
+    team::each_role_changes_only_whom_it_may,
+    team::invalid_changes_to_the_members_are_refused_with_their_reason,
+    team::members_and_professionals_of_another_business_are_unknown,
+    team::of_two_owners_at_once_one_has_to_look_again,
+    team::a_business_has_a_limited_number_of_members,
+    team::a_change_of_role_takes_effect_at_once,
+    team::a_removed_member_is_out_at_once_and_stays_in_the_other_business,
     failures::a_panic_is_an_answer_and_reveals_nothing,
     failures::a_busy_pool_is_not_an_outage,
     failures::a_closed_database_reveals_nothing,

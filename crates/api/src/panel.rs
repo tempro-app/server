@@ -1,6 +1,6 @@
 //! The API of the business panel: signing in with a code sent by email, the
-//! session, who may act on which business, and managing it
-//! ([`configuration`]).
+//! session, who may act on which business, managing it ([`configuration`]) and
+//! its members ([`team`]).
 //!
 //! A session travels in a cookie, so every request that changes something is
 //! checked against forgery by other sites first ([`guard`]).
@@ -10,6 +10,7 @@ mod configuration;
 mod cookies;
 mod dto;
 mod guard;
+mod team;
 
 use std::fmt;
 use std::sync::Arc;
@@ -131,7 +132,8 @@ pub(crate) fn routes<S: PanelStore>(api: PanelApi<S>) -> Router {
             "/v1/panel/sign-out/everywhere",
             post(sign_out_everywhere::<S>),
         )
-        .merge(configuration::routes());
+        .merge(configuration::routes())
+        .merge(team::routes());
     protected(routes, api)
 }
 

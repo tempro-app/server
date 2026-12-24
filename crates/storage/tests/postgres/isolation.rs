@@ -148,9 +148,9 @@ async fn the_application_role_has_minimal_grants() {
         ("staff_shifts", "DELETE,INSERT,SELECT"),
         ("staff_services", "DELETE,INSERT,SELECT"),
         ("days_off", "DELETE,INSERT,SELECT"),
-        // Plus UPDATE of some columns: see the tests of the jobs.
+        // Plus UPDATE of some columns: see the tests of the jobs and the panel.
         ("jobs", "DELETE,INSERT,SELECT"),
-        ("members", "INSERT,SELECT"),
+        ("members", "DELETE,INSERT,SELECT"),
         ("panel_codes", "DELETE,INSERT,SELECT"),
         ("panel_sessions", "DELETE,INSERT,SELECT"),
         ("panel_devices", "DELETE,INSERT,SELECT"),

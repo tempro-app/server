@@ -3,9 +3,9 @@
 use jiff::{SignedDuration, Timestamp};
 use tempro_core::{
     CODE_LIMITS, CodeEmail, CodeHash, CodeOutcome, CodeRequest, CodeSlot, CodeToIssue, CodeVerdict,
-    DEVICE_TTL, DisplayName, JobError, Locale, MAX_DEVICES, MemberEmail, Membership, NewMember,
-    OpenedSession, PendingCode, Role, SESSION_IDLE, SecretHash, SessionTimes, SignIn, Slug,
-    StaffId, StorageError, TenantId, UserId, code_wait, sign_in_job,
+    DEVICE_TTL, DisplayName, JobError, Locale, MAX_DEVICES, MemberEmail, Membership, OpenedSession,
+    PendingCode, Role, SESSION_IDLE, SecretHash, SessionTimes, SignIn, Slug, StaffId, StorageError,
+    TenantId, UserId, code_wait, sign_in_job,
 };
 
 use super::jobs::insert_jobs;
@@ -39,8 +39,12 @@ fn pending_of(row: &CodeRow) -> Result<PendingCode, StorageError> {
     })
 }
 
-fn email_of(raw: &str) -> Result<MemberEmail, StorageError> {
+pub(super) fn email_of(raw: &str) -> Result<MemberEmail, StorageError> {
     MemberEmail::new(raw).map_err(|e| corrupt(e.to_string()))
+}
+
+pub(super) fn role_of(name: &str) -> Result<Role, StorageError> {
+    Role::parse(name).map_err(|e| corrupt(e.to_string()))
 }
 
 impl<B: Backend> Engine<B> {
@@ -279,34 +283,6 @@ impl<B: Backend> Engine<B> {
         session.forget(email.as_str()).await
     }
 
-    pub(crate) async fn add_member(&self, member: &NewMember) -> Result<(), StorageError> {
-        let mut session = self.backend.begin(member.tenant.as_uuid(), true).await?;
-        let result = Self::add_member_in(&mut session, member).await;
-        conclude(session, result).await
-    }
-
-    async fn add_member_in(
-        session: &mut B::Session,
-        member: &NewMember,
-    ) -> Result<Step<()>, StorageError> {
-        let row = MemberRow {
-            tenant: member.tenant.as_uuid(),
-            id: member.member.as_uuid(),
-            email: member.email.as_str().to_owned(),
-            role: member.role.as_str().to_owned(),
-            staff: member.staff.map(|staff| staff.as_uuid()),
-        };
-        if session.insert_member(&row).await? {
-            return Ok(Step::Commit(()));
-        }
-        // One of the two unique constraints refused it.
-        Err(if session.is_member(&row.email).await? {
-            StorageError::AlreadyMember
-        } else {
-            StorageError::OwnerExists
-        })
-    }
-
     pub(crate) async fn memberships(
         &self,
         email: &MemberEmail,
@@ -341,7 +317,7 @@ impl<B: Backend> Engine<B> {
             found.push(Membership {
                 tenant: TenantId::new(row.tenant),
                 member: UserId::new(row.id),
-                role: Role::parse(&row.role).map_err(|e| corrupt(e.to_string()))?,
+                role: role_of(&row.role)?,
                 staff: row.staff.map(StaffId::new),
                 slug: Slug::new(&settings.slug).map_err(|e| corrupt(e.to_string()))?,
                 business: DisplayName::new(&settings.name).map_err(|e| corrupt(e.to_string()))?,
@@ -417,6 +393,24 @@ macro_rules! impl_panel_ports {
                 email: tempro_core::MemberEmail,
             ) -> Result<Vec<tempro_core::Membership>, tempro_core::StorageError> {
                 self.engine.memberships(&email).await
+            }
+
+            async fn load_team(
+                &self,
+                tenant: tempro_core::TenantId,
+            ) -> Result<Option<tempro_core::Team>, tempro_core::StorageError> {
+                self.engine.load_team(tenant).await
+            }
+
+            async fn change_team(
+                &self,
+                tenant: tempro_core::TenantId,
+                actor: tempro_core::UserId,
+                based_on: u64,
+                change: tempro_core::TeamChange,
+            ) -> Result<tempro_core::ConfigurationSaved, tempro_core::StorageError> {
+                let changed = self.engine.change_team(tenant, actor, based_on, &change);
+                changed.await
             }
         }
     };

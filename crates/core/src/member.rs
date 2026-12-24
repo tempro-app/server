@@ -67,6 +67,9 @@ pub enum Role {
 }
 
 impl Role {
+    /// Every role, from the one that may do the most.
+    pub const ALL: [Self; 3] = [Self::Owner, Self::Admin, Self::Professional];
+
     /// The stable name, stored and sent to the panel.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -82,7 +85,7 @@ impl Role {
     /// # Errors
     /// [`UnknownRole`].
     pub fn parse(name: &str) -> Result<Self, UnknownRole> {
-        [Self::Owner, Self::Admin, Self::Professional]
+        Self::ALL
             .into_iter()
             .find(|role| role.as_str() == name)
             .ok_or(UnknownRole)

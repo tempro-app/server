@@ -18,7 +18,7 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Path | Status | Contents |
 |---|---|---|
 | `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments, the availability engine (slot listing, single-start validation, "any professional", booking policies), business configuration, customer details, manage tokens, and the members of a business and how they sign in. The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
-| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The same role serves the booking page (`/b/{slug}`) that uses it, and the panel API (`/v1/panel`): signing in, and managing services, professionals, opening hours and days off. The agenda is planned. |
+| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The same role serves the booking page (`/b/{slug}`) that uses it, and the panel API (`/v1/panel`): signing in, and managing services, professionals, opening hours, days off and members. The agenda is planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
 | `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency, job queue, links of emails, members and sessions) with embedded, reversible migrations. |
 | `crates/turnstile` | working | Cloudflare Turnstile adapter of the human verification port. |
@@ -287,9 +287,10 @@ ends after 7 days without use, and 30 days after signing in. How it is protected
 and what it does not cover, is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#signing-in-to-the-panel).
 
-Owners and admins then manage services, professionals, opening hours and days
-off: see [Managing the business from the
-panel](docs/ARCHITECTURE.md#managing-the-business-from-the-panel).
+Owners and admins then manage services, professionals, opening hours, days off
+and the other members: see [Managing the business from the
+panel](docs/ARCHITECTURE.md#managing-the-business-from-the-panel). Only the owner
+names admins.
 
 **In development**, start Mailpit and use the settings above with
 `TEMPRO_PUBLIC_URL=http://localhost:8080`: only with `http://` on this machine

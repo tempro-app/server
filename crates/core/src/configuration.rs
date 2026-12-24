@@ -39,6 +39,8 @@ pub enum Collection {
     Professionals,
     /// Days off that have not ended, of the business and of everybody in it.
     DaysOff,
+    /// Members, the owner too.
+    Members,
 }
 
 impl Collection {
@@ -46,7 +48,7 @@ impl Collection {
     #[must_use]
     pub const fn max(self) -> usize {
         match self {
-            Self::Services => 200,
+            Self::Services | Self::Members => 200,
             Self::Professionals => 100,
             Self::DaysOff => 500,
         }
