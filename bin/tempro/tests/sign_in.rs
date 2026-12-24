@@ -8,140 +8,17 @@ mod support;
 #[path = "../../../crates/notify/tests/support/smtp_server.rs"]
 mod smtp_server;
 
+mod panel;
 mod server;
 
-use std::process::{Command, Output};
-use std::time::{Duration, Instant};
-
-use serde_json::{Value, json};
+use panel::{Browser, Database, OWNER, code, start};
+use serde_json::json;
 use server::Server;
 use smtp_server::SmtpServer;
-use sqlx::{Connection as _, PgConnection, SqliteConnection};
-
-const OWNER: &str = "owner@example.com";
-const ORIGIN: &str = "https://book.example";
-
-enum Database {
-    Sqlite,
-    Postgres(support::PostgresDatabase),
-}
-
-impl Database {
-    fn settings(&self) -> Vec<(&str, &str)> {
-        match self {
-            Self::Sqlite => vec![("TEMPRO_DATABASE_URL", "sqlite://data/tempro.db?mode=rwc")],
-            Self::Postgres(database) => vec![
-                ("TEMPRO_DATABASE_URL", &database.app_url),
-                ("TEMPRO_MIGRATION_DATABASE_URL", &database.admin_url),
-            ],
-        }
-    }
-
-    async fn remove_members(&self, server: &Server) {
-        const REMOVE: &str = "DELETE FROM members";
-        let removed = match self {
-            Self::Sqlite => {
-                let path = server.dir.join("data/tempro.db");
-                let path = path.to_string_lossy().replace('\\', "/");
-                let database = SqliteConnection::connect(&format!("sqlite://{path}")).await;
-                let mut database = database.expect("open");
-                let done = sqlx::query(REMOVE).execute(&mut database).await;
-                done.expect("delete").rows_affected()
-            }
-            Self::Postgres(database) => {
-                let database = PgConnection::connect(&database.admin_url).await;
-                let mut database = database.expect("open");
-                let done = sqlx::query(REMOVE).execute(&mut database).await;
-                done.expect("delete").rows_affected()
-            }
-        };
-        assert_eq!(removed, 1);
-    }
-
-    /// Runs `tempro owner add` beside the server.
-    fn add_owner(&self, server: &Server, business: &str, email: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_tempro"))
-            .current_dir(&server.dir)
-            .envs(self.settings())
-            .args(["owner", "add", "--business", business, "--email", email])
-            .output()
-            .expect("run tempro")
-    }
-}
-
-/// A browser with its cookies.
-struct Browser<'a> {
-    server: &'a Server,
-    cookies: Vec<String>,
-}
-
-impl Browser<'_> {
-    fn send(&mut self, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
-        let cookies = self.cookies.join("; ");
-        let headers = format!("Origin: {ORIGIN}\r\nCookie: {cookies}\r\n");
-        let path = format!("/v1/panel/{path}");
-        let reply = self.server.exchange(method, &path, &headers, None, body);
-        let (status, headers, body) = reply.expect("a response");
-        for line in headers.lines() {
-            let Some(cookie) = line.strip_prefix("set-cookie: ") else {
-                continue;
-            };
-            assert!(
-                cookie.ends_with("; HttpOnly; SameSite=Strict; Secure"),
-                "{cookie}"
-            );
-            let (pair, _) = cookie.split_once(';').expect("attributes");
-            let (name, value) = pair.split_once('=').expect("value");
-            assert!(name.starts_with("__Host-tempro_"), "{name}");
-            self.cookies
-                .retain(|known| !known.starts_with(&format!("{name}=")));
-            if !value.is_empty() {
-                self.cookies.push(pair.to_owned());
-            }
-        }
-        (status, serde_json::from_str(&body).expect("JSON"))
-    }
-
-    fn ask(&mut self, email: &str) -> String {
-        let (status, sent) = self.send("POST", "sign-in/code", Some(&json!({ "email": email })));
-        assert_eq!(status, 202, "{sent}");
-        sent["challenge"].as_str().expect("challenge").to_owned()
-    }
-
-    fn write(&mut self, challenge: &str, code: &str) -> (u16, Value) {
-        let body = json!({ "challenge": challenge, "code": code });
-        self.send("POST", "sign-in", Some(&body))
-    }
-}
-
-/// Waits for the message number `count`, and returns its recipient and code.
-async fn code(mail: &SmtpServer, server: &Server, count: usize) -> (String, String) {
-    let started = Instant::now();
-    while mail.messages().len() < count {
-        let waited = started.elapsed();
-        assert!(waited < Duration::from_secs(20), "{}", server.logs());
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let message = mail.messages()[count - 1].clone();
-    let text = message.part("text/plain");
-    let digits = |line: &&str| line.len() == 6 && line.bytes().all(|b| b.is_ascii_digit());
-    let code = text.lines().map(str::trim).find(digits).expect("a code");
-    assert!(!message.header("Subject").contains(code));
-    (message.to, code.to_owned())
-}
 
 async fn an_owner_signs_in_with_the_code_of_the_email(database: &Database) {
     let mail = SmtpServer::start(&[]).await;
-    let port = mail.address.port().to_string();
-    let mut settings = database.settings();
-    settings.extend([
-        ("TEMPRO_PUBLIC_URL", ORIGIN),
-        ("TEMPRO_SMTP__HOST", "127.0.0.1"),
-        ("TEMPRO_SMTP__PORT", &port),
-        ("TEMPRO_SMTP__TLS", "none"),
-        ("TEMPRO_SMTP__FROM", "bookings@book.example"),
-    ]);
-    let server = Server::start(&settings);
+    let server = start(database, &mail);
     let mut browser = Browser {
         server: &server,
         cookies: Vec::new(),

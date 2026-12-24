@@ -19,6 +19,7 @@
 
 mod backend;
 mod business_session;
+mod configuration_session;
 mod email_session;
 mod engine;
 mod error;

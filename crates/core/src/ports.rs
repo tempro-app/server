@@ -28,8 +28,13 @@
 //! ([`BusinessDirectory::load_business`]); the adapter locks the staff row inside the
 //! command transaction and rejects a stale version with
 //! [`StorageError::StaleConfiguration`]. Every write through
-//! [`BusinessConfigStore`] (and [`StaffRegistry::bump_config_version`]) takes
-//! the same lock and bumps the version, so changes and bookings race safely.
+//! [`BusinessConfigStore`] and [`ConfigurationStore`] (and
+//! [`StaffRegistry::bump_config_version`]) takes the same lock and bumps the
+//! version, so changes and bookings race safely.
+//!
+//! All of them also bump the one version the whole configuration of the
+//! business has ([`crate::Configuration::version`]). It keeps two people at the
+//! panel from overwriting each other; bookings do not look at it.
 
 mod business;
 mod email;
@@ -44,12 +49,16 @@ use jiff::{SignedDuration, Timestamp};
 use crate::appointment::Appointment;
 use crate::availability::{BusinessCalendar, ProfessionalAgenda, Rejection, ServiceTiming};
 use crate::booking::{BookingRecord, CustomerPolicy};
+use crate::configuration::LimitError;
+use crate::days_off::DayRange;
 use crate::ids::{AppointmentId, BlockId, BookingId, IdempotencyKey, StaffId, TenantId, UserId};
 use crate::job::NewJob;
 use crate::schedule::WeeklySchedule;
 use crate::time_range::TimeRange;
 
-pub use business::{BookingDirectory, BusinessConfigStore, BusinessDirectory, StorageHealth};
+pub use business::{
+    BookingDirectory, BusinessConfigStore, BusinessDirectory, ConfigurationStore, StorageHealth,
+};
 pub use email::{
     BookingEmailStore, BookingLinks, DeliveryError, DeliveryFuture, EmailDecision, EmailMessage,
     EmailRequest, EmailSender,
@@ -197,8 +206,10 @@ pub struct StaffConfig {
     pub staff: StaffId,
     /// Weekly shifts, interpreted in the business time zone.
     pub schedule: WeeklySchedule,
-    /// The version read together with `schedule`.
+    /// The version read together with `schedule` and `days_off`.
     pub config_version: u64,
+    /// The days the professional does not work, whatever the schedule.
+    pub days_off: Vec<DayRange>,
 }
 
 /// Books `service` at `start` with the first of `candidates` that can take it.
@@ -325,11 +336,16 @@ pub struct LoadedAgenda {
 }
 
 impl LoadedAgenda {
-    /// The availability input for `schedule`.
+    /// The availability input for `schedule` without `days_off`.
     #[must_use]
-    pub fn agenda<'a>(&'a self, schedule: &'a WeeklySchedule) -> ProfessionalAgenda<'a> {
+    pub fn agenda<'a>(
+        &'a self,
+        schedule: &'a WeeklySchedule,
+        days_off: &'a [DayRange],
+    ) -> ProfessionalAgenda<'a> {
         ProfessionalAgenda {
             schedule,
+            days_off,
             appointments: &self.appointments,
             blocks: &self.blocks,
         }
@@ -355,6 +371,16 @@ pub enum StorageError {
         /// The stored version.
         current: u64,
     },
+    /// The configuration of the business is not the one the change was based
+    /// on: somebody else changed it meanwhile. Nothing was written.
+    #[error("the configuration of the business has changed")]
+    StaleVersion,
+    /// The professional would perform a service the business does not have.
+    #[error("unknown service of a professional")]
+    UnknownService,
+    /// The change goes beyond what a business may store.
+    #[error("limit exceeded: {0}")]
+    LimitExceeded(#[from] LimitError),
     /// The tenant, professional or appointment does not exist.
     #[error("not found")]
     NotFound,

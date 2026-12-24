@@ -61,7 +61,10 @@ fn a_loaded_agenda_feeds_the_availability_engine() {
         appointments: vec![appointment],
         blocks: vec![block],
     };
-    let agenda = loaded.agenda(&schedule);
+    let day = jiff::civil::date(2026, 3, 9);
+    let days_off = [crate::DayRange::new(day, day).expect("day")];
+    let agenda = loaded.agenda(&schedule, &days_off);
+    assert_eq!(agenda.days_off, &days_off);
     assert_eq!(agenda.appointments, &[appointment]);
     assert_eq!(agenda.blocks, &[block]);
     assert_eq!(agenda.schedule, &schedule);
@@ -93,6 +96,18 @@ fn errors_describe_themselves() {
                 current: 2,
             },
             "stale configuration of the professional (version 1, current 2)",
+        ),
+        (
+            StorageError::StaleVersion,
+            "the configuration of the business has changed",
+        ),
+        (
+            StorageError::UnknownService,
+            "unknown service of a professional",
+        ),
+        (
+            StorageError::from(crate::LimitError::PriceTooHigh),
+            "limit exceeded: the price is too high",
         ),
         (StorageError::NotFound, "not found"),
         (StorageError::NotActive, "the appointment is not active"),

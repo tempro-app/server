@@ -201,8 +201,12 @@ impl<B: Backend> Engine<B> {
     ) -> Result<Attempt, StorageError> {
         let staff = candidate.staff.as_uuid();
         let loaded = loaded_from(&session.load_active(staff, from, to).await?, None)?;
-        let day = BookableDay::new(&request.calendar, &loaded.agenda(&candidate.schedule), date)
-            .map_err(|e| StorageError::InvalidRequest(e.to_string()))?;
+        let day = BookableDay::new(
+            &request.calendar,
+            &loaded.agenda(&candidate.schedule, &candidate.days_off),
+            date,
+        )
+        .map_err(|e| StorageError::InvalidRequest(e.to_string()))?;
         let appointment = match day.check_start(&request.service, request.now, request.start) {
             Ok(appointment) => appointment,
             Err(rejection) => return Ok(Attempt::Rejected(rejection)),
@@ -292,7 +296,7 @@ impl<B: Backend> Engine<B> {
         )?;
         let day = BookableDay::new(
             &request.calendar,
-            &loaded.agenda(&request.staff.schedule),
+            &loaded.agenda(&request.staff.schedule, &request.staff.days_off),
             date,
         )
         .map_err(|e| StorageError::InvalidRequest(e.to_string()))?;

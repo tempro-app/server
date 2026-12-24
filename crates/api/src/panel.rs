@@ -1,10 +1,12 @@
 //! The API of the business panel: signing in with a code sent by email, the
-//! session, and who may act on which business.
+//! session, who may act on which business, and managing it
+//! ([`configuration`]).
 //!
 //! A session travels in a cookie, so every request that changes something is
 //! checked against forgery by other sites first ([`guard`]).
 
 mod access;
+mod configuration;
 mod cookies;
 mod dto;
 mod guard;
@@ -20,8 +22,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use tempro_core::{
-    Clock, CodeOutcome, CodeRequest, DeviceToken, Entropy, JobId, MemberEmail, MemberStore,
-    SessionToken, SignIn, SignInChallenge, SignInId, SignInStore,
+    Clock, CodeOutcome, CodeRequest, ConfigurationStore, DeviceToken, Entropy, JobId, MemberEmail,
+    MemberStore, SessionToken, SignIn, SignInChallenge, SignInId, SignInStore,
 };
 use tokio::time::{Instant, sleep_until};
 
@@ -40,9 +42,9 @@ use crate::random;
 const CODE_REPLY_TIME: Duration = Duration::from_millis(250);
 
 /// The storage ports the panel needs.
-pub trait PanelStore: SignInStore + MemberStore + Clone + 'static {}
+pub trait PanelStore: SignInStore + MemberStore + ConfigurationStore + Clone + 'static {}
 
-impl<T> PanelStore for T where T: SignInStore + MemberStore + Clone + 'static {}
+impl<T> PanelStore for T where T: SignInStore + MemberStore + ConfigurationStore + Clone + 'static {}
 
 /// The API of the panel over a storage adapter, a clock and a source of
 /// randomness, with its protection against abuse.
@@ -128,7 +130,8 @@ pub(crate) fn routes<S: PanelStore>(api: PanelApi<S>) -> Router {
         .route(
             "/v1/panel/sign-out/everywhere",
             post(sign_out_everywhere::<S>),
-        );
+        )
+        .merge(configuration::routes());
     protected(routes, api)
 }
 

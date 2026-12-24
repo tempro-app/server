@@ -18,7 +18,9 @@ mod support;
 mod blocks;
 mod booking;
 mod business;
+mod configuration;
 mod customers;
+mod days_off;
 mod emails;
 mod idempotency;
 mod job_atomicity;
@@ -105,6 +107,25 @@ contract_tests!(
     business::a_configuration_change_makes_a_booking_stale,
     business::the_configuration_is_read_at_one_instant,
     business::agendas_are_loaded_in_the_order_asked,
+    configuration::every_change_is_stored,
+    configuration::every_write_counts_the_version_up,
+    configuration::a_change_based_on_another_version_writes_nothing,
+    configuration::of_the_changes_based_on_one_version_exactly_one_wins,
+    configuration::unknown_ids_are_refused_and_nothing_is_written,
+    configuration::adding_what_exists_is_refused,
+    configuration::a_business_without_settings_has_no_configuration,
+    configuration::a_change_bumps_only_the_professionals_it_affects,
+    configuration::limits_are_checked_before_anything_is_written,
+    configuration::data_beyond_the_limits_loads_and_is_brought_within_them_by_an_edit,
+    configuration::a_full_business_takes_no_more,
+    days_off::nothing_is_booked_on_a_day_off,
+    days_off::a_day_off_counts_the_appointments_that_stay_on_it,
+    days_off::the_days_are_those_of_the_time_zone_of_the_business,
+    days_off::days_off_round_trip_and_the_public_side_gets_no_reason,
+    days_off::days_off_that_ended_are_removed_by_the_next_one,
+    days_off::a_business_has_a_limited_number_of_days_off,
+    days_off::no_booking_slips_past_a_new_day_off,
+    days_off::blocks_and_days_off_live_side_by_side,
     customers::the_booking_row_and_the_appointment_are_stored_together,
     customers::a_failed_booking_row_rolls_back_the_appointment,
     customers::one_phone_holds_a_limited_number_of_future_bookings,

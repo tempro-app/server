@@ -18,7 +18,7 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Path | Status | Contents |
 |---|---|---|
 | `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments, the availability engine (slot listing, single-start validation, "any professional", booking policies), business configuration, customer details, manage tokens, and the members of a business and how they sign in. The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
-| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The same role serves the booking page (`/b/{slug}`) that uses it, and signing in to the panel (`/v1/panel`). The rest of the panel API is planned. |
+| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The same role serves the booking page (`/b/{slug}`) that uses it, and the panel API (`/v1/panel`): signing in, and managing services, professionals, opening hours and days off. The agenda is planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
 | `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency, job queue, links of emails, members and sessions) with embedded, reversible migrations. |
 | `crates/turnstile` | working | Cloudflare Turnstile adapter of the human verification port. |
@@ -27,7 +27,7 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `crates/jobs` | working | Worker of the database-backed job queue: at-least-once delivery, retries with backoff, leases that survive a crash. |
 | `crates/notify` | working | Emails to customers over SMTP: confirmation with a calendar file, reminder, change and cancellation, in Spanish and English. Also the codes to sign in to the panel. |
 | `crates/locale` | working | Languages, calling codes and how prices are written, for the pages and the emails, and dates and times for the emails. The pages format those in the browser. |
-| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `owner add`, `--version`. The `api` role serves the public booking API and signing in to the panel; the `worker` role runs the job queue, which sends the emails; the `realtime` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
+| `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `owner add`, `--version`. The `api` role serves the public booking API and the panel API; the `worker` role runs the job queue, which sends the emails; the `realtime` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
 | `web/booking` | working | Browser and unit tests of the booking page. Its templates, scripts and styles are in `crates/api`, embedded in the binary without a build step. |
 | `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
 | `api/openapi.yaml` | working | HTTP contract of the endpoints above. |
@@ -286,6 +286,10 @@ A code works once, for 10 minutes, in the browser that asked for it. A session
 ends after 7 days without use, and 30 days after signing in. How it is protected,
 and what it does not cover, is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#signing-in-to-the-panel).
+
+Owners and admins then manage services, professionals, opening hours and days
+off: see [Managing the business from the
+panel](docs/ARCHITECTURE.md#managing-the-business-from-the-panel).
 
 **In development**, start Mailpit and use the settings above with
 `TEMPRO_PUBLIC_URL=http://localhost:8080`: only with `http://` on this machine

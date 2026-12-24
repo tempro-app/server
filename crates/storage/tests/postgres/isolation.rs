@@ -1,11 +1,14 @@
 //! Row-level security and grants, as the non-owner application role.
 
 use sqlx::{Connection as _, Row as _};
-use tempro_core::{BookingEmail, BookingEmailStore as _, BookingStore as _, EmailRequest, JobId};
+use tempro_core::{
+    BookingEmail, BookingEmailStore as _, BookingStore as _, ConfigurationChange, EmailRequest,
+    JobId,
+};
 use uuid::Uuid;
 
-use super::support::business::{business, token};
-use super::support::{at, fixture, now};
+use super::support::business::{business, change, day_off, token};
+use super::support::{DAY, at, fixture, now};
 use super::{app_conn, code, insert_entry, postgres, secs, set_tenant};
 
 #[tokio::test]
@@ -96,6 +99,7 @@ async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
             "bookings",
             "business_hours",
             "business_settings",
+            "days_off",
             "idempotency_keys",
             "jobs",
             "members",
@@ -143,6 +147,7 @@ async fn the_application_role_has_minimal_grants() {
         ("business_hours", "DELETE,INSERT,SELECT"),
         ("staff_shifts", "DELETE,INSERT,SELECT"),
         ("staff_services", "DELETE,INSERT,SELECT"),
+        ("days_off", "DELETE,INSERT,SELECT"),
         // Plus UPDATE of some columns: see the tests of the jobs.
         ("jobs", "DELETE,INSERT,SELECT"),
         ("members", "INSERT,SELECT"),
@@ -182,6 +187,11 @@ async fn the_configuration_and_bookings_of_a_tenant_are_invisible_to_another() {
         token: token(7).hash(),
     };
     env.store.prepare_email(request).await.expect("token");
+    let holiday = ConfigurationChange::AddDayOff {
+        day_off: day_off(None, DAY, DAY),
+        now: now(),
+    };
+    change(&env.store, b.tenant, holiday).await;
     let mut conn = app_conn(&env).await;
     let mut tx = conn.begin().await.expect("tx");
     set_tenant(&mut tx, a.tenant.as_uuid()).await;
@@ -190,6 +200,7 @@ async fn the_configuration_and_bookings_of_a_tenant_are_invisible_to_another() {
         "bookings",
         "business_settings",
         "business_hours",
+        "days_off",
         "services",
         "staff_services",
         "staff_shifts",

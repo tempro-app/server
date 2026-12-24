@@ -8,8 +8,12 @@
 mod common;
 
 mod booking;
+mod browser;
 mod catalogue;
+mod configuration;
+mod configuration_access;
 mod contract;
+mod days_off;
 mod emails;
 mod failures;
 mod manage;
@@ -93,6 +97,24 @@ api_tests! {
     panel::the_panel_shares_the_limit_of_each_address,
     panel::every_request_for_a_code_takes_as_long,
     panel::a_local_server_without_tls_uses_plain_cookies,
+    configuration::the_owner_sees_the_whole_configuration,
+    configuration::services_are_added_replaced_and_deactivated,
+    configuration::professionals_are_added_replaced_and_deactivated,
+    configuration::the_hours_are_replaced_as_a_whole,
+    configuration_access::only_who_manages_the_business_gets_in,
+    configuration_access::ids_of_another_business_are_unknown,
+    configuration::a_change_needs_the_version_it_is_based_on,
+    configuration::of_two_simultaneous_changes_exactly_one_wins,
+    configuration::invalid_changes_are_refused_with_their_reason,
+    configuration::the_largest_professional_fits,
+    configuration_access::other_sites_and_large_bodies_are_stopped,
+    configuration_access::the_limit_of_each_address_covers_the_configuration,
+    days_off::a_holiday_closes_the_business_until_it_is_removed,
+    days_off::a_vacation_takes_only_that_professional_away,
+    days_off::the_reason_never_leaves_the_panel,
+    days_off::invalid_days_off_are_refused,
+    days_off::days_off_that_ended_are_not_listed,
+    days_off::bookings_and_a_day_off_at_the_same_time_agree,
     failures::a_panic_is_an_answer_and_reveals_nothing,
     failures::a_busy_pool_is_not_an_outage,
     failures::a_closed_database_reveals_nothing,

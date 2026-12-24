@@ -6,7 +6,7 @@ use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use tempro_core::{CustomerError, StorageError, VerificationError};
+use tempro_core::{CustomerError, DayOffError, LimitError, StorageError, VerificationError};
 
 use crate::business::dto::DayDto;
 
@@ -63,9 +63,11 @@ errors! {
     BUSINESS_NOT_FOUND = NOT_FOUND, "business_not_found", "The business does not exist.";
     SERVICE_NOT_FOUND = NOT_FOUND, "service_not_found",
         "The business does not offer this service.";
-    /// Unknown, inactive or not performing the service: all look the same.
+    /// To a customer, unknown, inactive and not performing the service look the
+    /// same. The panel finds the inactive ones too.
     STAFF_NOT_FOUND = NOT_FOUND, "staff_not_found",
-        "The professional does not exist or does not perform this service.";
+        "The professional does not exist or is not available for this.";
+    DAY_OFF_NOT_FOUND = NOT_FOUND, "day_off_not_found", "The day off does not exist.";
     /// Missing, malformed, unknown, expired and foreign tokens all look the
     /// same.
     INVALID_MANAGE_TOKEN = UNAUTHORIZED, "invalid_manage_token",
@@ -83,6 +85,8 @@ errors! {
     MALFORMED_JSON = BAD_REQUEST, "malformed_json", "The body is not valid JSON.";
     INVALID_IDEMPOTENCY_KEY = BAD_REQUEST, "invalid_idempotency_key",
         "The Idempotency-Key header must be one UUID.";
+    INVALID_VERSION = BAD_REQUEST, "invalid_version",
+        "The If-Match header must be one version of the configuration in quotes.";
     UNSUPPORTED_MEDIA_TYPE = UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type",
         "The body must be sent as application/json.";
     PAYLOAD_TOO_LARGE = PAYLOAD_TOO_LARGE, "payload_too_large", "The body is too large.";
@@ -90,6 +94,17 @@ errors! {
         "A field is missing, unknown or has an invalid value.";
     INVALID_NAME = UNPROCESSABLE_ENTITY, "invalid_name",
         "The name must have 1 to 80 characters and no control characters.";
+    /// Of a service or a professional. Those of customers are shorter.
+    INVALID_DISPLAY_NAME = UNPROCESSABLE_ENTITY, "invalid_display_name",
+        "The name must have 1 to 100 characters and no control characters.";
+    INVALID_SERVICE = UNPROCESSABLE_ENTITY, "invalid_service",
+        "A service lasts 1 to 720 minutes, with a buffer of 0 to 240, and costs 10000000 at most.";
+    INVALID_SCHEDULE = UNPROCESSABLE_ENTITY, "invalid_schedule",
+        "Each interval must end after it starts, without overlaps, and a weekday has 6 at most.";
+    INVALID_DAY_OFF = UNPROCESSABLE_ENTITY, "invalid_day_off",
+        "A day off has 1 to 366 days in order, has not ended, and ends within 1830 days.";
+    INVALID_REASON = UNPROCESSABLE_ENTITY, "invalid_reason",
+        "The reason must have 1 to 200 characters and no control characters.";
     INVALID_PHONE = UNPROCESSABLE_ENTITY, "invalid_phone",
         "The phone must be international: +, the country code and 8 to 15 digits in total.";
     INVALID_EMAIL = UNPROCESSABLE_ENTITY, "invalid_email", "The email is not a valid address.";
@@ -108,6 +123,14 @@ errors! {
         "It is too late to change the booking online. Contact the business.";
     BOOKING_CANCELLED = CONFLICT, "booking_cancelled",
         "The booking is cancelled and cannot be moved.";
+    /// Services, professionals or days off.
+    LIMIT_REACHED = CONFLICT, "limit_reached",
+        "The business has as many of these as it can have.";
+    /// Nothing was written: whoever asks has not seen the last change.
+    CONFIGURATION_CHANGED = PRECONDITION_FAILED, "configuration_changed",
+        "The configuration has changed since it was read. Read it again and repeat the change.";
+    VERSION_REQUIRED = PRECONDITION_REQUIRED, "version_required",
+        "Send the version of the configuration the change is based on in If-Match.";
     RATE_LIMITED = TOO_MANY_REQUESTS, "rate_limited",
         "Too many requests from this address. Wait before trying again.";
     /// For any email, member or not.
@@ -122,7 +145,7 @@ errors! {
     /// A `500` because generic clients and proxies repeat a `502`, `503` or
     /// `504` on their own, and repeating without a key could act twice.
     OUTCOME_UNKNOWN = INTERNAL_SERVER_ERROR, "outcome_unknown",
-        "The change may have been saved. Repeat it only with the same Idempotency-Key.";
+        "The change may have been saved. Repeat it only with the same Idempotency-Key or If-Match.";
     INTERNAL = INTERNAL_SERVER_ERROR, "internal_error", "Something went wrong on the server.";
 }
 
@@ -164,6 +187,30 @@ impl From<CustomerError> for ApiError {
     }
 }
 
+impl From<LimitError> for ApiError {
+    fn from(error: LimitError) -> Self {
+        match error {
+            LimitError::DurationTooLong | LimitError::BufferTooLong | LimitError::PriceTooHigh => {
+                Self::INVALID_SERVICE
+            }
+            LimitError::TooManyIntervals => Self::INVALID_SCHEDULE,
+            LimitError::DayOffTooLong | LimitError::DayOffEnded | LimitError::DayOffTooFarAhead => {
+                Self::INVALID_DAY_OFF
+            }
+            LimitError::Full(_) => Self::LIMIT_REACHED,
+        }
+    }
+}
+
+impl From<DayOffError> for ApiError {
+    fn from(error: DayOffError) -> Self {
+        match error {
+            DayOffError::InvertedDays => Self::INVALID_DAY_OFF,
+            DayOffError::InvalidReason => Self::INVALID_REASON,
+        }
+    }
+}
+
 impl From<VerificationError> for ApiError {
     fn from(error: VerificationError) -> Self {
         match error {
@@ -184,6 +231,9 @@ impl From<StorageError> for ApiError {
             StorageError::PhoneLimitReached => Self::TOO_MANY_ACTIVE_BOOKINGS,
             StorageError::NoticeTooShort => Self::NOTICE_TOO_SHORT,
             StorageError::NotActive => Self::BOOKING_CANCELLED,
+            StorageError::StaleVersion => Self::CONFIGURATION_CHANGED,
+            StorageError::UnknownService => Self::SERVICE_NOT_FOUND,
+            StorageError::LimitExceeded(limit) => limit.into(),
             StorageError::Unavailable(_) => {
                 tracing::warn!(%error, "storage temporarily unavailable");
                 Self::TEMPORARILY_UNAVAILABLE
@@ -226,7 +276,45 @@ impl IntoResponse for ApiError {
 
 #[cfg(test)]
 mod tests {
-    use super::CODES;
+    use tempro_core::{
+        DayOffReason, DisplayName, MAX_DAYS_OFF_AHEAD, MAX_DAYS_PER_DAY_OFF, MAX_INTERVALS_PER_DAY,
+        MAX_PRICE_MINOR, MAX_SERVICE_BUFFER, MAX_SERVICE_DURATION,
+    };
+
+    use super::{ApiError, CODES};
+
+    #[test]
+    fn the_messages_state_the_limits_that_are_checked() {
+        let (max, longest) = (MAX_INTERVALS_PER_DAY, MAX_SERVICE_DURATION.as_mins());
+        let buffer = MAX_SERVICE_BUFFER.as_mins();
+        for (error, limits) in [
+            (
+                ApiError::INVALID_DISPLAY_NAME,
+                format!("1 to {} characters", DisplayName::MAX_CHARS),
+            ),
+            (
+                ApiError::INVALID_REASON,
+                format!("1 to {} characters", DayOffReason::MAX_CHARS),
+            ),
+            (ApiError::INVALID_SCHEDULE, format!("has {max} at most")),
+            (ApiError::INVALID_SERVICE, format!("1 to {longest} minutes")),
+            (ApiError::INVALID_SERVICE, format!("0 to {buffer}, ")),
+            (
+                ApiError::INVALID_SERVICE,
+                format!("{MAX_PRICE_MINOR} at most"),
+            ),
+            (
+                ApiError::INVALID_DAY_OFF,
+                format!("1 to {MAX_DAYS_PER_DAY_OFF} days"),
+            ),
+            (
+                ApiError::INVALID_DAY_OFF,
+                format!("within {MAX_DAYS_OFF_AHEAD} days"),
+            ),
+        ] {
+            assert!(error.message.contains(&limits), "{limits}");
+        }
+    }
 
     #[test]
     fn the_contract_lists_exactly_these_codes() {

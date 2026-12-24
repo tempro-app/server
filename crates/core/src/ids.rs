@@ -35,7 +35,7 @@ id_types! {
     StaffId;
     /// An appointment: an agenda entry of kind `appointment`.
     AppointmentId;
-    /// A block (break, vacation): an agenda entry of kind `block`.
+    /// A block (break, errand): an agenda entry of kind `block`.
     BlockId;
     /// The booking that owns one or more appointments.
     BookingId;
@@ -43,6 +43,8 @@ id_types! {
     UserId;
     /// A service of a business (a haircut, a beard trim).
     ServiceId;
+    /// A day off of a business or of a professional.
+    DayOffId;
     /// A client-generated `Idempotency-Key`.
     IdempotencyKey;
     /// A background job.
@@ -65,6 +67,7 @@ mod tests {
         assert_eq!(BookingId::new(uuid).as_uuid(), uuid);
         assert_eq!(UserId::new(uuid).as_uuid(), uuid);
         assert_eq!(ServiceId::new(uuid).as_uuid(), uuid);
+        assert_eq!(DayOffId::new(uuid).as_uuid(), uuid);
         assert_eq!(IdempotencyKey::new(uuid).as_uuid(), uuid);
         assert_eq!(JobId::new(uuid).as_uuid(), uuid);
         assert_eq!(SignInId::new(uuid).as_uuid(), uuid);

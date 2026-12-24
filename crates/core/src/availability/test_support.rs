@@ -9,6 +9,7 @@ use super::{
     ServiceTiming,
 };
 use crate::appointment::Appointment;
+use crate::days_off::DayRange;
 use crate::schedule::{DailyInterval, WeeklySchedule};
 use crate::time_range::TimeRange;
 
@@ -85,6 +86,26 @@ pub(super) fn block(start: Timestamp, end: Timestamp) -> TimeRange {
     TimeRange::new(start, end).expect("valid block literal")
 }
 
+/// 15 minute grid, buffer may exceed closing, no closed days.
+pub(super) fn calendar(time_zone: TimeZone, opening_hours: WeeklySchedule) -> BusinessCalendar {
+    BusinessCalendar {
+        time_zone,
+        opening_hours,
+        policy: policy(15, BufferPolicy::MayExceedClosing),
+        closed_days: Vec::new(),
+    }
+}
+
+/// Nothing but a schedule.
+pub(super) const fn idle(schedule: &WeeklySchedule) -> ProfessionalAgenda<'_> {
+    ProfessionalAgenda {
+        schedule,
+        days_off: &[],
+        appointments: &[],
+        blocks: &[],
+    }
+}
+
 /// One professional on one day of a Madrid business, described as data.
 #[derive(Debug, Clone)]
 pub(super) struct Day {
@@ -93,6 +114,7 @@ pub(super) struct Day {
     pub(super) shifts: WeeklySchedule,
     pub(super) appointments: Vec<Appointment>,
     pub(super) blocks: Vec<TimeRange>,
+    pub(super) days_off: Vec<DayRange>,
 }
 
 impl Day {
@@ -100,14 +122,11 @@ impl Day {
     pub(super) fn on(date: Date, opening: &[(Time, Time)], shifts: &[(Time, Time)]) -> Self {
         Self {
             date,
-            calendar: BusinessCalendar {
-                time_zone: madrid(),
-                opening_hours: schedule(date.weekday(), opening),
-                policy: policy(15, BufferPolicy::MayExceedClosing),
-            },
+            calendar: calendar(madrid(), schedule(date.weekday(), opening)),
             shifts: schedule(date.weekday(), shifts),
             appointments: Vec::new(),
             blocks: Vec::new(),
+            days_off: Vec::new(),
         }
     }
 
@@ -153,6 +172,7 @@ impl Day {
     pub(super) fn agenda(&self) -> ProfessionalAgenda<'_> {
         ProfessionalAgenda {
             schedule: &self.shifts,
+            days_off: &self.days_off,
             appointments: &self.appointments,
             blocks: &self.blocks,
         }

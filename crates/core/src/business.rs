@@ -3,10 +3,13 @@
 
 use std::collections::BTreeSet;
 
+use jiff::Timestamp;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use crate::availability::{BookingPolicy, BusinessCalendar, ServiceTiming};
 use crate::booking::{BookedService, CustomerPolicy, Price};
+use crate::days_off::DayRange;
 use crate::email_preferences::EmailPreferences;
 use crate::ids::{ServiceId, StaffId, TenantId};
 use crate::ports::StaffConfig;
@@ -179,6 +182,12 @@ impl BusinessTimeZone {
     pub const fn zone(&self) -> &TimeZone {
         &self.zone
     }
+
+    /// The date there at `instant`.
+    #[must_use]
+    pub fn date_of(&self, instant: Timestamp) -> Date {
+        self.zone.to_datetime(instant).date()
+    }
 }
 
 /// The settings of a business, shared by its services and professionals.
@@ -241,6 +250,8 @@ pub struct StaffMember {
     pub professional: Professional,
     /// The version read together with the rest of the snapshot.
     pub config_version: u64,
+    /// The days the professional does not work, whatever the shifts.
+    pub days_off: Vec<DayRange>,
 }
 
 impl StaffMember {
@@ -251,6 +262,7 @@ impl StaffMember {
             staff: self.professional.id,
             schedule: self.professional.shifts.clone(),
             config_version: self.config_version,
+            days_off: self.days_off.clone(),
         }
     }
 }
@@ -266,6 +278,8 @@ pub struct Business {
     pub services: Vec<Service>,
     /// Every professional with a public name, inactive ones included.
     pub staff: Vec<StaffMember>,
+    /// The days the whole business is closed, whatever the opening hours.
+    pub closed_days: Vec<DayRange>,
 }
 
 impl Business {
@@ -276,6 +290,7 @@ impl Business {
             time_zone: self.settings.time_zone.zone().clone(),
             opening_hours: self.settings.opening_hours.clone(),
             policy: self.settings.booking_policy,
+            closed_days: self.closed_days.clone(),
         }
     }
 
@@ -325,6 +340,12 @@ mod tests {
         SignedDuration::from_mins(m)
     }
 
+    /// One day of 2030.
+    fn day(month: i8) -> DayRange {
+        let day = jiff::civil::date(2030, month, 1);
+        DayRange::new(day, day).expect("day")
+    }
+
     fn service(n: u128, active: bool) -> Service {
         Service {
             id: ServiceId::new(Uuid::from_u128(n)),
@@ -348,6 +369,7 @@ mod tests {
                 shifts: WeeklySchedule::new(),
             },
             config_version: 7,
+            days_off: vec![day(2)],
         }
     }
 
@@ -378,6 +400,7 @@ mod tests {
                 member(22, true, &[11]),
                 member(23, true, &[10, 11]),
             ],
+            closed_days: vec![day(1)],
         }
     }
 
@@ -494,11 +517,13 @@ mod tests {
         assert_eq!(&calendar.time_zone, business.settings.time_zone.zone());
         assert_eq!(calendar.opening_hours, business.settings.opening_hours);
         assert_eq!(calendar.policy, business.settings.booking_policy);
+        assert_eq!(calendar.closed_days, [day(1)]);
 
         let config = business.staff[0].config();
         assert_eq!(config.staff, business.staff[0].professional.id);
         assert_eq!(config.schedule, business.staff[0].professional.shifts);
         assert_eq!(config.config_version, 7);
+        assert_eq!(config.days_off, [day(2)]);
 
         let booked = business.booked(&business.services[0]);
         assert_eq!(booked.id, business.services[0].id);

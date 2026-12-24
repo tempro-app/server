@@ -22,8 +22,8 @@
 //! 2. **Working time:** the service `[s, s + d)` lies inside one *working
 //!    range*: a maximal continuous stretch of time where both the business
 //!    and the professional work, minus the professional's blocks (breaks,
-//!    vacations, sick leave). Touching intervals (`a.end == b.start`) form
-//!    one range, so a service may span them.
+//!    errands). There is none on a day off of either. Touching intervals
+//!    (`a.end == b.start`) form one range, so a service may span them.
 //! 3. **Buffer:** the blocked range is always the full `[s, s + d + b)`.
 //!    With [`BufferPolicy::WithinWorkingHours`] it must also end inside that
 //!    working range. With [`BufferPolicy::MayExceedClosing`] the buffer may
@@ -47,8 +47,8 @@
 //! # The grid is presentation only
 //!
 //! Starts are offered every `step` in **absolute** time from the **anchor**:
-//! the first opening instant of the business on that date. The anchor depends
-//! only on the business, so all professionals share one grid, and it keeps
+//! the first opening instant of the business on that date, day off or not. The
+//! anchor depends only on the opening hours, so all professionals share one grid, and it keeps
 //! starts on the opening hours (09:00, 09:15, ...). Busy items do not move
 //! the grid. Absolute spacing never produces duplicated or missing starts on
 //! DST days; when the business opens before a DST transition, wall-clock
@@ -73,6 +73,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::appointment::Appointment;
+use crate::days_off::DayRange;
 use crate::schedule::{ScheduleError, WeeklySchedule, resolve};
 use crate::time_range::TimeRange;
 
@@ -95,6 +96,9 @@ pub struct BusinessCalendar {
     pub opening_hours: WeeklySchedule,
     /// How the business accepts bookings.
     pub policy: BookingPolicy,
+    /// Days on which the business is closed whatever its opening hours, in any
+    /// order. They may overlap.
+    pub closed_days: Vec<DayRange>,
 }
 
 impl BusinessCalendar {
@@ -134,6 +138,9 @@ impl BusinessCalendar {
 pub struct ProfessionalAgenda<'a> {
     /// When the professional works, interpreted in the business time zone.
     pub schedule: &'a WeeklySchedule,
+    /// Days on which the professional does not work whatever the schedule, in
+    /// any order. They may overlap.
+    pub days_off: &'a [DayRange],
     /// The professional's active appointments (cancelled ones excluded), in
     /// any order. Every appointment is busy time, whatever its date.
     ///
@@ -148,7 +155,7 @@ pub struct ProfessionalAgenda<'a> {
     /// days earlier), never by a fixed set of neighbouring days: a missing
     /// item would offer starts the storage guard then rejects.
     pub appointments: &'a [Appointment],
-    /// Blocks, breaks and vacations: time removed from the working time.
+    /// Blocks and breaks: time removed from the working time.
     /// Any order, may overlap. Loaded like `appointments`.
     pub blocks: &'a [TimeRange],
 }
@@ -204,15 +211,20 @@ impl BookableDay {
         let time_zone = &calendar.time_zone;
         let opening = calendar.opening_hours.working_ranges(date, time_zone)?;
         let shifts = agenda.schedule.working_ranges(date, time_zone)?;
-        let working = subtract(
-            &normalize(
-                opening
-                    .iter()
-                    .flat_map(|o| shifts.iter().filter_map(|s| o.intersection(s)))
-                    .collect(),
-            ),
-            &normalize(agenda.blocks.to_vec()),
-        );
+        let mut days_off = calendar.closed_days.iter().chain(agenda.days_off);
+        let working = if days_off.any(|days| days.contains(date)) {
+            Vec::new()
+        } else {
+            subtract(
+                &normalize(
+                    opening
+                        .iter()
+                        .flat_map(|o| shifts.iter().filter_map(|s| o.intersection(s)))
+                        .collect(),
+                ),
+                &normalize(agenda.blocks.to_vec()),
+            )
+        };
         // Blocks are occupied time stored in the same guarded table as
         // appointments: no blocked range may overlap them.
         let busy = normalize(
@@ -380,7 +392,10 @@ fn subtract(ranges: &[TimeRange], holes: &[TimeRange]) -> Vec<TimeRange> {
 /// The bounds of `[midnight of date, midnight of the next date)` in
 /// `time_zone`. A next date beyond the supported range ends the day at
 /// [`Timestamp::MAX`].
-fn calendar_day(date: Date, time_zone: &TimeZone) -> Result<(Timestamp, Timestamp), ScheduleError> {
+pub(crate) fn calendar_day(
+    date: Date,
+    time_zone: &TimeZone,
+) -> Result<(Timestamp, Timestamp), ScheduleError> {
     let start = resolve(time_zone, date, Time::midnight())?;
     let end = date
         .tomorrow()
@@ -395,6 +410,8 @@ fn add_or_max(instant: Timestamp, duration: SignedDuration) -> Timestamp {
     instant.checked_add(duration).unwrap_or(Timestamp::MAX)
 }
 
+#[cfg(test)]
+mod days_off;
 #[cfg(test)]
 mod properties;
 #[cfg(test)]

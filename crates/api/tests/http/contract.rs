@@ -4,7 +4,7 @@ use axum::body::Body;
 use axum::http::Request;
 use serde_json::{Value, json};
 
-use super::common::openapi::{CONTRACT, reference, validate};
+use super::common::openapi::{CONTRACT, reference, response as resolve, validate};
 use super::common::support::sqlite;
 use super::common::{Api, panel_router, send};
 
@@ -28,7 +28,7 @@ async fn every_documented_operation_is_served() {
         let slug = api.business.settings.slug.as_str();
         let request = Request::builder()
             .method(method.to_uppercase().as_str())
-            .uri(path.replace("{slug}", slug))
+            .uri(path.replace("{slug}", slug).replace("{id}", "1"))
             .body(Body::empty())
             .expect("request");
         let reply = send(&api.router, request).await;
@@ -39,7 +39,7 @@ async fn every_documented_operation_is_served() {
         );
         served += 1;
     }
-    assert_eq!(served, 14);
+    assert_eq!(served, 22);
 }
 
 #[test]
@@ -55,10 +55,10 @@ fn every_example_follows_its_schema() {
     for (method, path, operation) in operations() {
         check(&operation["requestBody"], &format!("{method} {path}"));
         for (status, response) in operation["responses"].as_object().expect("responses") {
-            check(response, &format!("{method} {path} {status}"));
+            check(resolve(response), &format!("{method} {path} {status}"));
         }
     }
-    assert_eq!(checked, 18);
+    assert_eq!(checked, 32);
     let error = &CONTRACT["components"]["schemas"]["Error"];
     validate(error, &error["example"], "$").expect("error example");
 }
@@ -68,7 +68,7 @@ fn only_requests_are_closed_and_undocumented_response_fields_are_noticed() {
     let schemas = CONTRACT["components"]["schemas"].as_object().expect("map");
     for (name, schema) in schemas {
         let requests = ["NewBooking", "Reschedule", "CodeRequest", "SignIn"];
-        let request = requests.contains(&name.as_str());
+        let request = requests.contains(&name.as_str()) || name.ends_with("Input");
         let closed = schema.to_string().contains("additionalProperties");
         assert_eq!(closed, request, "{name}");
     }

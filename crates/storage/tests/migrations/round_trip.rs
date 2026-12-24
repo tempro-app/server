@@ -307,3 +307,56 @@ async fn postgres_older_settings_send_no_emails() {
         "false"
     );
 }
+
+/// A configuration from before the panel could change it, or saved by the
+/// previous binary after the migration, has the version 0.
+macro_rules! settings_without_a_version {
+    ($db:ident, $before:literal, $one:literal, $two:literal) => {
+        $db.up_to($before).await;
+        for sql in [
+            concat!("INSERT INTO tenants (id) VALUES (", $one, "), (", $two, ")"),
+            older_settings!($one),
+        ] {
+            $db.execute(sql).await;
+        }
+        $db.up_to($before + 1).await;
+        $db.execute(older_settings!($two)).await;
+        let count = "SELECT COUNT(*) FROM business_settings WHERE config_version = 0";
+        let zero: i64 = sqlx::query_scalar(count)
+            .fetch_one($db.pool())
+            .await
+            .expect("settings");
+        assert_eq!(zero, 2);
+        // The settings survive the down.
+        assert_eq!($db.revert($before).await, Ok(vec![$before + 1]));
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM business_settings")
+            .fetch_one($db.pool())
+            .await
+            .expect("settings");
+        assert_eq!(kept, 2);
+    };
+}
+
+#[tokio::test]
+async fn sqlite_older_configurations_have_the_version_zero() {
+    let db = Sqlite::new().await;
+    settings_without_a_version!(
+        db,
+        5,
+        "x'00000000000000000000000000000001'",
+        "x'00000000000000000000000000000002'"
+    );
+}
+
+#[tokio::test]
+async fn postgres_older_configurations_have_the_version_zero() {
+    let Some(db) = Postgres::new().await else {
+        return;
+    };
+    settings_without_a_version!(
+        db,
+        6,
+        "'00000000-0000-0000-0000-000000000001'",
+        "'00000000-0000-0000-0000-000000000002'"
+    );
+}
