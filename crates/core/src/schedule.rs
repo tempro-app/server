@@ -145,6 +145,11 @@ impl WeeklySchedule {
         &self.days[day_index(weekday)]
     }
 
+    /// How many intervals the weekday with the most of them has.
+    pub(crate) fn busiest_day(&self) -> usize {
+        self.days.iter().map(Vec::len).max().unwrap_or_default()
+    }
+
     /// Absolute working ranges for `date` in `time_zone`, in chronological order.
     ///
     /// Wall-clock times that do not exist (spring-forward gap) resolve to the

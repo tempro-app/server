@@ -8,9 +8,10 @@ use axum::routing::get;
 use http_body_util::BodyExt as _;
 use jiff::Timestamp;
 use tempro_core::{
-    Clock, CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, DisplayName, Entropy, EntropyError,
-    MemberStore, NewMember, OpenedSession, Role, SecretHash, SessionToken, SignIn, SignInStore,
-    Slug, StorageError, TenantId, UserId,
+    Clock, CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, Configuration, ConfigurationChange,
+    ConfigurationSaved, ConfigurationStore, DisplayName, Entropy, EntropyError, MemberStore,
+    NewMember, OpenedSession, Role, SecretHash, SessionToken, SignIn, SignInStore, Slug,
+    StorageError, TenantId, UserId,
 };
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -64,6 +65,21 @@ impl MemberStore for Store {
 
     async fn memberships(&self, _: MemberEmail) -> Result<Vec<Membership>, StorageError> {
         Ok(self.0.lock().expect("memberships").clone())
+    }
+}
+
+impl ConfigurationStore for Store {
+    async fn load_configuration(&self, _: TenantId) -> Result<Option<Configuration>, StorageError> {
+        unreachable!("not in these tests")
+    }
+
+    async fn change_configuration(
+        &self,
+        _: TenantId,
+        _: u64,
+        _: ConfigurationChange,
+    ) -> Result<ConfigurationSaved, StorageError> {
+        unreachable!("not in these tests")
     }
 }
 

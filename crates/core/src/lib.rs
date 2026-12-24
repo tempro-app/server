@@ -21,7 +21,9 @@ pub mod availability;
 pub mod booking;
 pub mod booking_email;
 pub mod business;
+pub mod configuration;
 pub mod customer;
+pub mod days_off;
 pub mod email_preferences;
 mod hex;
 pub mod ids;
@@ -55,11 +57,17 @@ pub use business::{
     Business, BusinessError, BusinessSettings, BusinessTimeZone, Currency, DisplayName, Locale,
     Professional, Service, Slug, StaffMember,
 };
+pub use configuration::{
+    Collection, Configuration, ConfigurationChange, ConfigurationSaved, LimitError,
+    MAX_DAYS_OFF_AHEAD, MAX_DAYS_PER_DAY_OFF, MAX_INTERVALS_PER_DAY, MAX_PRICE_MINOR,
+    MAX_SERVICE_BUFFER, MAX_SERVICE_DURATION, check_day_off_dates,
+};
 pub use customer::{Customer, CustomerError, CustomerName, EmailAddress, PhoneNumber};
+pub use days_off::{DayOff, DayOffError, DayOffReason, DayRange};
 pub use email_preferences::{EmailPreferences, EmailPreferencesError, ReminderLead};
 pub use ids::{
-    AppointmentId, BlockId, BookingId, IdempotencyKey, JobId, ServiceId, SignInId, StaffId,
-    TenantId, UserId,
+    AppointmentId, BlockId, BookingId, DayOffId, IdempotencyKey, JobId, ServiceId, SignInId,
+    StaffId, TenantId, UserId,
 };
 pub use job::{
     ClaimedJob, JobClaim, JobError, JobErrorCode, JobKind, JobPayload, MAX_JOB_NAME_LEN, NewJob,
@@ -71,12 +79,12 @@ pub use ports::{
     AgendaReader, AppointmentView, BlockOutcome, BlockRequest, BlockStore, BookRequest,
     BookingDirectory, BookingEmailStore, BookingLinks, BookingStore, BusinessConfigStore,
     BusinessDirectory, Caller, CancelRequest, ClaimRequest, ClaimedJobs, CodeEmail, CodeOutcome,
-    CodeRequest, CodeToIssue, CommandOutcome, ConflictingAppointment, DeliveryError,
-    DeliveryFuture, EmailDecision, EmailMessage, EmailRequest, EmailSender, EntryStatus,
-    HumanVerifier, IDEMPOTENCY_TTL, IdempotencyRequest, JobQueue, LoadedAgenda, MemberStore,
-    OpenedSession, Operation, PayloadHash, RescheduleRequest, Settlement, SignIn, SignInStore,
-    StaffConfig, StaffRegistry, StorageError, StorageHealth, Verification, VerificationError,
-    VerificationFuture, VerificationToken,
+    CodeRequest, CodeToIssue, CommandOutcome, ConfigurationStore, ConflictingAppointment,
+    DeliveryError, DeliveryFuture, EmailDecision, EmailMessage, EmailRequest, EmailSender,
+    EntryStatus, HumanVerifier, IDEMPOTENCY_TTL, IdempotencyRequest, JobQueue, LoadedAgenda,
+    MemberStore, OpenedSession, Operation, PayloadHash, RescheduleRequest, Settlement, SignIn,
+    SignInStore, StaffConfig, StaffRegistry, StorageError, StorageHealth, Verification,
+    VerificationError, VerificationFuture, VerificationToken,
 };
 pub use schedule::{DailyInterval, ScheduleError, WeeklySchedule};
 pub use sign_in::{

@@ -130,6 +130,26 @@ macro_rules! impl_ports {
             }
         }
 
+        impl tempro_core::ConfigurationStore for $store {
+            async fn load_configuration(
+                &self,
+                tenant: tempro_core::TenantId,
+            ) -> Result<Option<tempro_core::Configuration>, tempro_core::StorageError> {
+                self.engine.load_configuration(tenant).await
+            }
+
+            async fn change_configuration(
+                &self,
+                tenant: tempro_core::TenantId,
+                based_on: u64,
+                change: tempro_core::ConfigurationChange,
+            ) -> Result<tempro_core::ConfigurationSaved, tempro_core::StorageError> {
+                self.engine
+                    .change_configuration(tenant, based_on, change)
+                    .await
+            }
+        }
+
         impl tempro_core::BookingDirectory for $store {
             async fn find_by_token(
                 &self,

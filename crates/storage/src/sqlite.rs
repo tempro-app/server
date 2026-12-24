@@ -8,6 +8,7 @@
 //! Every connection has `foreign_keys = ON` and a busy timeout.
 
 mod business;
+mod configuration;
 mod emails;
 pub(crate) mod jobs;
 mod panel;

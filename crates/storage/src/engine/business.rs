@@ -13,12 +13,14 @@ use tempro_core::{
 };
 use uuid::Uuid;
 
+use super::configuration::days_of;
 use super::{
     Engine, Step, claim_of, conclude, corrupt, loaded_from, replay_of, version_of, view_of,
 };
 use crate::business_session::{
     BookingKey, BookingRow, BusinessSession as _, IntervalRow, ServiceRow, SettingsRow,
 };
+use crate::configuration_session::ConfigurationSession as _;
 use crate::session::{Backend, Session as _};
 
 const WEEK: [Weekday; 7] = [
@@ -49,7 +51,7 @@ fn time_of(minute: i64) -> Result<Time, StorageError> {
     Time::new(part(minute / 60)?, part(minute % 60)?, 0, 0).map_err(invalid("minute of the day"))
 }
 
-fn intervals_of(schedule: &WeeklySchedule) -> Vec<IntervalRow> {
+pub(super) fn intervals_of(schedule: &WeeklySchedule) -> Vec<IntervalRow> {
     WEEK.iter()
         .flat_map(|&weekday| {
             schedule
@@ -122,7 +124,7 @@ fn settings_of(
     Ok(BusinessSettings {
         slug: Slug::new(&row.slug).map_err(invalid("slug"))?,
         name: DisplayName::new(&row.name).map_err(invalid("business name"))?,
-        time_zone: BusinessTimeZone::new(&row.time_zone).map_err(invalid("time_zone"))?,
+        time_zone: time_zone_of(row)?,
         currency: Currency::new(&row.currency).map_err(invalid("currency"))?,
         locale: Locale::new(&row.locale).map_err(invalid("locale"))?,
         opening_hours: schedule_of(hours)?,
@@ -137,6 +139,10 @@ fn settings_of(
             .map_err(invalid("customer policy"))?,
         emails: preferences_of(row)?,
     })
+}
+
+pub(super) fn time_zone_of(row: &SettingsRow) -> Result<BusinessTimeZone, StorageError> {
+    BusinessTimeZone::new(&row.time_zone).map_err(invalid("time_zone"))
 }
 
 pub(super) fn preferences_of(row: &SettingsRow) -> Result<EmailPreferences, StorageError> {
@@ -213,7 +219,7 @@ impl<B: Backend> Engine<B> {
         business
     }
 
-    async fn business_in(
+    pub(super) async fn business_in(
         session: &mut B::Session,
         tenant: TenantId,
     ) -> Result<Option<Business>, StorageError> {
@@ -223,10 +229,19 @@ impl<B: Backend> Engine<B> {
         let settings = settings_of(&settings, session.hours().await?)?;
         let services = session.services().await?;
         let (shifts, performs) = (session.shifts().await?, session.staff_services().await?);
+        let (mut closed_days, mut absences) = (Vec::new(), Vec::new());
+        for row in session.days_off().await? {
+            let days = days_of(&row)?;
+            match row.staff {
+                Some(staff) => absences.push((staff, days)),
+                None => closed_days.push(days),
+            }
+        }
         let mut staff = Vec::new();
         for row in session.staff().await? {
             let Some(name) = row.name else { continue };
             let own_shifts = shifts.iter().filter(|(owner, _)| *owner == row.id);
+            let own_days_off = absences.iter().filter(|(owner, _)| *owner == row.id);
             let own_services = performs.iter().filter(|(owner, _)| *owner == row.id);
             staff.push(StaffMember {
                 professional: Professional {
@@ -237,6 +252,7 @@ impl<B: Backend> Engine<B> {
                     shifts: schedule_of(own_shifts.map(|(_, interval)| *interval))?,
                 },
                 config_version: version_of(row.config_version),
+                days_off: own_days_off.map(|(_, days)| *days).collect(),
             });
         }
         Ok(Some(Business {
@@ -244,6 +260,7 @@ impl<B: Backend> Engine<B> {
             settings,
             services: services.iter().map(service_of).collect::<Result<_, _>>()?,
             staff,
+            closed_days,
         }))
     }
 
@@ -298,8 +315,9 @@ impl<B: Backend> Engine<B> {
         session
             .replace_hours(&intervals_of(&settings.opening_hours))
             .await?;
-        let everyone = session.staff().await?.into_iter().map(|row| row.id);
-        Self::bump_all(session, everyone).await
+        Self::bump_everyone(session).await?;
+        session.bump_configuration().await?;
+        Ok(())
     }
 
     pub(crate) async fn save_service(
@@ -317,6 +335,16 @@ impl<B: Backend> Engine<B> {
         service: &Service,
     ) -> Result<(), StorageError> {
         session.lock_config().await?;
+        Self::write_service(session, service).await?;
+        session.bump_configuration().await?;
+        Ok(())
+    }
+
+    /// Stores a service and bumps those who perform it.
+    pub(super) async fn write_service(
+        session: &mut B::Session,
+        service: &Service,
+    ) -> Result<(), StorageError> {
         let id = service.id.as_uuid();
         session
             .upsert_service(&ServiceRow {
@@ -351,6 +379,16 @@ impl<B: Backend> Engine<B> {
         professional: &Professional,
     ) -> Result<(), StorageError> {
         session.lock_config().await?;
+        Self::write_professional(session, professional).await?;
+        session.bump_configuration().await?;
+        Ok(())
+    }
+
+    /// Stores everything about a registered professional.
+    pub(super) async fn write_professional(
+        session: &mut B::Session,
+        professional: &Professional,
+    ) -> Result<(), StorageError> {
         let id = professional.id.as_uuid();
         Self::bump_all(session, [id]).await?;
         let services: Vec<Uuid> = professional
@@ -369,7 +407,7 @@ impl<B: Backend> Engine<B> {
 
     /// Bumps the version of `staff`, given in ascending id order: each update
     /// locks its row, in the order the booking commands lock them.
-    async fn bump_all(
+    pub(super) async fn bump_all(
         session: &mut B::Session,
         staff: impl IntoIterator<Item = Uuid, IntoIter: Send>,
     ) -> Result<(), StorageError> {
@@ -380,6 +418,24 @@ impl<B: Backend> Engine<B> {
                 .ok_or(StorageError::NotFound)?;
         }
         Ok(())
+    }
+
+    /// Bumps every professional of the business. Returns who.
+    pub(super) async fn bump_everyone(session: &mut B::Session) -> Result<Vec<Uuid>, StorageError> {
+        let staff = session.staff().await?.into_iter().map(|row| row.id);
+        let staff: Vec<_> = staff.collect();
+        Self::bump_all(session, staff.iter().copied()).await?;
+        Ok(staff)
+    }
+
+    pub(super) async fn bump_config_version_in(
+        session: &mut B::Session,
+        staff: StaffId,
+    ) -> Result<u64, StorageError> {
+        session.lock_config().await?;
+        let version = session.bump_config(staff.as_uuid()).await?;
+        session.bump_configuration().await?;
+        version.map(version_of).ok_or(StorageError::NotFound)
     }
 
     pub(crate) async fn find_by_token(

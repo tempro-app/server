@@ -32,9 +32,9 @@ use sqlx::{Connection, PgConnection, PgPool, Row};
 use tempro_core::{
     AgendaReader, AppointmentId, BlockStore, BookRequest, BookingDirectory, BookingEmailStore,
     BookingId, BookingPolicy, BookingStore, BufferPolicy, BusinessCalendar, BusinessConfigStore,
-    BusinessDirectory, Caller, CancelRequest, DailyInterval, IdempotencyKey, IdempotencyRequest,
-    JobQueue, MemberStore, PayloadHash, RescheduleRequest, ServiceTiming, SignInStore, StaffConfig,
-    StaffId, StaffRegistry, TenantId, TimeRange, UserId, WeeklySchedule,
+    BusinessDirectory, Caller, CancelRequest, ConfigurationStore, DailyInterval, IdempotencyKey,
+    IdempotencyRequest, JobQueue, MemberStore, PayloadHash, RescheduleRequest, ServiceTiming,
+    SignInStore, StaffConfig, StaffId, StaffRegistry, TenantId, TimeRange, UserId, WeeklySchedule,
 };
 use tempro_storage::{PostgresStore, SqliteStore, migrate_postgres};
 use uuid::Uuid;
@@ -47,6 +47,7 @@ pub trait Store:
     + StaffRegistry
     + BusinessDirectory
     + BusinessConfigStore
+    + ConfigurationStore
     + BookingDirectory
     + BookingEmailStore
     + JobQueue
@@ -69,6 +70,7 @@ impl<T> Store for T where
         + StaffRegistry
         + BusinessDirectory
         + BusinessConfigStore
+        + ConfigurationStore
         + BookingDirectory
         + BookingEmailStore
         + JobQueue
@@ -160,6 +162,7 @@ pub fn calendar() -> BusinessCalendar {
             BufferPolicy::MayExceedClosing,
         )
         .expect("policy"),
+        closed_days: Vec::new(),
     }
 }
 
@@ -206,6 +209,7 @@ pub async fn add_staff<S: StaffRegistry>(store: &S, tenant: TenantId) -> StaffCo
         staff,
         schedule: weekly(8, 20),
         config_version: 0,
+        days_off: Vec::new(),
     }
 }
 

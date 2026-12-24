@@ -66,6 +66,7 @@ impl BusinessDirectory for Store {
             settings: settings("es-ES"),
             services: Vec::new(),
             staff: Vec::new(),
+            closed_days: Vec::new(),
         }))
     }
 

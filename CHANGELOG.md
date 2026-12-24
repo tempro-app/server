@@ -30,6 +30,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Owners and admins manage the business under `/v1/panel/businesses/{slug}`:
+  services, professionals with their shifts, opening hours, and days off (the
+  holidays of the business and the vacations of a professional). Each change
+  says in `If-Match` which version it is based on, so nobody overwrites the
+  change of somebody else. There are no panel pages yet.
+- The public availability, booking and rescheduling respect the days off.
+  Appointments that were there stay, and adding a day off says how many it
+  affects.
+- Migrations PostgreSQL 0007 and SQLite 0006: the `days_off` table and
+  `business_settings.config_version`. They only add. While the previous version
+  still runs, or after a rollback to it, it takes bookings on days off.
+  Reverting them deletes the days off.
 - Signing in to the business panel with a code of six digits sent by email,
   under `/v1/panel`: ask for a code, sign in, see the session, and sign out of
   this browser or of all. Members have a role: owner, admin or professional.

@@ -430,3 +430,37 @@ async fn a_session_works_when_its_last_use_cannot_be_stored() {
     let found = env.store.find_session(panel::session(1), later).await;
     assert_eq!(found, Ok(Some(panel::email(panel::OWNER))));
 }
+
+/// The days are text here, compared as such: only one spelling is stored.
+#[tokio::test]
+async fn a_day_off_is_stored_only_as_a_range_of_dates_with_a_short_reason() {
+    let env = sqlite().await;
+    let (a, b) = (fixture(&env.store, 1).await, fixture(&env.store, 1).await);
+    let (own, theirs) = (a.id(0).as_uuid(), b.id(0).as_uuid());
+    let (monday, long) = ("2030-03-04", "x".repeat(201));
+    for (staff, first, last, reason, accepted) in [
+        (own, monday, monday, None, true),
+        (own, monday, "2030-03-05", Some("x"), true),
+        (own, "2030-03-05", monday, None, false),
+        (own, monday, monday, Some(""), false),
+        (own, monday, monday, Some(&*long), false),
+        (own, monday, "2030-3-5", None, false),
+        (own, "2030-02-30", monday, None, false),
+        (own, monday, "today", None, false),
+        (theirs, monday, monday, None, false),
+    ] {
+        let stored = sqlx::query(
+            "INSERT INTO days_off (tenant_id, id, staff_id, first_day, last_day, reason) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(a.tenant.as_uuid())
+        .bind(Uuid::new_v4())
+        .bind(staff)
+        .bind(first)
+        .bind(last)
+        .bind(reason)
+        .execute(env.store.pool())
+        .await;
+        assert_eq!(stored.is_ok(), accepted, "{first} {last} {stored:?}");
+    }
+}

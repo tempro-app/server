@@ -3,11 +3,13 @@
 use std::collections::BTreeSet;
 
 use jiff::Timestamp;
+use jiff::civil::Date;
 use tempro_core::{
     BookRequest, BookingRecord, BookingSource, Business, BusinessDirectory, BusinessSettings,
-    BusinessTimeZone, CommandOutcome, Currency, Customer, CustomerName, CustomerPolicy,
-    DisplayName, EmailAddress, EmailPreferences, Locale, ManageToken, PhoneNumber, Professional,
-    ReminderLead, Service, ServiceId, Slug, StorageError,
+    BusinessTimeZone, CommandOutcome, Configuration, ConfigurationChange, ConfigurationSaved,
+    Currency, Customer, CustomerName, CustomerPolicy, DayOff, DayOffId, DayRange, DisplayName,
+    EmailAddress, EmailPreferences, Locale, ManageToken, PhoneNumber, Professional, ReminderLead,
+    Service, ServiceId, Slug, StaffId, StorageError, TenantId,
 };
 use uuid::Uuid;
 
@@ -115,6 +117,32 @@ pub fn professional(id: tempro_core::StaffId, name: &str, services: &[ServiceId]
         services: services.iter().copied().collect::<BTreeSet<_>>(),
         shifts: weekly(8, 20),
     }
+}
+
+/// A day off without a reason.
+pub fn day_off(staff: Option<StaffId>, first: Date, last: Date) -> DayOff {
+    DayOff {
+        id: DayOffId::new(Uuid::new_v4()),
+        staff,
+        days: DayRange::new(first, last).expect("days"),
+        reason: None,
+    }
+}
+
+pub async fn configuration<S: Store>(store: &S, tenant: TenantId) -> Configuration {
+    let loaded = store.load_configuration(tenant).await;
+    loaded.expect("load").expect("configured")
+}
+
+/// Makes one change based on the version stored now.
+pub async fn change<S: Store>(
+    store: &S,
+    tenant: TenantId,
+    change: ConfigurationChange,
+) -> ConfigurationSaved {
+    let version = configuration(store, tenant).await.version;
+    let changed = store.change_configuration(tenant, version, change);
+    changed.await.expect("change")
 }
 
 impl Configured {

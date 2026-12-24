@@ -165,7 +165,7 @@ impl<S: BusinessStore> BusinessApi<S> {
             .map(|(member, agenda)| Candidate {
                 id: member.professional.id,
                 offers_service: true,
-                agenda: agenda.agenda(&member.professional.shifts),
+                agenda: agenda.agenda(&member.professional.shifts, &member.days_off),
             })
             .collect();
         openings(

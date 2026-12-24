@@ -28,7 +28,7 @@ pub fn check(method: &str, path: &str, status: u16, body: &Value) {
         return;
     }
     let operation = operation(method, path).unwrap_or_else(|| panic!("undocumented: {context}"));
-    let response = &operation["responses"][status.to_string()];
+    let response = response(&operation["responses"][status.to_string()]);
     assert!(response.is_object(), "undocumented status: {context}");
     if let Some(code) = code {
         let codes = response["x-error-codes"].as_array().expect("codes");
@@ -36,6 +36,13 @@ pub fn check(method: &str, path: &str, status: u16, body: &Value) {
     }
     let schema = &response["content"]["application/json"]["schema"];
     validate(schema, body, "$").unwrap_or_else(|e| panic!("{e}\n{context}"));
+}
+
+/// A response, which may be a reference to a shared one.
+pub fn response(response: &'static Value) -> &'static Value {
+    let pointer = response["$ref"].as_str();
+    let shared = pointer.map(|pointer| CONTRACT.pointer(pointer.trim_start_matches('#')));
+    shared.map_or(response, |shared| shared.expect("target"))
 }
 
 /// The operation whose templated path matches `path`.
@@ -78,6 +85,9 @@ pub fn validate(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
             "enum" => rule.as_array().expect("enum").contains(value),
             "const" => rule == value,
             "minimum" => value.as_i64() >= rule.as_i64(),
+            "maximum" => value.as_i64() <= rule.as_i64(),
+            "maxItems" => value.as_array().map(|v| v.len() as u64) <= rule.as_u64(),
+            "maxLength" => value.as_str().map(|v| v.chars().count() as u64) <= rule.as_u64(),
             "format" => value.as_str().is_none_or(|v| is_format(rule, v)),
             "required" => rule
                 .as_array()

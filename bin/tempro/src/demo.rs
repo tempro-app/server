@@ -242,6 +242,8 @@ mod tests {
 
     use crate::database::tests::TempSqlite;
 
+    use tempro_core::ConfigurationStore as _;
+
     use super::*;
     use tempro_core::BookingEmail;
 
@@ -283,7 +285,8 @@ mod tests {
     async fn seeding_again_changes_nothing() {
         let db = TempSqlite::new().await;
         seed(&db.store).await.expect("first");
-        let before = stored(&db.store).await;
+        let before = db.store.load_configuration(DEMO_TENANT).await;
+        assert!(before.as_ref().is_ok_and(Option::is_some));
         let again = seed(&db.store).await.expect("second");
         assert_eq!(
             again,
@@ -294,8 +297,8 @@ mod tests {
                 owner_created: false,
             }
         );
-        // The versions of the professionals are part of the comparison.
-        assert_eq!(stored(&db.store).await, before);
+        // Every version is part of the comparison.
+        assert_eq!(db.store.load_configuration(DEMO_TENANT).await, before);
     }
 
     #[tokio::test]

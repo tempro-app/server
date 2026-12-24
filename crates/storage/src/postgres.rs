@@ -10,6 +10,7 @@
 //! sign-in to the panel (see `panel`).
 
 mod business;
+mod configuration;
 mod emails;
 pub(crate) mod jobs;
 mod panel;
@@ -224,8 +225,8 @@ impl PgSession {
     }
 }
 
-/// How long the job queue, its handlers, a request for a code and signing out
-/// everywhere wait for one lock. It ends before the worker gives up on the call
+/// How long the job queue, its handlers, a request for a code, signing out
+/// everywhere and a change from the panel wait for one lock. It ends before the worker gives up on the call
 /// (25 s) and drops it: a dropped call leaves its connection waiting in the
 /// server, and there are few for everybody.
 const LOCK_TIMEOUT: &str = "10s";

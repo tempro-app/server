@@ -63,8 +63,8 @@ replicas, `SELECT ... FOR UPDATE SKIP LOCKED` for the job queue.
 ## Availability engine (`tempro-core::availability`)
 
 Pure functions over three inputs: the `BusinessCalendar` (time zone, opening
-hours, `BookingPolicy`), one `ProfessionalAgenda` (weekly shifts, active
-appointments, blocks) and a `ServiceTiming` (duration and buffer). A
+hours, days the business is closed, `BookingPolicy`), one `ProfessionalAgenda`
+(weekly shifts, days off, active appointments, blocks) and a `ServiceTiming` (duration and buffer). A
 `BookableDay` is prepared per professional and date and answers both
 `available_starts` (what customers see) and `check_start` (what the booking
 command validates) with the same predicates, so the listing is exactly the
@@ -77,7 +77,8 @@ A start is accepted iff all of these hold (details in the module docs):
 1. **Window:** `now + min_advance <= start <= now + max_advance`, inclusive.
 2. **Working time:** the service lies inside one working range:
    business opening hours ∩ professional shifts − blocks, with touching
-   intervals joined.
+   intervals joined. A day off of the business or of the professional leaves
+   none on that date.
 3. **Buffer** (`BufferPolicy`, business-wide): the blocked range is always
    the full `[start, start + duration + buffer)`. `WithinWorkingHours`
    requires it to end inside that working range; `MayExceedClosing` lets the
@@ -93,10 +94,11 @@ A start is accepted iff all of these hold (details in the module docs):
 | Decision | Reason |
 |---|---|
 | Appointments snapshot `start`, `service_end`, `blocked_until` (`Appointment`) | Changing a service's duration or buffer never changes existing bookings; the engine never re-derives an old booking's buffer. |
-| Blocks (breaks, vacations) are removed from working time | The service never overlaps a block, exactly like it never runs past the end of a shift. |
+| Blocks (breaks, absences of part of a day) are removed from working time | The service never overlaps a block, exactly like it never runs past the end of a shift. |
 | The persisted blocked range is always the full `[start, start + duration + buffer)`; `MayExceedClosing` never cuts it | A cut snapshot would lose the buffer forever: deleting the block or extending the shift that cut it would allow a back-to-back booking with no cleaning time. The snapshot never shrinks when schedules or blocks change. |
 | Under `MayExceedClosing` the buffer may pass a shift end or closing, but not a block (`Rejection::Taken`) | Intentional asymmetry: the end of a shift is free time, a block is occupied time stored in the guarded table, so an overlap would also violate the storage constraint. `WithinWorkingHours` treats both the same (`BufferOutsideWorkingHours`). |
 | Grid anchored to the business opening, absolute steps | Same grid for every professional; starts stay on the opening hours; no duplicated or missing starts on DST days. After a DST transition inside the opening hours wall-clock starts shift by the offset change modulo the step. |
+| A day off empties the working time of its dates and touches nothing else (`DayOff`, civil dates in the time zone of the business) | The anchor still comes from the opening hours, so the grid of the other professionals does not move. Being dates, they survive a change of time zone and days of 23 or 25 hours. |
 | The grid is presentation only | It moves when the opening hours or the step change and different services interleave on it, so it cannot prevent double booking. Only the overlap guard does. |
 | Off-grid starts are rejected (`Rejection::OffGrid`) | API clients cannot book arbitrary minutes; a client with a stale grid gets a clean rejection and fresh slots. |
 | Durations, buffers, steps, schedule bounds and `Appointment` bounds are whole minutes | Every offered and persisted instant is a whole minute, whatever the blocks; with a UTC offset that has seconds every grid point is `OffGrid`, so nothing is offered. |
@@ -467,7 +469,7 @@ that of the codes to sign in, whose transaction also opens the tables of
 The application role can update the columns of the progress, not the kind, the
 payload or the tenant.
 These transactions, those that prepare an email and, in the panel, a request for
-a code and signing out everywhere, wait 10 seconds at most for a lock
+a code, signing out everywhere and a change of the configuration, wait 10 seconds at most for a lock
 (`lock_timeout`, local to the transaction), less than the limit of a
 call: a blocked worker lets go of its connection and tries again.
 
@@ -602,7 +604,7 @@ itself does not use them yet. The rules are in `tempro-core` (`member`,
 several. `professional`: only their own agenda, through the optional link to a
 staff row. `admin`: manages the business. `owner`: everything, also naming
 admins. A unique index allows one owner per business. The operator adds that
-one with `tempro owner add`; nothing changes or removes members yet, and the
+one with `tempro owner add`; nothing else changes or removes members yet, and the
 application role has no grant for it.
 
 **Codes.** Whoever asks for a code gets a *challenge*, 32 random bytes that only
@@ -696,6 +698,95 @@ it keeps rows of anybody locked, and must not wait for a lock meanwhile.
 - A member whose mail server delays the message more than 10 minutes gets a code
   that no longer works.
 
+## Managing the business from the panel
+
+An owner or an admin changes the services, the professionals, the opening hours
+and the days off under `/v1/panel/businesses/{slug}`. There are no pages for it
+yet. The rules are in `tempro-core` (`configuration`, `days_off`), behind the
+port `ConfigurationStore`; the endpoints are in
+`tempro-api::panel::configuration`.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /configuration` | Everything below, inactive services and professionals too, the days off that have not ended, and the `version` |
+| `POST /services`, `PUT /services/{id}` | Adds a service, or replaces all of it |
+| `POST /staff`, `PUT /staff/{id}` | The same for a professional, with the services they perform and their shifts |
+| `PUT /hours` | Replaces the opening hours |
+| `POST /days-off`, `DELETE /days-off/{id}` | Adds or removes a day off |
+
+**Who.** All of them, reading too, need `Permission::ManageBusiness`: `401`
+without a session, `404` for who is no member, `403` with another role. The
+extractor `Managing` checks it before the version and the body, so nobody else
+learns anything from the answer to them. The checks of other sites, the size of
+the body and the limits per address are layers of every route of the panel.
+
+**Nobody overwrites what they have not seen.** `business_settings.config_version`
+goes up with every write of the configuration, also those of the command line
+and the demo. A change says in `If-Match: "7"` which version it is based on, and
+it is compared under the configuration lock, in the transaction of the write. If
+it is another, nothing is written and the answer is `412 configuration_changed`;
+without the header it is `428 version_required`. The answer to a change has the
+new version, for the next one. A `POST` that is sent twice is therefore stored
+once. The version is a field of the body and there is no `ETag`, because a proxy
+that compresses may turn a strong one into a weak one, which `If-Match` never
+matches.
+
+**Services and professionals are never deleted**, only made inactive, because
+appointments point to them. The server makes the ids. An unknown id and one of
+another business get the same answer. A professional who was registered but never
+configured (only the storage port does that) is not shown and cannot be changed.
+Adding one registers and configures them in one transaction.
+
+**Days off.** Whole days, both ends included, for the business (a holiday) or for
+one professional (a vacation), stored as civil dates in `days_off`. They may
+overlap, and may have begun already. An absence of part of a day is a block. The
+engine applies them, so the public availability, booking and rescheduling agree.
+Existing appointments stay as they are. The answer to a new one has
+`affected_appointments`: the active ones that start on those days and have not
+begun, also those of inactive professionals. The transaction first locks the
+staff rows and bumps their versions, and then counts. A booking under way is
+either stored before, and counted, or computed again with the day off.
+
+The reason is private, since it may be about somebody's health. Only the panel
+reads it, with a query of its own; its type hides it from `Debug`, and neither
+reasons nor names are logged.
+
+**Limits**, for what the panel writes. What is stored already, or written through
+the storage port, may exceed them and still loads. The first time the panel
+edits a service, a professional or the hours beyond them, it has to bring them
+within, because a `PUT` replaces the whole of it: as it was, it is refused.
+
+| What | At most | Error |
+|---|---|---|
+| Services, inactive ones too | 200 | `409 limit_reached` |
+| Professionals, inactive ones too | 100 | `409 limit_reached` |
+| Days off that have not ended, of everybody | 500 | `409 limit_reached` |
+| Duration of a service | 12 hours | `422 invalid_service` |
+| Buffer | 4 hours | `422 invalid_service` |
+| Price | 10,000,000 minor units | `422 invalid_service` |
+| Intervals on one weekday, in the hours or in shifts | 6 | `422 invalid_schedule` |
+| Length of a day off | 366 days | `422 invalid_day_off` |
+| Last day of a day off | 1,830 days ahead, and not in the past | `422 invalid_day_off` |
+| Reason | 200 characters | `422 invalid_reason` |
+
+Adding a day off deletes those of the business that have ended, so they do not
+pile up and there is nothing to schedule.
+
+**A stuck professional.** A change waits 10 seconds at most for each lock. Then
+nothing is written and the answer is `503 temporarily_unavailable`: it holds the
+configuration while it waits for the staff rows, so waiting for longer would stop
+every other change too.
+
+**During a deployment** the previous binary still offers days off as working days
+until it stops, and its `tempro` command line does not raise the version. A
+booking it takes on a day off is kept, like any made before it.
+
+**Limitations.**
+
+- Shortening the hours or a shift, or making somebody inactive, does not say how
+  many appointments it leaves outside.
+- There are no special opening hours for one date.
+
 ## Persistence decisions
 
 What the storage and API layers implement on top of `check_start`,
@@ -763,7 +854,8 @@ response, and an expiry (24 h).
   business as conflicts to resolve by hand (a list endpoint), never
   auto-cancelled.
 - Creating a block over an active appointment is rejected by the guard and
-  reported with the conflicting appointments.
+  reported with the conflicting appointments. A day off is not: it is stored,
+  and says how many appointments it affects.
 - Clients holding stale slots get `OffGrid` or `Taken` and must refresh.
 
 ### Acceptance criteria (mandatory)
@@ -871,7 +963,10 @@ closed).
 - *Configuration versions.* `staff.config_version` implements the "lock the staff/configuration
   row the change also locks" option: callers pass the version they read, a
   stale one fails with `StaleConfiguration`, and `bump_config_version` takes
-  the same lock.
+  the same lock. `business_settings.config_version` is another one, of the whole
+  business, for the [panel](#managing-the-business-from-the-panel). A
+  configuration write takes the configuration lock first and then the staff rows
+  in ascending id order; bookings never take the first.
 - *RLS policy expression.* `tenant_id = NULLIF(current_setting('app.tenant_id',
   true), '')::uuid`: the same predicate, but a missing or empty setting
   matches no row instead of raising a cast error.
@@ -916,7 +1011,7 @@ closed).
 | Layer | Gate |
 |---|---|
 | `tempro-core` | 100% line coverage (CI fails below), property tests, mutation tests (`cargo-mutants`, CI fails if a mutant survives) |
-| Adapters | Integration tests against real SQLite and PostgreSQL; every response in the API tests is checked against `api/openapi.yaml`; the real binary runs a whole booking on both databases, and again from the links of the emails it sends to a mail server of the test, and signs in to the panel with the code of one |
+| Adapters | Integration tests against real SQLite and PostgreSQL; every response in the API tests is checked against `api/openapi.yaml`; the real binary runs a whole booking on both databases, and again from the links of the emails it sends to a mail server of the test, signs in to the panel with the code of one, and manages the business there |
 | Booking page | Rust tests of the HTML, headers and caching; Vitest for phones, dates and calendar files; Playwright and axe on the real binary (Chromium in CI) |
 | Panel | Vitest + Testing Library, Playwright end-to-end tests planned |
 | Everything | `rustfmt`, `clippy -D warnings` (pedantic), `cargo-deny`, at most 600 lines per source file (shared `file-length` workflow, settings in `.file-length.json`) |

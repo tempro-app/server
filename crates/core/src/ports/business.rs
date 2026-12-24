@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use super::{AppointmentView, IdempotencyRequest, LoadedAgenda, Operation, StorageError};
 use crate::booking::BookingDetails;
 use crate::business::{Business, BusinessSettings, Professional, Service, Slug};
+use crate::configuration::{Configuration, ConfigurationChange, ConfigurationSaved};
 use crate::ids::{BookingId, StaffId, TenantId};
 use crate::manage_token::ManageTokenHash;
 use crate::time_range::TimeRange;
@@ -48,7 +49,8 @@ pub trait BusinessDirectory: Send + Sync {
 
 /// Writes of the business configuration. Each one is a transaction that
 /// locks and bumps the configuration version of every professional it
-/// affects.
+/// affects, and that of the business. The last one wins: for the operator and
+/// the demo data. The panel uses [`ConfigurationStore`].
 pub trait BusinessConfigStore: Send + Sync {
     /// Creates or replaces the settings of an existing tenant. Affects every
     /// professional. The slug cannot change once set.
@@ -83,6 +85,43 @@ pub trait BusinessConfigStore: Send + Sync {
         tenant: TenantId,
         professional: Professional,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+/// The configuration of a business for its panel: what [`BusinessDirectory`]
+/// reads plus what is private, and changes that never overwrite those of
+/// somebody else.
+pub trait ConfigurationStore: Send + Sync {
+    /// The whole configuration with its version, read at one instant. `None`
+    /// when the business has no settings yet.
+    ///
+    /// # Errors
+    /// [`StorageError::Corrupt`] or a backend failure.
+    fn load_configuration(
+        &self,
+        tenant: TenantId,
+    ) -> impl Future<Output = Result<Option<Configuration>, StorageError>> + Send;
+
+    /// Makes one change if the configuration still has the version `based_on`,
+    /// which is compared under the lock every configuration write takes. Bumps
+    /// that version and those of the professionals the change affects.
+    ///
+    /// No appointment changes. After a day off is stored no booking falls on
+    /// it, and the returned count has the active appointments that start on it
+    /// and have not begun.
+    ///
+    /// # Errors
+    /// [`StorageError::StaleVersion`] for another version,
+    /// [`StorageError::LimitExceeded`], [`StorageError::NotFound`] for an
+    /// unknown business or for a service, professional or day off that is not
+    /// of the business, [`StorageError::UnknownService`] for a service of a
+    /// professional, or a backend failure. Nothing is written then, except
+    /// perhaps after [`StorageError::OutcomeUnknown`].
+    fn change_configuration(
+        &self,
+        tenant: TenantId,
+        based_on: u64,
+        change: ConfigurationChange,
+    ) -> impl Future<Output = Result<ConfigurationSaved, StorageError>> + Send;
 }
 
 /// Reads of stored bookings.

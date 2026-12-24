@@ -9,6 +9,7 @@
 mod blocks;
 mod business;
 mod commands;
+mod configuration;
 mod emails;
 mod jobs;
 mod panel;
@@ -292,11 +293,7 @@ impl<B: Backend> Engine<B> {
         staff: StaffId,
     ) -> Result<u64, StorageError> {
         let mut session = self.backend.begin(tenant.as_uuid(), true).await?;
-        let result = session
-            .bump_config(staff.as_uuid())
-            .await
-            .and_then(|v| v.map(version_of).ok_or(StorageError::NotFound))
-            .map(Step::Commit);
-        conclude(session, result).await
+        let result = Self::bump_config_version_in(&mut session, staff).await;
+        conclude(session, result.map(Step::Commit)).await
     }
 }

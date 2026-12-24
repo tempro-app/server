@@ -904,23 +904,14 @@ fn closing_inside_the_fall_back_fold_closes_at_its_first_occurrence() {
 fn unresolvable_dates_are_reported() {
     // Timestamp::MAX is 9999-12-30T22:00:00.999999999Z.
     let day = date(9999, 12, 30);
-    let calendar = |opening: &[(jiff::civil::Time, jiff::civil::Time)]| BusinessCalendar {
-        time_zone: TimeZone::UTC,
-        opening_hours: schedule(day.weekday(), opening),
-        policy: policy(15, BufferPolicy::MayExceedClosing),
-    };
+    let utc = |opening| calendar(TimeZone::UTC, schedule(day.weekday(), opening));
     let resolvable = [(hm(21, 0), hm(21, 30))];
     let unresolvable = [(hm(21, 0), hm(23, 0))];
     let shifts = schedule(day.weekday(), &unresolvable);
-    let agenda = ProfessionalAgenda {
-        schedule: &shifts,
-        appointments: &[],
-        blocks: &[],
-    };
     // The business opening hours fail first, then the professional's shifts.
     for opening in [&unresolvable, &resolvable] {
         assert!(matches!(
-            BookableDay::new(&calendar(opening), &agenda, day),
+            BookableDay::new(&utc(opening), &idle(&shifts), day),
             Err(ScheduleError::Unresolvable { date, .. }) if date == day
         ));
     }
@@ -1047,19 +1038,11 @@ fn any_professional_rejects_duplicated_candidate_ids() {
 fn any_professional_reports_unresolvable_dates() {
     let last = date(9999, 12, 31);
     let hours = schedule(last.weekday(), &[(hm(10, 0), hm(11, 0))]);
-    let calendar = BusinessCalendar {
-        time_zone: TimeZone::UTC,
-        opening_hours: hours.clone(),
-        policy: policy(15, BufferPolicy::MayExceedClosing),
-    };
+    let calendar = calendar(TimeZone::UTC, hours.clone());
     let candidates = [Candidate {
         id: 1,
         offers_service: true,
-        agenda: ProfessionalAgenda {
-            schedule: &hours,
-            appointments: &[],
-            blocks: &[],
-        },
+        agenda: idle(&hours),
     }];
     assert!(matches!(
         any_professional_slots(

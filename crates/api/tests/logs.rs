@@ -10,6 +10,7 @@ use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::Request;
@@ -112,9 +113,48 @@ async fn exercise<S: Store + BusinessStore>(store: S) -> Vec<String> {
     ]
 }
 
+/// Changes the configuration, with successes and refusals. Returns the names
+/// and reasons that must not be logged.
+async fn manage(router: &Router, slug: &str, cookies: &str) -> Vec<String> {
+    let shave = json!({
+        "name": "Navajazo", "active": true, "duration_minutes": 30, "buffer_minutes": 0,
+        "price": { "amount_minor": 1 },
+    });
+    let staff = json!({ "name": "Leovigildo", "active": true, "service_ids": [], "shifts": [] });
+    let surgery = json!({
+        "first_day": "2030-03-04", "last_day": "2030-03-04", "reason": "Appendectomy",
+    });
+    let bad = json!({ "name": "Navajazo", "reason": "Appendectomy", "first_day": "Leovigildo" });
+    for (path, version, body, expected) in [
+        ("services", 3, &shave, 201),
+        ("services", 3, &shave, 412),
+        ("staff", 4, &staff, 201),
+        ("days-off", 5, &surgery, 201),
+        ("days-off", 6, &bad, 422),
+        ("services", 6, &bad, 422),
+    ] {
+        let request = Request::post(format!("/v1/panel/businesses/{slug}/{path}"))
+            .header("origin", ORIGIN)
+            .header("content-type", "application/json")
+            .header("cookie", cookies)
+            .header("if-match", format!("\"{version}\""))
+            .body(Body::from(body.to_string()));
+        let reply = send(router, request.expect("request")).await;
+        assert_eq!(reply.status.as_u16(), expected, "{path}: {}", reply.body);
+    }
+    let request = Request::get(format!("/v1/panel/businesses/{slug}/configuration"))
+        .header("cookie", cookies)
+        .body(Body::empty());
+    let found = send(router, request.expect("request")).await.ok(200);
+    let private = ["Navajazo", "Leovigildo", "Appendectomy"];
+    assert!(private.iter().all(|text| found.to_string().contains(text)));
+    private.map(str::to_owned).to_vec()
+}
+
 /// Asks for a code, signs in with it and out. Returns what must not be logged.
 async fn sign_in<S: Store + BusinessStore + PanelStore>(store: S) -> Vec<String> {
-    let tenant = business(&store, 1).await.fixture.tenant;
+    let business = business(&store, 1).await;
+    let tenant = business.fixture.tenant;
     let owner = member(tenant, "the.owner@salon.example", Role::Owner);
     store.add_member(owner).await.expect("owner");
     let (router, _) = panel_router(store.clone(), true, |panel| panel);
@@ -155,6 +195,7 @@ async fn sign_in<S: Store + BusinessStore + PanelStore>(store: S) -> Vec<String>
                 cookies.push(pair.to_owned());
             }
             let cookies = cookies.join("; ");
+            secrets.extend(manage(&router, business.settings.slug.as_str(), &cookies).await);
             let everywhere = post("sign-out/everywhere", &cookies, json!({})).await;
             everywhere.ok(200);
             return secrets;
@@ -188,6 +229,8 @@ async fn logs_hold_no_token_and_no_personal_data() {
     // The capture works: the API and the database driver are in it.
     assert_eq!(logs.matches("booking created").count(), 3 * servers);
     assert_eq!(logs.matches("somebody signed in").count(), servers);
+    let changes = "the configuration of a business was changed";
+    assert_eq!(logs.matches(changes).count(), 3 * servers);
     assert!(logs.contains("sqlx"), "the driver logs are captured");
     // One line for all the refusals of this minute.
     let refusals = logs

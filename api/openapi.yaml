@@ -24,6 +24,12 @@ info:
     the caller is no member of the answer is `404`, as if it did not exist; a
     role that is not enough is `403` with `forbidden`.
 
+    Owners and admins manage the business under `/v1/panel/businesses/{slug}`.
+    The configuration has one `version`, and every change says in `If-Match`
+    which one it is based on. If anything changed since, the answer is `412`
+    with `configuration_changed` and nothing is written. So repeating a change
+    whose answer was lost is safe too.
+
     **Instants** are RFC 3339 with an offset. Responses use the offset of the
     business at that moment; requests may use any offset.
 
@@ -1000,6 +1006,475 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /v1/panel/businesses/{slug}/configuration:
+    get:
+      operationId: getConfiguration
+      summary: What the business offers, who works in it and when
+      description: |
+        Everything the panel can change, also what is inactive, and the days off
+        that have not ended. Only owners and admins.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: The configuration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Configuration"
+              example:
+                version: 7
+                time_zone: Europe/Madrid
+                currency: EUR
+                opening_hours:
+                  - { weekday: monday, start: "09:00", end: "20:00" }
+                services:
+                  - id: 6f1a3c1e-0f5b-4c43-9d0a-2f6f1b1d9a10
+                    name: Haircut
+                    active: true
+                    duration_minutes: 30
+                    buffer_minutes: 5
+                    price: { amount_minor: 1500, currency: EUR }
+                staff:
+                  - id: b2f7f0c4-6a35-4a4e-8d52-7f0f3a5b6c21
+                    name: Marta
+                    active: true
+                    service_ids: [6f1a3c1e-0f5b-4c43-9d0a-2f6f1b1d9a10]
+                    shifts:
+                      - { weekday: monday, start: "09:00", end: "14:00" }
+                days_off:
+                  - id: 0c9d5a52-3f0e-4a86-b7de-6a1c2d3e4f50
+                    staff_id: null
+                    first_day: "2030-12-25"
+                    last_day: "2030-12-25"
+                    reason: Christmas
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: There is no such business for the caller.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/services:
+    post:
+      operationId: addService
+      summary: Add a service
+      description: |
+        A business has 200 at most, also counting the inactive ones.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/BasedOn"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServiceInput"
+            example:
+              name: Haircut
+              active: true
+              duration_minutes: 30
+              buffer_minutes: 5
+              price: { amount_minor: 1500 }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationItemCreated"
+              example:
+                id: 6f1a3c1e-0f5b-4c43-9d0a-2f6f1b1d9a10
+                version: 8
+        "400": { $ref: "#/components/responses/BadChange" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: There is no such business for the caller.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The business has as many as it can have.
+          x-error-codes: [limit_reached]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: The name, the duration, the buffer or the price is not valid, or a field is missing or unknown.
+          x-error-codes: [invalid_request, invalid_display_name, invalid_service]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/services/{id}:
+    put:
+      operationId: replaceService
+      summary: Replace a service
+      description: |
+        Bookings keep the duration, the buffer and the price they were made with. A
+        service is deactivated (`active: false`), never deleted.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/ConfigurationItem"
+        - $ref: "#/components/parameters/BasedOn"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServiceInput"
+            example:
+              name: Haircut
+              active: true
+              duration_minutes: 30
+              buffer_minutes: 5
+              price: { amount_minor: 1500 }
+      responses:
+        "200":
+          description: Replaced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationSaved"
+              example:
+                version: 8
+        "400": { $ref: "#/components/responses/BadChange" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: The business has no such service.
+          x-error-codes: [business_not_found, service_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: The name, the duration, the buffer or the price is not valid, or a field is missing or unknown.
+          x-error-codes: [invalid_request, invalid_display_name, invalid_service]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/staff:
+    post:
+      operationId: addProfessional
+      summary: Add a professional
+      description: |
+        Adds somebody who can be booked, not somebody who can sign in. A business
+        has 100 at most, also counting the inactive ones.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/BasedOn"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfessionalInput"
+            example:
+              name: Marta
+              active: true
+              service_ids: [6f1a3c1e-0f5b-4c43-9d0a-2f6f1b1d9a10]
+              shifts:
+                - { weekday: monday, start: "09:00", end: "14:00" }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationItemCreated"
+              example:
+                id: b2f7f0c4-6a35-4a4e-8d52-7f0f3a5b6c21
+                version: 8
+        "400": { $ref: "#/components/responses/BadChange" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: The business has no service with one of `service_ids`.
+          x-error-codes: [business_not_found, service_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The business has as many as it can have.
+          x-error-codes: [limit_reached]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: The name or the shifts are not valid, or a field is missing or unknown.
+          x-error-codes: [invalid_request, invalid_display_name, invalid_schedule]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/staff/{id}:
+    put:
+      operationId: replaceProfessional
+      summary: Replace a professional
+      description: |
+        Appointments outside the new shifts, and those of somebody who becomes
+        inactive, stay as they are. A professional is deactivated (`active: false`),
+        never deleted.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/ConfigurationItem"
+        - $ref: "#/components/parameters/BasedOn"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfessionalInput"
+            example:
+              name: Marta
+              active: true
+              service_ids: [6f1a3c1e-0f5b-4c43-9d0a-2f6f1b1d9a10]
+              shifts:
+                - { weekday: monday, start: "09:00", end: "14:00" }
+      responses:
+        "200":
+          description: Replaced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationSaved"
+              example:
+                version: 8
+        "400": { $ref: "#/components/responses/BadChange" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: The business has no such professional, or no service with one of `service_ids`.
+          x-error-codes: [business_not_found, staff_not_found, service_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: The name or the shifts are not valid, or a field is missing or unknown.
+          x-error-codes: [invalid_request, invalid_display_name, invalid_schedule]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/hours:
+    put:
+      operationId: replaceOpeningHours
+      summary: Replace the opening hours
+      description: |
+        Replaces the whole week. Appointments outside the new hours stay as they
+        are.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/BasedOn"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpeningHoursInput"
+            example:
+              opening_hours:
+                - { weekday: monday, start: "09:00", end: "14:00" }
+                - { weekday: monday, start: "16:30", end: "20:00" }
+      responses:
+        "200":
+          description: Replaced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationSaved"
+              example:
+                version: 8
+        "400": { $ref: "#/components/responses/BadChange" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: There is no such business for the caller.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: The hours are not valid, or a field is missing or unknown.
+          x-error-codes: [invalid_request, invalid_schedule]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/days-off:
+    post:
+      operationId: addDayOff
+      summary: Close the business or one professional for whole days
+      description: |
+        Nothing can be booked on those days, in the time zone of the business. The
+        appointments already there stay: `affected_appointments` says how many, so
+        that somebody contacts those customers.
+
+        A business has 500 at most. Those that ended are deleted when another one is
+        added.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/BasedOn"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DayOffInput"
+            example:
+              staff_id: b2f7f0c4-6a35-4a4e-8d52-7f0f3a5b6c21
+              first_day: "2030-08-01"
+              last_day: "2030-08-15"
+              reason: Summer holidays
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DayOffCreated"
+              example:
+                id: 0c9d5a52-3f0e-4a86-b7de-6a1c2d3e4f50
+                version: 8
+                affected_appointments: 2
+        "400": { $ref: "#/components/responses/BadChange" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: The business has no such professional.
+          x-error-codes: [business_not_found, staff_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The business has as many as it can have.
+          x-error-codes: [limit_reached]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: The days or the reason are not valid, or a field is missing or unknown.
+          x-error-codes: [invalid_request, invalid_day_off, invalid_reason]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/days-off/{id}:
+    delete:
+      operationId: removeDayOff
+      summary: Remove a day off
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/ConfigurationItem"
+        - $ref: "#/components/parameters/BasedOn"
+      responses:
+        "200":
+          description: Removed. Those days can be booked again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationSaved"
+              example:
+                version: 8
+        "400": { $ref: "#/components/responses/BadVersion" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: The business has no such day off.
+          x-error-codes: [business_not_found, day_off_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
 components:
   securitySchemes:
     manageToken:
@@ -1030,6 +1505,103 @@ components:
     RetryAfter:
       description: Whole seconds to wait before trying again, at least 1.
       schema: { type: integer, minimum: 1 }
+  responses:
+    BadChange:
+      description: The body is not valid JSON, or `If-Match` is not one version in quotes.
+      x-error-codes: [malformed_json, invalid_version]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    BadVersion:
+      description: "`If-Match` is not one version in quotes."
+      x-error-codes: [invalid_version]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotSignedIn:
+      description: There is no session, or it ended.
+      x-error-codes: [not_signed_in]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: The role of the caller in this business is not enough.
+      x-error-codes: [forbidden]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ForbiddenChange:
+      description: The role of the caller in this business is not enough, or the request does not come from a page of this server.
+      x-error-codes: [forbidden, cross_site_request]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    StaleVersion:
+      description: "Somebody changed the configuration since that version. Nothing was written: read it again."
+      x-error-codes: [configuration_changed]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    BodyTooLarge:
+      description: The body is too large.
+      x-error-codes: [payload_too_large]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotJson:
+      description: The request does not declare `application/json`.
+      x-error-codes: [unsupported_media_type]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    VersionRequired:
+      description: "`If-Match` is missing."
+      x-error-codes: [version_required]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: Too many requests from this address.
+      x-error-codes: [rate_limited]
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ServerError:
+      description: The server failed. Nothing internal is revealed.
+      x-error-codes: [internal_error]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ServerErrorOnChange:
+      description: The server failed, or cannot tell whether the change was saved.
+      x-error-codes: [internal_error, outcome_unknown]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Busy:
+      description: |
+        The server or its database is busy, or a change waited too long for
+        another one. Nothing was written. Try again.
+      x-error-codes: [temporarily_unavailable]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   parameters:
     Slug:
       name: slug
@@ -1038,6 +1610,21 @@ components:
       description: |
         The public name of the business: 3 to 63 lower-case letters, digits
         and single hyphens.
+      schema: { type: string }
+    ConfigurationItem:
+      name: id
+      in: path
+      required: true
+      description: The id of what is changed.
+      schema: { type: string, format: uuid }
+    BasedOn:
+      name: If-Match
+      in: header
+      required: true
+      description: |
+        The `version` of the configuration the change is based on, in quotes:
+        `If-Match: "7"`. Exactly one, never `*`. There is no `ETag` header to
+        copy it from, because a proxy that compresses may weaken it.
       schema: { type: string }
     IdempotencyKey:
       name: Idempotency-Key
@@ -1065,6 +1652,7 @@ components:
                 - business_not_found
                 - service_not_found
                 - staff_not_found
+                - day_off_not_found
                 - invalid_manage_token
                 - not_signed_in
                 - forbidden
@@ -1072,10 +1660,16 @@ components:
                 - verification_failed
                 - malformed_json
                 - invalid_idempotency_key
+                - invalid_version
                 - unsupported_media_type
                 - payload_too_large
                 - invalid_request
                 - invalid_name
+                - invalid_display_name
+                - invalid_service
+                - invalid_schedule
+                - invalid_day_off
+                - invalid_reason
                 - invalid_phone
                 - invalid_email
                 - invalid_sign_in_code
@@ -1085,6 +1679,9 @@ components:
                 - too_many_active_bookings
                 - notice_too_short
                 - booking_cancelled
+                - limit_reached
+                - configuration_changed
+                - version_required
                 - rate_limited
                 - too_many_codes
                 - sign_in_unavailable
@@ -1327,6 +1924,228 @@ components:
         signed_in:
           type: boolean
           const: false
+    Interval:
+      type: object
+      required: [weekday, start, end]
+      properties:
+        weekday:
+          type: string
+          enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+        start:
+          type: string
+          description: "`HH:MM` in the time zone of the business."
+        end:
+          type: string
+          description: "`HH:MM` on the same day, after `start`: at most `23:59`."
+    IntervalInput:
+      type: object
+      required: [weekday, start, end]
+      additionalProperties: false
+      properties:
+        weekday:
+          type: string
+          enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+        start:
+          type: string
+          description: "`HH:MM` in the time zone of the business."
+        end:
+          type: string
+          description: "`HH:MM` on the same day, after `start`: at most `23:59`."
+    ManagedService:
+      type: object
+      required: [id, name, active, duration_minutes, buffer_minutes, price]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        active:
+          type: boolean
+          description: Whether customers can book it.
+        duration_minutes: { type: integer, minimum: 1 }
+        buffer_minutes:
+          type: integer
+          minimum: 0
+          description: Time the professional keeps free afterwards.
+        price:
+          $ref: "#/components/schemas/Price"
+    ManagedProfessional:
+      type: object
+      required: [id, name, active, service_ids, shifts]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        active:
+          type: boolean
+          description: Whether customers can book them.
+        service_ids:
+          type: array
+          description: The services they perform, also inactive ones.
+          items: { type: string, format: uuid }
+        shifts:
+          type: array
+          description: From Monday to Sunday.
+          items:
+            $ref: "#/components/schemas/Interval"
+    DayOff:
+      type: object
+      required: [id, staff_id, first_day, last_day, reason]
+      properties:
+        id: { type: string, format: uuid }
+        staff_id:
+          type: [string, "null"]
+          format: uuid
+          description: The professional, or `null` for the whole business.
+        first_day: { type: string, format: date }
+        last_day:
+          type: string
+          format: date
+          description: Included.
+        reason:
+          type: [string, "null"]
+          description: Only for the panel. Customers never see it.
+    Configuration:
+      type: object
+      required: [version, time_zone, currency, opening_hours, services, staff, days_off]
+      properties:
+        version:
+          type: integer
+          minimum: 0
+          description: What a change is based on. Any change makes it another one.
+        time_zone:
+          type: string
+          description: IANA name. Hours and days off are in it.
+        currency:
+          type: string
+          description: ISO 4217 code.
+        opening_hours:
+          type: array
+          description: From Monday to Sunday. A day without any is closed.
+          items:
+            $ref: "#/components/schemas/Interval"
+        services:
+          type: array
+          description: By name.
+          items:
+            $ref: "#/components/schemas/ManagedService"
+        staff:
+          type: array
+          items:
+            $ref: "#/components/schemas/ManagedProfessional"
+        days_off:
+          type: array
+          description: Those that have not ended, by their first day. They may overlap.
+          items:
+            $ref: "#/components/schemas/DayOff"
+    ServiceInput:
+      type: object
+      required: [name, active, duration_minutes, buffer_minutes, price]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          description: 1 to 100 characters, no control characters.
+        active: { type: boolean }
+        duration_minutes: { type: integer, minimum: 1, maximum: 720 }
+        buffer_minutes: { type: integer, minimum: 0, maximum: 240 }
+        price:
+          type: object
+          required: [amount_minor]
+          additionalProperties: false
+          properties:
+            amount_minor:
+              type: integer
+              minimum: 0
+              maximum: 10000000
+              description: In the minor unit (cents) of the currency of the business.
+    ProfessionalInput:
+      type: object
+      required: [name, active, service_ids, shifts]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          description: 1 to 100 characters, no control characters.
+        active: { type: boolean }
+        service_ids:
+          type: array
+          description: The services they perform, of this business.
+          items: { type: string, format: uuid }
+        shifts:
+          type: array
+          maxItems: 42
+          description: |
+            At most 6 a weekday, without overlaps. What is outside the opening
+            hours cannot be booked.
+          items:
+            $ref: "#/components/schemas/IntervalInput"
+    OpeningHoursInput:
+      type: object
+      required: [opening_hours]
+      additionalProperties: false
+      properties:
+        opening_hours:
+          type: array
+          maxItems: 42
+          description: At most 6 a weekday, without overlaps.
+          items:
+            $ref: "#/components/schemas/IntervalInput"
+    DayOffInput:
+      type: object
+      required: [first_day, last_day]
+      additionalProperties: false
+      properties:
+        staff_id:
+          type: [string, "null"]
+          format: uuid
+          description: The professional. The whole business when absent.
+        first_day:
+          type: string
+          format: date
+          description: It may be in the past, if the last one is not.
+        last_day:
+          type: string
+          format: date
+          description: |
+            Included. At most 366 days in total, from today to 1830 days
+            ahead.
+        reason:
+          type: [string, "null"]
+          maxLength: 200
+          description: |
+            1 to 200 characters, no control characters. Only for the panel.
+    ConfigurationSaved:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: The new version of the configuration.
+    ConfigurationItemCreated:
+      type: object
+      required: [id, version]
+      properties:
+        id: { type: string, format: uuid }
+        version:
+          type: integer
+          minimum: 1
+          description: The new version of the configuration.
+    DayOffCreated:
+      type: object
+      required: [id, version, affected_appointments]
+      properties:
+        id: { type: string, format: uuid }
+        version:
+          type: integer
+          minimum: 1
+          description: The new version of the configuration.
+        affected_appointments:
+          type: integer
+          minimum: 0
+          description: |
+            Active appointments on those days that have not begun. Exact: no
+            booking can be made there any more.
     Probe:
       type: object
       required: [status]
