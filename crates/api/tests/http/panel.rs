@@ -10,7 +10,8 @@ use tempro_api::{BusinessStore, PanelStore, Protection, PublicUrl, RateLimit, Tr
 use tempro_core::{
     CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, Configuration, ConfigurationChange,
     ConfigurationSaved, ConfigurationStore, MemberEmail, MemberStore, Membership, NewMember,
-    OpenedSession, Role, SecretHash, SignIn, SignInStore, StorageError, TenantId,
+    OpenedSession, Role, SecretHash, SignIn, SignInStore, StorageError, Team, TeamChange, TenantId,
+    UserId,
 };
 
 use super::browser::{Browser, DEVICE, Panel, SESSION};
@@ -213,6 +214,20 @@ impl<S: MemberStore> MemberStore for Blind<S> {
     }
 
     async fn memberships(&self, _: MemberEmail) -> Result<Vec<Membership>, StorageError> {
+        Err(LOST)
+    }
+
+    async fn load_team(&self, _: TenantId) -> Result<Option<Team>, StorageError> {
+        Err(LOST)
+    }
+
+    async fn change_team(
+        &self,
+        _: TenantId,
+        _: UserId,
+        _: u64,
+        _: TeamChange,
+    ) -> Result<ConfigurationSaved, StorageError> {
         Err(LOST)
     }
 }

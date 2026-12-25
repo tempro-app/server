@@ -27,6 +27,7 @@ mod job_atomicity;
 mod jobs;
 mod lifecycle;
 mod panel;
+mod team;
 mod tenants;
 
 use support::{Fixture, at, range};
@@ -187,4 +188,13 @@ contract_tests!(
     panel::the_ten_newest_browsers_are_remembered,
     panel::the_browser_that_signs_in_is_always_remembered,
     panel::simultaneous_sign_ins_of_one_email_all_work,
+    team::every_change_to_the_members_is_stored,
+    team::the_operator_adds_members_in_turn_with_the_panel,
+    team::without_settings_only_the_operator_adds_members,
+    team::refused_changes_to_the_members_write_nothing,
+    team::of_the_member_changes_based_on_one_version_one_wins,
+    team::nobody_acts_with_a_role_they_no_longer_have,
+    team::simultaneous_links_to_one_professional_make_one,
+    team::a_full_team_takes_no_more,
+    team::a_removed_member_keeps_a_session_that_opens_nothing,
 );

@@ -15,6 +15,7 @@ use crate::configuration_session::ConfigurationSession;
 use crate::email_session::EmailSession;
 use crate::job_session::JobSession;
 use crate::panel_session::PanelSession;
+use crate::team_session::TeamSession;
 
 /// The kind of an agenda entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,7 +191,12 @@ pub(crate) trait Session: Send + Sized {
 
 /// Opens sessions.
 pub(crate) trait Backend: Send + Sync {
-    type Session: BusinessSession + ConfigurationSession + EmailSession + JobSession + PanelSession;
+    type Session: BusinessSession
+        + ConfigurationSession
+        + EmailSession
+        + JobSession
+        + PanelSession
+        + TeamSession;
 
     /// Starts a transaction for `tenant`. `write` selects `BEGIN IMMEDIATE`
     /// on SQLite.

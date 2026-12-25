@@ -34,6 +34,7 @@ pub mod ports;
 pub mod schedule;
 pub mod sign_in;
 pub mod system;
+pub mod team;
 mod text;
 pub mod throttle;
 pub mod time_range;
@@ -94,5 +95,6 @@ pub use sign_in::{
     sign_in_job,
 };
 pub use system::{Clock, Entropy, EntropyError};
+pub use team::{Team, TeamChange, TeamError, TeamMember};
 pub use throttle::Throttle;
 pub use time_range::{TimeRange, TimeRangeError};

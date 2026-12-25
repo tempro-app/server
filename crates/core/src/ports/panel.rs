@@ -10,10 +10,12 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::StorageError;
 use crate::business::Locale;
+use crate::configuration::ConfigurationSaved;
 use crate::customer::EmailAddress;
-use crate::ids::{JobId, SignInId, TenantId};
+use crate::ids::{JobId, SignInId, TenantId, UserId};
 use crate::member::{MemberEmail, Membership, NewMember};
 use crate::sign_in::{SecretHash, SignInCode};
+use crate::team::{Team, TeamChange};
 
 /// Somebody asks for a code.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,12 +174,16 @@ pub trait SignInStore: Send + Sync {
 
 /// The members of the businesses.
 pub trait MemberStore: Send + Sync {
-    /// Adds a member. Never changes one that exists.
+    /// Adds a member on behalf of the operator: there is no actor to check, and
+    /// no limit. Never changes one that exists. Takes turns with every other
+    /// change to the configuration and bumps its version, if there are
+    /// settings.
     ///
     /// # Errors
     /// [`StorageError::NotFound`] for an unknown business or professional,
-    /// [`StorageError::OwnerExists`], [`StorageError::AlreadyMember`] or a
-    /// backend failure.
+    /// [`StorageError::OwnerExists`], [`StorageError::AlreadyMember`],
+    /// [`TeamError::StaffTaken`](crate::TeamError::StaffTaken) or a backend
+    /// failure.
     fn add_member(
         &self,
         member: NewMember,
@@ -192,4 +198,30 @@ pub trait MemberStore: Send + Sync {
         &self,
         email: MemberEmail,
     ) -> impl Future<Output = Result<Vec<Membership>, StorageError>> + Send;
+
+    /// Every member of a business, with the version a change to them is based
+    /// on. `None` without settings.
+    ///
+    /// # Errors
+    /// [`StorageError::Corrupt`] or a backend failure.
+    fn load_team(
+        &self,
+        tenant: TenantId,
+    ) -> impl Future<Output = Result<Option<Team>, StorageError>> + Send;
+
+    /// Makes one change for the member `actor`, if [`Team::check`] accepts it on
+    /// what is stored once the change has its turn: what `actor` was when they
+    /// asked for it does not count. Bumps the version of the configuration, but
+    /// that of no professional, because bookings do not depend on the members.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`] without settings, any [`TeamError`](crate::TeamError)
+    /// as a [`StorageError`], or a backend failure. Nothing is written then.
+    fn change_team(
+        &self,
+        tenant: TenantId,
+        actor: UserId,
+        based_on: u64,
+        change: TeamChange,
+    ) -> impl Future<Output = Result<ConfigurationSaved, StorageError>> + Send;
 }

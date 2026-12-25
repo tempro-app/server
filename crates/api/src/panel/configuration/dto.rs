@@ -272,12 +272,12 @@ impl ConfigurationDto {
 }
 
 #[derive(Serialize)]
-pub(super) struct ChangedDto {
+pub(in crate::panel) struct ChangedDto {
     version: u64,
 }
 
 impl ChangedDto {
-    pub(super) const fn new(changed: &ConfigurationSaved) -> Self {
+    pub(in crate::panel) const fn new(changed: &ConfigurationSaved) -> Self {
         Self {
             version: changed.version,
         }
@@ -285,13 +285,13 @@ impl ChangedDto {
 }
 
 #[derive(Serialize)]
-pub(super) struct CreatedDto {
+pub(in crate::panel) struct CreatedDto {
     id: Uuid,
     version: u64,
 }
 
 impl CreatedDto {
-    pub(super) const fn new(id: Uuid, changed: &ConfigurationSaved) -> Self {
+    pub(in crate::panel) const fn new(id: Uuid, changed: &ConfigurationSaved) -> Self {
         Self {
             id,
             version: changed.version,

@@ -1,5 +1,5 @@
 //! `tempro owner add`: the first owner of a business, added by whoever runs
-//! the server. Everybody else will be named from the panel.
+//! the server. Everybody else is added from the panel.
 
 use anyhow::{Context as _, bail};
 use tempro_core::{

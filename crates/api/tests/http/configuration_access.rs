@@ -11,8 +11,11 @@ use super::browser::Browser;
 use super::common::support::Store;
 use super::common::support::business::{business, configuration};
 use super::common::support::panel::{OWNER, member};
+use super::common::support::team::team;
 use super::common::{ORIGIN, panel_router_protected, send};
-use super::configuration::{Desk, endpoints, holiday, new_holiday, service_body, staff_body};
+use super::configuration::{
+    Desk, changes, endpoints, holiday, new_holiday, service_body, staff_body,
+};
 
 /// Owners and admins manage; everybody else is told as little as before.
 pub(super) async fn only_who_manages_the_business_gets_in<S>(store: S)
@@ -74,6 +77,7 @@ where
         assert_eq!(refused.code(), (401, "not_signed_in"), "{context}");
     }
     assert_eq!(configuration(&store, desk.tenant()).await, before);
+    assert_eq!(team(&store, desk.tenant()).await.members().len(), 1);
     assert_eq!(snapshots().await, theirs);
 
     desk.slug.clone_from(&slugs[2]);
@@ -160,7 +164,7 @@ where
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
     let (cross, unknown) = ("cross_site_request", "unsupported_media_type");
-    for (method, path, body) in endpoints(&desk, &day_off).into_iter().skip(1) {
+    for (method, path, body) in changes(&desk, &day_off) {
         let body = body.map(|body| body.to_string()).unwrap_or_default();
         let large = format!("{{\"x\": \"{}\"}}", "x".repeat(16 * 1024));
         let too_large = (413, "payload_too_large");

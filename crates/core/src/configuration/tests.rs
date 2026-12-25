@@ -138,6 +138,7 @@ fn each_collection_has_room_up_to_its_limit() {
         (Collection::Services, 200),
         (Collection::Professionals, 100),
         (Collection::DaysOff, 500),
+        (Collection::Members, 200),
     ] {
         assert_eq!(collection.max(), max);
         assert_eq!(collection.check_another(0), Ok(()));

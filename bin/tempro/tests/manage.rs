@@ -1,5 +1,5 @@
-//! Managing the demo business from the panel of the real binary, and what its
-//! customers see of it.
+//! Managing the demo business from the panel of the real binary, what its
+//! customers see of it, and who gets in.
 
 #![allow(clippy::expect_used, clippy::panic)]
 
@@ -143,9 +143,82 @@ async fn an_owner_manages_the_business(database: &Database) {
     }
 }
 
+const HIRED: &str = "leo@example.com";
+
+/// Signs in with the code of the message number `count`.
+async fn sign_in(browser: &mut Browser<'_>, mail: &SmtpServer, email: &str, count: usize) {
+    let challenge = browser.ask(email);
+    let (to, right) = code(mail, browser.server, count).await;
+    assert_eq!(to, email);
+    assert_eq!(browser.write(&challenge, &right).0, 200);
+}
+
+async fn an_owner_names_and_removes_an_admin(database: &Database) {
+    let mail = SmtpServer::start(&[]).await;
+    let server = start(database, &mail);
+    let at = || Browser {
+        server: &server,
+        cookies: Vec::new(),
+    };
+    let (mut owner, mut hired) = (at(), at());
+    sign_in(&mut owner, &mail, OWNER, 1).await;
+    let path = "businesses/demo/members";
+    let (status, first) = owner.send("GET", path, None);
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(first["members"][0]["email"], OWNER);
+    let (_, configured) = owner.send("GET", "businesses/demo/configuration", None);
+
+    let staff = &configured["staff"][0]["id"];
+    let new = json!({ "email": HIRED, "role": "professional", "staff_id": staff });
+    let add = ("POST", "members");
+    let (status, added) = change(&mut owner, &first["version"], add, Some(&new));
+    assert_eq!(status, 201, "{added}");
+    // As themselves: a code of their own, and their own agenda only.
+    sign_in(&mut hired, &mail, HIRED, 2).await;
+    assert_eq!(hired.send("GET", path, None).0, 403);
+
+    let own = format!("members/{}", added["id"].as_str().expect("id"));
+    let admin = json!({ "role": "admin", "staff_id": staff });
+    let promote = ("PUT", &*own);
+    let (status, promoted) = change(&mut owner, &added["version"], promote, Some(&admin));
+    assert_eq!(status, 200, "{promoted}");
+    let (status, listed) = hired.send("GET", path, None);
+    assert_eq!((status, &listed["version"]), (200, &promoted["version"]));
+    let another = json!({ "email": "eva@example.com", "role": "admin", "staff_id": null });
+    let (status, refused) = change(&mut hired, &promoted["version"], add, Some(&another));
+    let refused = (status, &refused["error"]["code"]);
+    assert_eq!(refused, (403, &json!("forbidden")));
+
+    let remove = ("DELETE", &*own);
+    let (status, removed) = change(&mut owner, &promoted["version"], remove, None);
+    assert_eq!(status, 200, "{removed}");
+    assert_eq!(hired.send("GET", path, None).0, 404);
+    let (status, session) = hired.send("GET", "session", None);
+    assert_eq!((status, &session["businesses"]), (200, &json!([])));
+
+    let logs = server.logs();
+    assert!(logs.contains("the members of a business were changed"));
+    for private in [HIRED, OWNER, "eva@"] {
+        assert!(!logs.contains(private), "{private}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn on_sqlite() {
     an_owner_manages_the_business(&Database::Sqlite).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_on_sqlite() {
+    an_owner_names_and_removes_an_admin(&Database::Sqlite).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_on_postgres() {
+    let Some(database) = support::postgres_database().await else {
+        return;
+    };
+    an_owner_names_and_removes_an_admin(&Database::Postgres(database)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

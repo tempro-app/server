@@ -126,12 +126,12 @@ async fn manage(router: &Router, slug: &str, cookies: &str) -> Vec<String> {
     });
     let bad = json!({ "name": "Navajazo", "reason": "Appendectomy", "first_day": "Leovigildo" });
     for (path, version, body, expected) in [
-        ("services", 3, &shave, 201),
-        ("services", 3, &shave, 412),
-        ("staff", 4, &staff, 201),
-        ("days-off", 5, &surgery, 201),
-        ("days-off", 6, &bad, 422),
-        ("services", 6, &bad, 422),
+        ("services", 4, &shave, 201),
+        ("services", 4, &shave, 412),
+        ("staff", 5, &staff, 201),
+        ("days-off", 6, &surgery, 201),
+        ("days-off", 7, &bad, 422),
+        ("services", 7, &bad, 422),
     ] {
         let request = Request::post(format!("/v1/panel/businesses/{slug}/{path}"))
             .header("origin", ORIGIN)
@@ -149,6 +149,49 @@ async fn manage(router: &Router, slug: &str, cookies: &str) -> Vec<String> {
     let private = ["Navajazo", "Leovigildo", "Appendectomy"];
     assert!(private.iter().all(|text| found.to_string().contains(text)));
     private.map(str::to_owned).to_vec()
+}
+
+/// Changes the members, with successes and refusals. Returns what must not be
+/// logged.
+async fn manage_members(router: &Router, slug: &str, cookies: &str) -> Vec<String> {
+    let send_to = async |method: &str, path: &str, version: u32, body: Value| {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/v1/panel/businesses/{slug}/{path}"))
+            .header("origin", ORIGIN)
+            .header("content-type", "application/json")
+            .header("cookie", cookies)
+            .header("if-match", format!("\"{version}\""))
+            .body(Body::from(body.to_string()));
+        send(router, request.expect("request")).await
+    };
+    let new = |email: &str| json!({ "email": email, "role": "admin", "staff_id": null });
+    let role = |role: &str| json!({ "role": role, "staff_id": null });
+    let hired = "new.hire@salon.example";
+    let added = send_to("POST", "members", 7, new(hired)).await.ok(201);
+    let path = format!("members/{}", added["id"].as_str().expect("id"));
+    for (method, path, version, body, expected) in [
+        ("POST", "members", 7, new(hired), 412),
+        ("POST", "members", 8, new(hired), 409),
+        ("POST", "members", 8, new("wrong.hire"), 422),
+        ("POST", "members", 8, json!({ "email": ["odd.hire"] }), 422),
+        ("PUT", &*path, 8, role("odd.role"), 422),
+        ("PUT", &*path, 8, role("owner"), 422),
+        ("PUT", &*path, 8, role("professional"), 200),
+        ("GET", "members", 9, json!({}), 200),
+        ("DELETE", &*path, 9, json!({}), 200),
+        ("DELETE", &*path, 10, json!({}), 404),
+    ] {
+        let reply = send_to(method, path, version, body).await;
+        let context = format!("{method} {path}: {}", reply.body);
+        assert_eq!(reply.status.as_u16(), expected, "{context}");
+        if method == "GET" {
+            assert!(context.contains(hired), "{context}");
+        }
+    }
+    ["new.hire", "wrong.hire", "odd.hire", "odd.role"]
+        .map(str::to_owned)
+        .to_vec()
 }
 
 /// Asks for a code, signs in with it and out. Returns what must not be logged.
@@ -195,7 +238,9 @@ async fn sign_in<S: Store + BusinessStore + PanelStore>(store: S) -> Vec<String>
                 cookies.push(pair.to_owned());
             }
             let cookies = cookies.join("; ");
-            secrets.extend(manage(&router, business.settings.slug.as_str(), &cookies).await);
+            let slug = business.settings.slug.as_str();
+            secrets.extend(manage(&router, slug, &cookies).await);
+            secrets.extend(manage_members(&router, slug, &cookies).await);
             let everywhere = post("sign-out/everywhere", &cookies, json!({})).await;
             everywhere.ok(200);
             return secrets;
@@ -230,6 +275,8 @@ async fn logs_hold_no_token_and_no_personal_data() {
     assert_eq!(logs.matches("booking created").count(), 3 * servers);
     assert_eq!(logs.matches("somebody signed in").count(), servers);
     let changes = "the configuration of a business was changed";
+    assert_eq!(logs.matches(changes).count(), 3 * servers);
+    let changes = "the members of a business were changed";
     assert_eq!(logs.matches(changes).count(), 3 * servers);
     assert!(logs.contains("sqlx"), "the driver logs are captured");
     // One line for all the refusals of this minute.

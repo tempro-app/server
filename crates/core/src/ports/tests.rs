@@ -129,6 +129,10 @@ fn errors_describe_themselves() {
             "the email is already a member of the business",
         ),
         (
+            StorageError::from(crate::TeamError::OwnerStays),
+            "change to the members refused: the owner stays the owner",
+        ),
+        (
             StorageError::BlockConflict(vec![conflict]),
             "the range overlaps 1 active appointment(s)",
         ),
@@ -159,6 +163,23 @@ fn errors_describe_themselves() {
     ];
     for (error, message) in cases {
         assert_eq!(error.to_string(), message);
+    }
+}
+
+#[test]
+fn a_refused_change_to_the_members_keeps_the_errors_others_share() {
+    use crate::{Collection, LimitError, TeamError};
+    let full = LimitError::Full(Collection::Members);
+    for (error, expected) in [
+        (TeamError::StaleVersion, StorageError::StaleVersion),
+        (TeamError::AlreadyMember, StorageError::AlreadyMember),
+        (TeamError::Limit(full), StorageError::LimitExceeded(full)),
+        (
+            TeamError::Forbidden,
+            StorageError::Team(TeamError::Forbidden),
+        ),
+    ] {
+        assert_eq!(StorageError::from(error), expected);
     }
 }
 

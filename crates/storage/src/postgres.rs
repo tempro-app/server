@@ -226,9 +226,10 @@ impl PgSession {
 }
 
 /// How long the job queue, its handlers, a request for a code, signing out
-/// everywhere and a change from the panel wait for one lock. It ends before the worker gives up on the call
-/// (25 s) and drops it: a dropped call leaves its connection waiting in the
-/// server, and there are few for everybody.
+/// everywhere, a change from the panel and adding a member wait for one lock. It
+/// ends before the worker gives up on the call (25 s) and drops it: a dropped
+/// call leaves its connection waiting in the server, and there are few for
+/// everybody.
 const LOCK_TIMEOUT: &str = "10s";
 
 /// Limits how long the rest of the transaction waits for each lock.

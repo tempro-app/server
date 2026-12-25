@@ -30,6 +30,10 @@ info:
     with `configuration_changed` and nothing is written. So repeating a change
     whose answer was lost is safe too.
 
+    They also manage its members, the people who sign in, with the same
+    `version`. Only the owner adds, changes or removes admins. Nobody else
+    becomes the owner, and the owner stays.
+
     **Instants** are RFC 3339 with an offset. Responses use the offset of the
     business at that moment; requests may use any offset.
 
@@ -1475,6 +1479,225 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/ServerErrorOnChange" }
         "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/members:
+    get:
+      operationId: getMembers
+      summary: Who signs in to the panel of the business
+      description: |
+        Everybody, with their role. Only owners and admins.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: The members.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Members"
+              example:
+                version: 7
+                members:
+                  - id: 7e0b9a34-1c2d-4e5f-8a6b-9c0d1e2f3a4b
+                    email: ana@example.com
+                    role: owner
+                    staff_id: null
+                  - id: 3d1f6c52-8a4b-4f0e-9c37-5b2a7e8d9f10
+                    email: marta@example.com
+                    role: professional
+                    staff_id: b2f7f0c4-6a35-4a4e-8d52-7f0f3a5b6c21
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: There is no such business for the caller.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Busy" }
+    post:
+      operationId: addMember
+      summary: Add a member
+      description: |
+        They can sign in at once, with a code sent to their email. Nobody tells
+        them. Only the owner adds admins.
+
+        A business has 200 at most, the owner included.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/BasedOn"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemberInput"
+            example:
+              email: marta@example.com
+              role: professional
+              staff_id: b2f7f0c4-6a35-4a4e-8d52-7f0f3a5b6c21
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationItemCreated"
+              example:
+                id: 3d1f6c52-8a4b-4f0e-9c37-5b2a7e8d9f10
+                version: 8
+        "400": { $ref: "#/components/responses/BadChange" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: The business has no such professional.
+          x-error-codes: [business_not_found, staff_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The email is a member already, another member is that professional, or there are as many as there can be.
+          x-error-codes: [already_member, staff_already_linked, limit_reached]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: The email or the role is not valid, or a field is missing or unknown.
+          x-error-codes: [invalid_request, invalid_email, invalid_role]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/members/{id}:
+    put:
+      operationId: replaceMember
+      summary: Replace the role and the professional of a member
+      description: |
+        It takes effect with their next request. The email never changes: remove
+        the member and add another one.
+
+        Only the owner changes admins or makes somebody one. The owner keeps the
+        role of `owner`, which nobody else gets, and only they change their own
+        `staff_id`.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/ConfigurationItem"
+        - $ref: "#/components/parameters/BasedOn"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemberRoleInput"
+            example:
+              role: admin
+              staff_id: b2f7f0c4-6a35-4a4e-8d52-7f0f3a5b6c21
+      responses:
+        "200":
+          description: Replaced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationSaved"
+              example:
+                version: 8
+        "400": { $ref: "#/components/responses/BadChange" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: The business has no such member or professional.
+          x-error-codes: [business_not_found, member_not_found, staff_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The owner would get another role, or another member is that professional.
+          x-error-codes: [owner_required, staff_already_linked]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: The role is not valid, or a field is missing or unknown.
+          x-error-codes: [invalid_request, invalid_role]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+    delete:
+      operationId: removeMember
+      summary: Remove a member
+      description: |
+        They lose access with their next request, and stay signed in to their
+        other businesses. Only the owner removes admins, and nobody removes the
+        owner.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/ConfigurationItem"
+        - $ref: "#/components/parameters/BasedOn"
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationSaved"
+              example:
+                version: 8
+        "400": { $ref: "#/components/responses/BadVersion" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: The business has no such member.
+          x-error-codes: [business_not_found, member_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: It is the owner, who cannot be removed.
+          x-error-codes: [owner_required]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
 components:
   securitySchemes:
     manageToken:
@@ -1653,6 +1876,7 @@ components:
                 - service_not_found
                 - staff_not_found
                 - day_off_not_found
+                - member_not_found
                 - invalid_manage_token
                 - not_signed_in
                 - forbidden
@@ -1670,6 +1894,7 @@ components:
                 - invalid_schedule
                 - invalid_day_off
                 - invalid_reason
+                - invalid_role
                 - invalid_phone
                 - invalid_email
                 - invalid_sign_in_code
@@ -1679,6 +1904,9 @@ components:
                 - too_many_active_bookings
                 - notice_too_short
                 - booking_cancelled
+                - already_member
+                - staff_already_linked
+                - owner_required
                 - limit_reached
                 - configuration_changed
                 - version_required
@@ -2114,6 +2342,63 @@ components:
           maxLength: 200
           description: |
             1 to 200 characters, no control characters. Only for the panel.
+    Members:
+      type: object
+      required: [version, members]
+      properties:
+        version:
+          type: integer
+          minimum: 0
+          description: |
+            That of the configuration. What a change is based on, and any change to
+            either makes it another one.
+        members:
+          type: array
+          description: The owner, the admins and the professionals, each by email.
+          items:
+            type: object
+            required: [id, email, role, staff_id]
+            properties:
+              id: { type: string, format: uuid }
+              email: { type: string, format: email }
+              role:
+                type: string
+                enum: [owner, admin, professional]
+              staff_id:
+                type: [string, "null"]
+                format: uuid
+                description: The professional the member is, if any.
+    MemberInput:
+      type: object
+      required: [email, role, staff_id]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          description: Upper and lower case are the same.
+        role:
+          type: string
+          enum: [admin, professional]
+        staff_id:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            The professional of this business the member is, active or not, or
+            `null`. No other member may be the same one.
+    MemberRoleInput:
+      type: object
+      required: [role, staff_id]
+      additionalProperties: false
+      properties:
+        role:
+          type: string
+          enum: [owner, admin, professional]
+          description: "`owner` only for the owner, who has to keep it."
+        staff_id:
+          type: [string, "null"]
+          format: uuid
+          description: As in `MemberInput`. `null` unlinks the professional.
     ConfigurationSaved:
       type: object
       required: [version]

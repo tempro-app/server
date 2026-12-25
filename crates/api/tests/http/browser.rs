@@ -103,12 +103,14 @@ pub(super) struct Panel<S> {
     pub(super) router: Router,
     pub(super) clock: TestClock,
     pub(super) business: Configured,
+    pub(super) owner: Uuid,
 }
 
 impl<S: Store + BusinessStore + PanelStore> Panel<S> {
     pub(super) async fn new(store: S) -> Self {
         let business = business(&store, 1).await;
         let owner = member(business.fixture.tenant, OWNER, Role::Owner);
+        let id = owner.member.as_uuid();
         store.add_member(owner).await.expect("owner");
         let (router, clock) = panel_router(store.clone(), true, |panel| panel);
         Self {
@@ -116,6 +118,7 @@ impl<S: Store + BusinessStore + PanelStore> Panel<S> {
             router,
             clock,
             business,
+            owner: id,
         }
     }
 
@@ -125,6 +128,10 @@ impl<S: Store + BusinessStore + PanelStore> Panel<S> {
 
     /// Does the job of the worker: the code of the last request is now `code`.
     pub(super) async fn deliver(&self, code: &str) {
+        self.deliver_to(OWNER, code).await;
+    }
+
+    async fn deliver_to(&self, address: &str, code: &str) {
         let mut jobs = self.store.stored_jobs(self.tenant()).await;
         jobs.sort_by_key(|job| job.id);
         let payload: Value =
@@ -137,14 +144,23 @@ impl<S: Store + BusinessStore + PanelStore> Panel<S> {
             now: now(),
         };
         let issued = self.store.issue_code(issue).await.expect("issue");
-        assert_eq!(issued.expect("open").to.as_str(), OWNER);
+        assert_eq!(issued.expect("open").to.as_str(), address);
     }
 
-    pub(super) async fn signed_in(&self, mut browser: Browser) -> Browser {
-        let sent = browser.ask(OWNER).await.ok(202);
-        self.deliver("012345").await;
-        let challenge = sent["challenge"].as_str().expect("challenge");
-        browser.write(challenge, "012345").await.ok(200);
+    pub(super) async fn signed_in(&self, browser: Browser) -> Browser {
+        self.signed_in_as(OWNER, browser).await
+    }
+
+    pub(super) async fn signed_in_as(&self, address: &str, mut browser: Browser) -> Browser {
+        let challenge = self.sent_to(address, &mut browser).await;
+        browser.write(&challenge, "012345").await.ok(200);
         browser
+    }
+
+    /// Sends the code `012345` to a member of this business.
+    pub(super) async fn sent_to(&self, address: &str, browser: &mut Browser) -> String {
+        let sent = browser.ask(address).await.ok(202);
+        self.deliver_to(address, "012345").await;
+        sent["challenge"].as_str().expect("challenge").to_owned()
     }
 }

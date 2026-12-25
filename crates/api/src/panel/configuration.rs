@@ -16,9 +16,9 @@ use tempro_core::{
 };
 use uuid::Uuid;
 
+pub(super) use self::dto::{ChangedDto, CreatedDto};
 use self::dto::{
-    ChangedDto, ConfigurationDto, CreatedDayOffDto, CreatedDto, DayOffBody, HoursBody, ServiceBody,
-    StaffBody,
+    ConfigurationDto, CreatedDayOffDto, DayOffBody, HoursBody, ServiceBody, StaffBody,
 };
 use super::access::Managing;
 use super::{PanelApi, PanelStore};
@@ -58,14 +58,14 @@ impl<S: PanelStore> PanelApi<S> {
         Ok(changed)
     }
 
-    fn new_id(&self) -> Result<Uuid, ApiError> {
+    pub(super) fn new_id(&self) -> Result<Uuid, ApiError> {
         random::ids(&*self.entropy).map(|[id, _]| id)
     }
 }
 
 async fn configuration<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    Managing(tenant): Managing,
+    Managing(tenant, _): Managing,
 ) -> Result<Json<ConfigurationDto>, ApiError> {
     let configuration = api.store.load_configuration(tenant).await?;
     let configuration = configuration.ok_or(ApiError::BUSINESS_NOT_FOUND)?;
@@ -76,7 +76,7 @@ type Created = (StatusCode, Json<CreatedDto>);
 
 async fn add_service<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    Managing(tenant): Managing,
+    Managing(tenant, _): Managing,
     version: BasedOn,
     Body(body): Body<ServiceBody>,
 ) -> Result<Created, ApiError> {
@@ -89,7 +89,7 @@ async fn add_service<S: PanelStore>(
 
 async fn replace_service<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    Managing(tenant): Managing,
+    Managing(tenant, _): Managing,
     version: BasedOn,
     IdPath(id): IdPath,
     Body(body): Body<ServiceBody>,
@@ -103,7 +103,7 @@ async fn replace_service<S: PanelStore>(
 
 async fn add_staff<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    Managing(tenant): Managing,
+    Managing(tenant, _): Managing,
     version: BasedOn,
     Body(body): Body<StaffBody>,
 ) -> Result<Created, ApiError> {
@@ -116,7 +116,7 @@ async fn add_staff<S: PanelStore>(
 
 async fn replace_staff<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    Managing(tenant): Managing,
+    Managing(tenant, _): Managing,
     version: BasedOn,
     IdPath(id): IdPath,
     Body(body): Body<StaffBody>,
@@ -130,7 +130,7 @@ async fn replace_staff<S: PanelStore>(
 
 async fn replace_hours<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    Managing(tenant): Managing,
+    Managing(tenant, _): Managing,
     version: BasedOn,
     Body(body): Body<HoursBody>,
 ) -> Result<Json<ChangedDto>, ApiError> {
@@ -142,7 +142,7 @@ async fn replace_hours<S: PanelStore>(
 
 async fn add_day_off<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    Managing(tenant): Managing,
+    Managing(tenant, _): Managing,
     version: BasedOn,
     Body(body): Body<DayOffBody>,
 ) -> Result<(StatusCode, Json<CreatedDayOffDto>), ApiError> {
@@ -159,7 +159,7 @@ async fn add_day_off<S: PanelStore>(
 
 async fn remove_day_off<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    Managing(tenant): Managing,
+    Managing(tenant, _): Managing,
     version: BasedOn,
     IdPath(id): IdPath,
 ) -> Result<Json<ChangedDto>, ApiError> {

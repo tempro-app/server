@@ -29,6 +29,7 @@ mod isolation;
 mod jobs;
 mod network;
 mod panel;
+mod team;
 
 use std::time::Duration;
 
