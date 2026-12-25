@@ -194,6 +194,39 @@ async fn manage_members(router: &Router, slug: &str, cookies: &str) -> Vec<Strin
         .to_vec()
 }
 
+/// Changes the settings, with successes and refusals. Returns what must not be
+/// logged.
+async fn manage_settings(router: &Router, slug: &str, cookies: &str) -> Vec<String> {
+    let settings = |name: &str, locale: &str| {
+        json!({
+            "name": name, "locale": locale, "slot_step_minutes": 5,
+            "buffer_policy": "may_exceed_closing", "min_advance_minutes": 0,
+            "max_advance_minutes": 60, "min_notice_minutes": 0, "max_active_per_phone": 1,
+            "emails": {
+                "confirmation": false, "rescheduled": false, "cancelled": false,
+                "reminder_hours": null,
+            },
+        })
+    };
+    let good = settings("Barbarroja", "es-ES");
+    for (version, body, expected) in [
+        (10, &good, 200),
+        (10, &good, 412),
+        (11, &settings("Barbarroja", "odd_locale"), 422),
+        (11, &json!({ "name": ["Barbarroja"] }), 422),
+    ] {
+        let request = Request::put(format!("/v1/panel/businesses/{slug}/settings"))
+            .header("origin", ORIGIN)
+            .header("content-type", "application/json")
+            .header("cookie", cookies)
+            .header("if-match", format!("\"{version}\""))
+            .body(Body::from(body.to_string()));
+        let reply = send(router, request.expect("request")).await;
+        assert_eq!(reply.status.as_u16(), expected, "{}", reply.body);
+    }
+    ["Barbarroja", "odd_locale"].map(str::to_owned).to_vec()
+}
+
 /// Asks for a code, signs in with it and out. Returns what must not be logged.
 async fn sign_in<S: Store + BusinessStore + PanelStore>(store: S) -> Vec<String> {
     let business = business(&store, 1).await;
@@ -241,6 +274,7 @@ async fn sign_in<S: Store + BusinessStore + PanelStore>(store: S) -> Vec<String>
             let slug = business.settings.slug.as_str();
             secrets.extend(manage(&router, slug, &cookies).await);
             secrets.extend(manage_members(&router, slug, &cookies).await);
+            secrets.extend(manage_settings(&router, slug, &cookies).await);
             let everywhere = post("sign-out/everywhere", &cookies, json!({})).await;
             everywhere.ok(200);
             return secrets;
@@ -278,6 +312,8 @@ async fn logs_hold_no_token_and_no_personal_data() {
     assert_eq!(logs.matches(changes).count(), 3 * servers);
     let changes = "the members of a business were changed";
     assert_eq!(logs.matches(changes).count(), 3 * servers);
+    let changes = "the settings of a business were changed";
+    assert_eq!(logs.matches(changes).count(), servers);
     assert!(logs.contains("sqlx"), "the driver logs are captured");
     // One line for all the refusals of this minute.
     let refusals = logs

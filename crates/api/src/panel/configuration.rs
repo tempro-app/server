@@ -1,5 +1,5 @@
 //! Managing a business: its services, professionals, opening hours and days
-//! off.
+//! off. Its [settings](super::settings) are read here too.
 //!
 //! Every change says which version of the configuration it is based on
 //! ([`BasedOn`]) and is refused if somebody changed anything since. That also
@@ -69,7 +69,8 @@ async fn configuration<S: PanelStore>(
 ) -> Result<Json<ConfigurationDto>, ApiError> {
     let configuration = api.store.load_configuration(tenant).await?;
     let configuration = configuration.ok_or(ApiError::BUSINESS_NOT_FOUND)?;
-    Ok(Json(ConfigurationDto::new(&configuration, api.clock.now())))
+    let now = api.clock.now();
+    Ok(Json(ConfigurationDto::new(&configuration, now, api.emails)))
 }
 
 type Created = (StatusCode, Json<CreatedDto>);

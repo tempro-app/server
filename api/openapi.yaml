@@ -1016,7 +1016,8 @@ paths:
       summary: What the business offers, who works in it and when
       description: |
         Everything the panel can change, also what is inactive, and the days off
-        that have not ended. Only owners and admins.
+        that have not ended. The slug, the time zone and the currency are only
+        read. Only owners and admins.
       tags: [panel]
       security:
         - panelSession: []
@@ -1031,8 +1032,24 @@ paths:
                 $ref: "#/components/schemas/Configuration"
               example:
                 version: 7
+                slug: demo
                 time_zone: Europe/Madrid
                 currency: EUR
+                settings:
+                  name: Demo Barbershop
+                  locale: es-ES
+                  slot_step_minutes: 15
+                  buffer_policy: may_exceed_closing
+                  min_advance_minutes: 60
+                  max_advance_minutes: 86400
+                  min_notice_minutes: 120
+                  max_active_per_phone: 2
+                  emails:
+                    confirmation: true
+                    rescheduled: true
+                    cancelled: true
+                    reminder_hours: 24
+                emails_available: true
                 opening_hours:
                   - { weekday: monday, start: "09:00", end: "20:00" }
                 services:
@@ -1365,6 +1382,86 @@ paths:
         "422":
           description: The hours are not valid, or a field is missing or unknown.
           x-error-codes: [invalid_request, invalid_schedule]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/settings:
+    put:
+      operationId: replaceSettings
+      summary: Replace the settings
+      description: |
+        Replaces all of them, so every field is required: `settings` of the
+        configuration, with the changes. Existing appointments stay as they are.
+
+        Each email is chosen on its own, and none at all is a choice too. An
+        email that is turned off is not sent any more, also where it was
+        waiting. One that is turned on is sent for what customers do from then
+        on: a booking made while there were no reminders has none until it
+        moves. The choice is kept, without effect, while `emails_available` is
+        false.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/BasedOn"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsInput"
+            example:
+              name: Demo Barbershop
+              locale: es-ES
+              slot_step_minutes: 15
+              buffer_policy: may_exceed_closing
+              min_advance_minutes: 60
+              max_advance_minutes: 86400
+              min_notice_minutes: 120
+              max_active_per_phone: 2
+              emails:
+                confirmation: false
+                rescheduled: false
+                cancelled: false
+                reminder_hours: null
+      responses:
+        "200":
+          description: Replaced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationSaved"
+              example:
+                version: 8
+        "400": { $ref: "#/components/responses/BadChange" }
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenChange" }
+        "404":
+          description: There is no such business for the caller.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412": { $ref: "#/components/responses/StaleVersion" }
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: |
+            A setting is not valid, or a field is missing, unknown or only read.
+          x-error-codes:
+            - invalid_request
+            - invalid_display_name
+            - invalid_locale
+            - invalid_booking_policy
+            - invalid_customer_policy
+            - invalid_reminder
           content:
             application/json:
               schema:
@@ -1894,6 +1991,10 @@ components:
                 - invalid_schedule
                 - invalid_day_off
                 - invalid_reason
+                - invalid_locale
+                - invalid_booking_policy
+                - invalid_customer_policy
+                - invalid_reminder
                 - invalid_role
                 - invalid_phone
                 - invalid_email
@@ -2232,18 +2333,38 @@ components:
           description: Only for the panel. Customers never see it.
     Configuration:
       type: object
-      required: [version, time_zone, currency, opening_hours, services, staff, days_off]
+      required:
+        - version
+        - slug
+        - time_zone
+        - currency
+        - settings
+        - emails_available
+        - opening_hours
+        - services
+        - staff
+        - days_off
       properties:
         version:
           type: integer
           minimum: 0
           description: What a change is based on. Any change makes it another one.
+        slug:
+          type: string
+          description: The name in public links and printed codes. It never changes.
         time_zone:
           type: string
           description: IANA name. Hours and days off are in it.
         currency:
           type: string
           description: ISO 4217 code.
+        settings:
+          $ref: "#/components/schemas/Settings"
+        emails_available:
+          type: boolean
+          description: |
+            Whether this server has a mail server. Without one no customer gets an
+            email, whatever the settings say.
         opening_hours:
           type: array
           description: From Monday to Sunday. A day without any is closed.
@@ -2263,6 +2384,112 @@ components:
           description: Those that have not ended, by their first day. They may overlap.
           items:
             $ref: "#/components/schemas/DayOff"
+    Settings:
+      type: object
+      description: |
+        What `SettingsInput` replaces. Settings stored by the operator may exceed
+        its limits.
+      required:
+        - name
+        - locale
+        - slot_step_minutes
+        - buffer_policy
+        - min_advance_minutes
+        - max_advance_minutes
+        - min_notice_minutes
+        - max_active_per_phone
+        - emails
+      properties:
+        name: { type: string }
+        locale: { type: string }
+        slot_step_minutes: { type: integer, minimum: 1 }
+        buffer_policy: { type: string, enum: [within_working_hours, may_exceed_closing] }
+        min_advance_minutes: { type: integer, minimum: 0 }
+        max_advance_minutes: { type: integer, minimum: 0 }
+        min_notice_minutes: { type: integer, minimum: 0 }
+        max_active_per_phone: { type: integer, minimum: 1 }
+        emails:
+          type: object
+          required: [confirmation, rescheduled, cancelled, reminder_hours]
+          properties:
+            confirmation: { type: boolean }
+            rescheduled: { type: boolean }
+            cancelled: { type: boolean }
+            reminder_hours: { type: [integer, "null"], minimum: 1, maximum: 168 }
+    SettingsInput:
+      type: object
+      required:
+        - name
+        - locale
+        - slot_step_minutes
+        - buffer_policy
+        - min_advance_minutes
+        - max_advance_minutes
+        - min_notice_minutes
+        - max_active_per_phone
+        - emails
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          description: 1 to 100 characters, no control characters.
+        locale:
+          type: string
+          maxLength: 35
+          description: |
+            BCP 47 tag, such as es-ES. Customers are written to in Spanish for any
+            Spanish one, and in English for the others.
+        slot_step_minutes:
+          type: integer
+          minimum: 5
+          maximum: 240
+          description: How far apart the offered starts are.
+        buffer_policy:
+          type: string
+          enum: [within_working_hours, may_exceed_closing]
+          description: |
+            Whether the buffer after a service has to end within the working
+            hours too, or may go past closing.
+        min_advance_minutes:
+          type: integer
+          minimum: 0
+          maximum: 527040
+          description: How long before the start a customer can still book.
+        max_advance_minutes:
+          type: integer
+          minimum: 0
+          maximum: 527040
+          description: |
+            How far ahead a customer can book, up to 366 days. Not shorter than
+            the minimum.
+        min_notice_minutes:
+          type: integer
+          minimum: 0
+          maximum: 527040
+          description: How long before the start a customer can still cancel or move.
+        max_active_per_phone:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: How many upcoming bookings one phone can hold.
+        emails:
+          type: object
+          description: The emails customers get, each chosen on its own.
+          required: [confirmation, rescheduled, cancelled, reminder_hours]
+          additionalProperties: false
+          properties:
+            confirmation: { type: boolean }
+            rescheduled: { type: boolean }
+            cancelled: { type: boolean }
+            reminder_hours:
+              type: [integer, "null"]
+              minimum: 1
+              maximum: 168
+              description: |
+                How long before the appointment the reminder is sent. `null` for
+                none. A longer time does not bring forward a reminder that already
+                waits.
     ServiceInput:
       type: object
       required: [name, active, duration_minutes, buffer_minutes, price]

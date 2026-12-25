@@ -84,8 +84,9 @@ pub fn validate(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
             },
             "enum" => rule.as_array().expect("enum").contains(value),
             "const" => rule == value,
-            "minimum" => value.as_i64() >= rule.as_i64(),
-            "maximum" => value.as_i64() <= rule.as_i64(),
+            // Of numbers only: a `null` has neither.
+            "minimum" => value.is_null() || value.as_i64() >= rule.as_i64(),
+            "maximum" => value.is_null() || value.as_i64() <= rule.as_i64(),
             "maxItems" => value.as_array().map(|v| v.len() as u64) <= rule.as_u64(),
             "maxLength" => value.as_str().map(|v| v.chars().count() as u64) <= rule.as_u64(),
             "format" => value.as_str().is_none_or(|v| is_format(rule, v)),

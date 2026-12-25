@@ -100,7 +100,7 @@ pub(super) async fn a_skipped_email_stores_no_token<S: Store>(store: S) {
     let mut late = news(booked.booking);
     late.now = at(9, 0);
     let mut held_up = reminder(&b, booked.booking, at(9, 0));
-    held_up.now = at(9, 0) - mins(60);
+    held_up.now = at(9, 0) - mins(29);
     let cancellation = request(&b, booked.booking, BookingEmail::Cancelled);
     for (request, reason) in [
         (news(BookingId::new(Uuid::new_v4())), EmailSkip::NoBooking),

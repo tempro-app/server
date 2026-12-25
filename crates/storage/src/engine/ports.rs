@@ -148,6 +148,18 @@ macro_rules! impl_ports {
                     .change_configuration(tenant, based_on, change)
                     .await
             }
+
+            async fn change_settings(
+                &self,
+                tenant: tempro_core::TenantId,
+                actor: tempro_core::UserId,
+                based_on: u64,
+                change: tempro_core::SettingsChange,
+            ) -> Result<tempro_core::ConfigurationSaved, tempro_core::StorageError> {
+                self.engine
+                    .change_settings(tenant, actor, based_on, change)
+                    .await
+            }
         }
 
         impl tempro_core::BookingDirectory for $store {

@@ -51,7 +51,7 @@ impl<S: PanelStore> PanelApi<S> {
 
 /// Only the business itself can be missing: what else a change names has its
 /// own errors.
-fn no_business(error: StorageError) -> ApiError {
+pub(super) fn no_business(error: StorageError) -> ApiError {
     match error {
         StorageError::NotFound => ApiError::BUSINESS_NOT_FOUND,
         other => other.into(),

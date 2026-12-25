@@ -10,8 +10,8 @@ use jiff::Timestamp;
 use tempro_core::{
     Clock, CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, Configuration, ConfigurationChange,
     ConfigurationSaved, ConfigurationStore, DisplayName, Entropy, EntropyError, MemberStore,
-    NewMember, OpenedSession, Role, SecretHash, SessionToken, SignIn, SignInStore, Slug,
-    StorageError, Team, TeamChange, TenantId, UserId,
+    NewMember, OpenedSession, Role, SecretHash, SessionToken, SettingsChange, SignIn, SignInStore,
+    Slug, StorageError, Team, TeamChange, TenantId, UserId,
 };
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -92,6 +92,16 @@ impl ConfigurationStore for Store {
         _: TenantId,
         _: u64,
         _: ConfigurationChange,
+    ) -> Result<ConfigurationSaved, StorageError> {
+        unreachable!("not in these tests")
+    }
+
+    async fn change_settings(
+        &self,
+        _: TenantId,
+        _: UserId,
+        _: u64,
+        _: SettingsChange,
     ) -> Result<ConfigurationSaved, StorageError> {
         unreachable!("not in these tests")
     }

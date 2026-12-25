@@ -29,17 +29,18 @@ mod isolation;
 mod jobs;
 mod network;
 mod panel;
+mod settings;
 mod team;
 
 use std::time::Duration;
 
 use sqlx::postgres::PgQueryResult;
 use sqlx::{Connection, PgConnection};
-use support::business::{business, configuration, professional};
+use support::business::{business, professional};
 use support::{Fixture, PostgresEnv, Probe, at, fixture, postgres};
 use tempro_core::{
-    AgendaReader, BlockId, BlockRequest, BlockStore, BookingStore, BusinessConfigStore,
-    ConfigurationChange, ConfigurationStore, Rejection, StaffRegistry, StorageError, StorageHealth,
+    AgendaReader, BlockId, BlockRequest, BlockStore, BookingStore, BusinessConfigStore, Rejection,
+    StaffRegistry, StorageError, StorageHealth,
 };
 use uuid::Uuid;
 
@@ -534,32 +535,6 @@ async fn configuration_writers_take_turns() {
     gate.commit().await.expect("release");
     assert_eq!(first.await.expect("task"), Ok(()));
     assert_eq!(second.await.expect("task"), Ok(()));
-}
-
-/// Waiting for longer would keep the configuration lock, and with it every
-/// other change, for as long as somebody else holds the row.
-#[tokio::test]
-async fn a_change_from_the_panel_gives_up_on_a_stuck_professional() {
-    let env = require_pg!();
-    let b = business(&env.store, 2).await;
-    let tenant = b.fixture.tenant;
-    let before = configuration(&env.store, tenant).await;
-    let mut stuck = env.admin.begin().await.expect("tx");
-    sqlx::query("SELECT 1 FROM staff WHERE id = $1 FOR UPDATE")
-        .bind(b.fixture.id(0).as_uuid())
-        .execute(&mut *stuck)
-        .await
-        .expect("lock");
-
-    let hours = ConfigurationChange::ReplaceHours(support::weekly(10, 12));
-    let changing = env
-        .store
-        .change_configuration(tenant, before.version, hours);
-    let ended = tokio::time::timeout(Duration::from_secs(15), changing).await;
-    let refused = ended.expect("it gives up").expect_err("stuck");
-    assert!(matches!(refused, StorageError::Unavailable(_)), "{refused}");
-    // The versions of the business and of the professionals are part of it.
-    assert_eq!(configuration(&env.store, tenant).await, before);
 }
 
 #[tokio::test]

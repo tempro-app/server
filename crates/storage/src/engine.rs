@@ -14,6 +14,7 @@ mod emails;
 mod jobs;
 mod panel;
 mod ports;
+mod settings;
 mod team;
 
 use jiff::Timestamp;

@@ -27,6 +27,7 @@ mod job_atomicity;
 mod jobs;
 mod lifecycle;
 mod panel;
+mod settings;
 mod team;
 mod tenants;
 
@@ -197,4 +198,13 @@ contract_tests!(
     team::simultaneous_links_to_one_professional_make_one,
     team::a_full_team_takes_no_more,
     team::a_removed_member_keeps_a_session_that_opens_nothing,
+    settings::the_settings_are_replaced_and_nothing_else,
+    settings::only_a_change_of_the_policies_makes_bookings_start_again,
+    settings::appointments_stay_whatever_the_new_policies,
+    settings::refused_changes_to_the_settings_write_nothing,
+    settings::who_lost_the_role_changes_no_settings,
+    settings::settings_take_turns_with_every_other_change,
+    settings::settings_beyond_the_limits_load_and_an_edit_brings_them_within,
+    settings::a_longer_lead_still_sends_the_reminders_that_wait,
+    settings::an_email_turned_off_in_the_panel_stops_those_that_wait,
 );

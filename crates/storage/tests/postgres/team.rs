@@ -65,7 +65,10 @@ async fn a_tenant_cannot_change_or_remove_the_members_of_another() {
 
 /// Takes the turn of whoever changes the configuration of `tenant`: a write
 /// waits for it until the transaction ends.
-async fn take_turn(env: &PostgresEnv, tenant: TenantId) -> Transaction<'static, Postgres> {
+pub(super) async fn take_turn(
+    env: &PostgresEnv,
+    tenant: TenantId,
+) -> Transaction<'static, Postgres> {
     let mut turn = env.admin.begin().await.expect("tx");
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
         .bind(CONFIG_LOCK)

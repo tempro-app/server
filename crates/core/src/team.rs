@@ -109,6 +109,23 @@ impl Team {
         &self.members
     }
 
+    /// Whether `actor` may change the business, based on the version `based_on`
+    /// of its configuration, and with which role. Like [`Team::check`], on what
+    /// is stored when the change is written.
+    ///
+    /// # Errors
+    /// [`TeamError::NotAMember`], [`TeamError::Forbidden`] or, only for who has
+    /// the right, [`TeamError::StaleVersion`].
+    pub fn check_manager(&self, actor: UserId, based_on: u64) -> Result<Role, TeamError> {
+        let role = self.find(actor).ok_or(TeamError::NotAMember)?.role;
+        ensure(
+            role.allows(Permission::ManageBusiness),
+            TeamError::Forbidden,
+        )?;
+        ensure(based_on == self.version, TeamError::StaleVersion)?;
+        Ok(role)
+    }
+
     /// Whether `actor` may make a change based on the version `based_on` to
     /// this team, of a business that shows these `professionals`.
     ///
@@ -126,12 +143,7 @@ impl Team {
         change: &TeamChange,
         professionals: &[StaffId],
     ) -> Result<(), TeamError> {
-        let actor = self.find(actor).ok_or(TeamError::NotAMember)?.role;
-        ensure(
-            actor.allows(Permission::ManageBusiness),
-            TeamError::Forbidden,
-        )?;
-        ensure(based_on == self.version, TeamError::StaleVersion)?;
+        let actor = self.check_manager(actor, based_on)?;
         match change {
             TeamChange::Add(new) => {
                 check_roles(actor, None, Some(new.role))?;

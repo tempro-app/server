@@ -21,8 +21,6 @@ impl ReminderLead {
     pub const MIN_HOURS: u8 = 1;
     /// The longest, in hours: a week.
     pub const MAX_HOURS: u8 = 7 * 24;
-    /// The most a late reminder is asked to leave.
-    const MAX_NOTICE: SignedDuration = SignedDuration::from_hours(2);
 
     /// `hours` before the appointment.
     ///
@@ -46,14 +44,6 @@ impl ReminderLead {
     #[must_use]
     pub fn duration(self) -> SignedDuration {
         SignedDuration::from_hours(self.0.into())
-    }
-
-    /// How much time must be left for a reminder that comes late, because it
-    /// was held up or the appointment moved closer: half the lead, and never
-    /// more than two hours. With less it is no use.
-    #[must_use]
-    pub fn min_notice(self) -> SignedDuration {
-        (self.duration() / 2).min(Self::MAX_NOTICE)
     }
 }
 
@@ -111,15 +101,6 @@ mod tests {
         for hours in [0, 169, u8::MAX] {
             let refused = ReminderLead::new(hours);
             assert_eq!(refused, Err(EmailPreferencesError::ReminderLead));
-        }
-    }
-
-    #[test]
-    fn a_late_reminder_leaves_half_the_lead_up_to_two_hours() {
-        for (hours, minutes) in [(1, 30), (3, 90), (4, 120), (5, 120), (168, 120)] {
-            let lead = ReminderLead::new(hours).expect("in range");
-            let notice = SignedDuration::from_mins(minutes);
-            assert_eq!(lead.min_notice(), notice, "{hours} h");
         }
     }
 

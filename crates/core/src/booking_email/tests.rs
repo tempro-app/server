@@ -128,11 +128,12 @@ fn news_is_sent_until_the_appointment_begins() {
 #[test]
 fn a_reminder_is_sent_from_its_lead_until_too_little_is_left() {
     let reminder = BookingEmail::Reminder;
-    for hours in [1, 2, 24, 168] {
+    for hours in [1, 2, 4, 5, 24, 168] {
         let chosen = all(hours);
         let check = |now| reminder.check(&booking(), &chosen, now);
         let due = start() - lead(hours).duration();
-        let latest = start() - lead(hours).min_notice();
+        // The same for all of them: the lead may have changed meanwhile.
+        let latest = start() - SignedDuration::from_mins(30);
         for now in [due - REMINDER_TOLERANCE, due, latest] {
             assert_eq!(check(now), Ok(()), "{hours} h, {now}");
         }
