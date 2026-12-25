@@ -33,20 +33,20 @@ impl<S: Store + BusinessStore + PanelStore> Desk<S> {
     }
 
     /// Adds a member and returns their id.
-    async fn hire(&mut self, email: &str, role: &str) -> String {
+    pub(super) async fn hire(&mut self, email: &str, role: &str) -> String {
         let body = Some(new_member(email, role));
         let added = self.change(Method::POST, "members", body).await.ok(201);
         added["id"].as_str().expect("id").to_owned()
     }
 
     /// Another browser at the same desk, of the member `email`.
-    async fn seat(&self, email: &str) -> Browser {
+    pub(super) async fn seat(&self, email: &str) -> Browser {
         let browser = Browser::new(&self.panel.router);
         self.panel.signed_in_as(email, browser).await
     }
 
     /// The same request by whoever has `browser`, based on what is stored.
-    async fn change_as(
+    pub(super) async fn change_as(
         &mut self,
         browser: &mut Browser,
         method: Method,

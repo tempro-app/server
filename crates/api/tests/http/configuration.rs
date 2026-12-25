@@ -115,6 +115,26 @@ pub(super) fn staff_body(services: &[Uuid]) -> Value {
     })
 }
 
+/// Another value than that of a new business in every field.
+pub(super) fn settings_body() -> Value {
+    json!({
+        "name": "Barbería Ñandú",
+        "locale": "en-GB",
+        "slot_step_minutes": 30,
+        "buffer_policy": "within_working_hours",
+        "min_advance_minutes": 90,
+        "max_advance_minutes": 64_800,
+        "min_notice_minutes": 240,
+        "max_active_per_phone": 7,
+        "emails": {
+            "confirmation": false,
+            "rescheduled": false,
+            "cancelled": false,
+            "reminder_hours": 3,
+        },
+    })
+}
+
 pub(super) fn holiday() -> Value {
     json!({ "first_day": "2030-03-04", "last_day": "2030-03-04" })
 }
@@ -149,6 +169,7 @@ pub(super) fn endpoints<S: Store + BusinessStore + PanelStore>(
             "hours".to_owned(),
             Some(json!({ "opening_hours": [] })),
         ),
+        (Method::PUT, "settings".to_owned(), Some(settings_body())),
         (Method::POST, "days-off".to_owned(), Some(holiday())),
         (Method::DELETE, format!("days-off/{day_off}"), None),
         (Method::GET, "members".to_owned(), None),
@@ -189,7 +210,7 @@ where
     S: Store + BusinessStore + PanelStore,
 {
     let mut desk = Desk::new(store).await;
-    let (service, staff) = (desk.service(), desk.staff());
+    let (service, staff, slug) = (desk.service(), desk.staff(), desk.slug.clone());
     let mut found = desk.configuration().await;
     assert_eq!(found["version"], 4);
     let hours = found["opening_hours"].take();
@@ -204,8 +225,26 @@ where
         found,
         json!({
             "version": 4,
+            "slug": slug,
             "time_zone": "UTC",
             "currency": "EUR",
+            "settings": {
+                "name": "Test barber",
+                "locale": "es-ES",
+                "slot_step_minutes": 5,
+                "buffer_policy": "may_exceed_closing",
+                "min_advance_minutes": 0,
+                "max_advance_minutes": 525_600,
+                "min_notice_minutes": 120,
+                "max_active_per_phone": 2,
+                "emails": {
+                    "confirmation": true,
+                    "rescheduled": true,
+                    "cancelled": true,
+                    "reminder_hours": 24,
+                },
+            },
+            "emails_available": true,
             "opening_hours": null,
             "services": [{
                 "id": service,

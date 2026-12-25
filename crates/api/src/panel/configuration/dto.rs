@@ -12,6 +12,7 @@ use tempro_core::{
 use uuid::Uuid;
 
 use crate::error::ApiError;
+use crate::panel::settings::SettingsDto;
 
 /// Monday first, as schedules are listed.
 const WEEK: [(&str, Weekday); 7] = [
@@ -214,8 +215,12 @@ struct DayOffDto {
 #[derive(Serialize)]
 pub(super) struct ConfigurationDto {
     version: u64,
+    slug: String,
     time_zone: String,
     currency: String,
+    settings: SettingsDto,
+    /// Whether this server can send the emails the settings choose.
+    emails_available: bool,
     opening_hours: Vec<IntervalDto>,
     services: Vec<ServiceDto>,
     staff: Vec<StaffDto>,
@@ -223,7 +228,11 @@ pub(super) struct ConfigurationDto {
 }
 
 impl ConfigurationDto {
-    pub(super) fn new(configuration: &Configuration, now: Timestamp) -> Self {
+    pub(super) fn new(
+        configuration: &Configuration,
+        now: Timestamp,
+        emails_available: bool,
+    ) -> Self {
         let business = &configuration.business;
         let settings = &business.settings;
         let service = |service: &Service| ServiceDto {
@@ -257,8 +266,11 @@ impl ConfigurationDto {
         };
         Self {
             version: configuration.version,
+            slug: settings.slug.as_str().to_owned(),
             time_zone: settings.time_zone.name().to_owned(),
             currency: settings.currency.as_str().to_owned(),
+            settings: SettingsDto::new(settings),
+            emails_available,
             opening_hours: intervals_of(&settings.opening_hours),
             services: business.services.iter().map(service).collect(),
             staff: business

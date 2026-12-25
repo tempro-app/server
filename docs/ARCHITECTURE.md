@@ -501,9 +501,9 @@ mail server; each business decides which of them its customers get.
 confirmation, the change and the cancellation, each on or off, and how long
 before the appointment the reminder is sent, from 1 to 168 whole hours, if at
 all. Everything is off until the business chooses, also in settings from before
-the emails and in those saved by the previous version. There is no endpoint to
-change them yet: the panel will. The demo business has all of them, with a
-reminder 24 hours before.
+the emails and in those saved by the previous version. Owners and admins choose
+in [the settings](#changing-the-settings), and none at all is a choice too. The
+demo business has all of them, with a reminder 24 hours before.
 
 **Pieces.** `tempro-core` (`booking_email`) decides which jobs a command stores
 and whether an email still makes sense when its turn comes; both are pure
@@ -524,12 +524,14 @@ also stops those that wait. Nothing ever searches for an older job to delete it:
 |---|---|
 | Any | The booking or its email is gone, the business turned it off, or the appointment began |
 | Confirmation, change | The booking is cancelled, or the address reached the limit below |
-| Reminder | It is cancelled, it is too early, too little time is left (half the lead, 2 hours at most), or another job already reminded of this start |
+| Reminder | It is cancelled, it is too early, less than 30 minutes are left, or another job already reminded of this start |
 | Cancellation | The booking is not cancelled, or the address reached the limit below |
 
 A late confirmation therefore tells the current time, not the first one. A
 reminder that was held up, or whose appointment moved closer, is not sent
-minutes before the start.
+minutes before the start. Those 30 minutes are the same for every lead: a job
+keeps the time of the lead it was stored for, so a longer one chosen meanwhile
+must not make it late.
 
 **A reminder that is too early** is not lost: the appointment moved to a later
 start, or the business chose a shorter lead. The same transaction stores another
@@ -701,15 +703,16 @@ it keeps rows of anybody locked, and must not wait for a lock meanwhile.
 
 ## Managing the business from the panel
 
-An owner or an admin changes the services, the professionals, the opening hours
-and the days off under `/v1/panel/businesses/{slug}`. There are no pages for it
-yet. The rules are in `tempro-core` (`configuration`, `days_off`), behind the
+An owner or an admin changes the settings, the services, the professionals, the
+opening hours and the days off under `/v1/panel/businesses/{slug}`. There are no pages for it
+yet. The rules are in `tempro-core` (`settings`, `configuration`, `days_off`), behind the
 port `ConfigurationStore`; the endpoints are in
-`tempro-api::panel::configuration`.
+`tempro-api::panel::configuration` and `panel::settings`.
 
 | Endpoint | What it does |
 |---|---|
-| `GET /configuration` | Everything below, inactive services and professionals too, the days off that have not ended, and the `version` |
+| `GET /configuration` | Everything below, inactive services and professionals too, the days off that have not ended, whether this server can send emails, and the `version` |
+| `PUT /settings` | Replaces the [settings](#changing-the-settings) |
 | `POST /services`, `PUT /services/{id}` | Adds a service, or replaces all of it |
 | `POST /staff`, `PUT /staff/{id}` | The same for a professional, with the services they perform and their shifts |
 | `PUT /hours` | Replaces the opening hours |
@@ -754,7 +757,7 @@ reasons nor names are logged.
 
 **Limits**, for what the panel writes. What is stored already, or written through
 the storage port, may exceed them and still loads. The first time the panel
-edits a service, a professional or the hours beyond them, it has to bring them
+edits a service, a professional, the hours or the settings beyond them, it has to bring them
 within, because a `PUT` replaces the whole of it: as it was, it is refused.
 
 | What | At most | Error |
@@ -763,6 +766,10 @@ within, because a `PUT` replaces the whole of it: as it was, it is refused.
 | Professionals, inactive ones too | 100 | `409 limit_reached` |
 | Days off that have not ended, of everybody | 500 | `409 limit_reached` |
 | Members, the owner included | 200 | `409 limit_reached` |
+| Step between starts | 5 minutes to 4 hours | `422 invalid_booking_policy` |
+| How far ahead one can book | 366 days | `422 invalid_booking_policy` |
+| Notice to cancel or move | 366 days | `422 invalid_customer_policy` |
+| Upcoming bookings of one phone | 50 | `422 invalid_customer_policy` |
 | Duration of a service | 12 hours | `422 invalid_service` |
 | Buffer | 4 hours | `422 invalid_service` |
 | Price | 10,000,000 minor units | `422 invalid_service` |
@@ -788,6 +795,48 @@ booking it takes on a day off is kept, like any made before it.
 - Shortening the hours or a shift, or making somebody inactive, does not say how
   many appointments it leaves outside.
 - There are no special opening hours for one date.
+
+### Changing the settings
+
+`PUT /settings` takes the object `settings` of `GET /configuration`: public name,
+locale, step between starts, buffer policy, how soon and how far ahead one can
+book, notice to cancel or move, bookings per phone, and the emails. Every field is
+required, because one that a client forgets must not turn an email on or off. The
+slug, the time zone and the currency are only read: links, stored hours and
+prices depend on them.
+
+**The emails** are chosen one by one: confirmation, change, cancellation, and the
+hours before a reminder, or `null`. Without a mail server the choice is kept for
+when there is one, and `emails_available` is `false`. An email that is turned off
+is not sent any more, also where it was waiting, since the job
+[asks again](#emails-to-customers) when it runs.
+
+**Decided when it is written.** `Team::check_manager` runs in the transaction of
+the write, under the configuration lock, on the members read there. An admin who
+is removed or demoted while their change waits does not make it.
+
+**Bookings under way.** Another step, buffer policy, advance, notice or number of
+bookings per phone raises the version of every professional, so a booking computed
+with the old ones is computed again. Another name, locale or choice of emails
+does not: it neither waits for bookings nor makes them start again.
+`SettingsChange::affects_bookings` decides it. Existing appointments never
+change, also those that the new settings would not allow.
+
+**Why these limits.** The availability tries every step of every day for every
+professional, so a step of one minute costs five times one of five. Beyond
+4 hours or 366 days it is more likely a mistake than a wish. The notice may be as
+long as the advance, which means that nobody cancels online. The number per phone
+exists against abuse, so it cannot be turned off.
+
+**Limitations.**
+
+- A booking made while there were no reminders gets none, unless it moves. A
+  longer time before the appointment does not bring forward a reminder that
+  already waits.
+- A cancellation under way may still use the notice from before the change.
+- Durations are shown in whole minutes. Only the storage port can store seconds,
+  and the next change drops them.
+- Saving the same settings again raises the version too.
 
 ### Managing the members
 

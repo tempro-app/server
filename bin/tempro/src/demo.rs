@@ -245,7 +245,7 @@ mod tests {
     use tempro_core::ConfigurationStore as _;
 
     use super::*;
-    use tempro_core::BookingEmail;
+    use tempro_core::{BookingEmail, SettingsChange};
 
     async fn stored(store: &SqliteStore) -> Business {
         let business = store.load_business(DEMO_TENANT).await;
@@ -279,6 +279,20 @@ mod tests {
             .map(|member| member.professional)
             .collect();
         assert_eq!(staff, professionals().expect("staff"));
+    }
+
+    /// Otherwise the first change of any of them in the panel is refused.
+    #[test]
+    fn the_panel_accepts_the_settings_as_they_are() {
+        let settings = settings().expect("settings");
+        let unchanged = SettingsChange {
+            name: settings.name,
+            locale: settings.locale,
+            booking_policy: settings.booking_policy,
+            customer_policy: settings.customer_policy,
+            emails: settings.emails,
+        };
+        assert_eq!(unchanged.check(), Ok(()));
     }
 
     #[tokio::test]

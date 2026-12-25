@@ -18,7 +18,7 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Path | Status | Contents |
 |---|---|---|
 | `crates/core` | working | Pure domain (no IO): time ranges, weekly schedules (DST aware), appointments, the availability engine (slot listing, single-start validation, "any professional", booking policies), business configuration, customer details, manage tokens, and the members of a business and how they sign in. The persistence-side double-booking guard is specified in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Strict TDD, 100% line coverage enforced in CI, mutation tested. |
-| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The same role serves the booking page (`/b/{slug}`) that uses it, and the panel API (`/v1/panel`): signing in, and managing services, professionals, opening hours, days off and members. The agenda is planned. |
+| `crates/api` | working | HTTP adapter (axum): `/healthz`, `/readyz`, `/v1/meta`, the public booking API (`/v1/businesses/{slug}`: profile, availability, book, view, cancel, reschedule), and a layer that adds the business site security headers. Requests are limited per client address, and new bookings can require Cloudflare Turnstile. The same role serves the booking page (`/b/{slug}`) that uses it, and the panel API (`/v1/panel`): signing in, and managing settings, services, professionals, opening hours, days off and members. The agenda is planned. |
 | `crates/sites` | started | Business website rendering: sandboxed MiniJinja templates, allowlist HTML sanitizer, trusted page head, theme stylesheet and security headers. Site routes are planned. |
 | `crates/storage` | working | SQLite and PostgreSQL adapters for the core storage ports (business configuration, bookings, cancellation, rescheduling, blocks, idempotency, job queue, links of emails, members and sessions) with embedded, reversible migrations. |
 | `crates/turnstile` | working | Cloudflare Turnstile adapter of the human verification port. |
@@ -226,8 +226,9 @@ can read the email can also move or cancel it.
 
 **Each business chooses** which of them its customers get, and how many hours
 before the appointment the reminder is sent (1 to 168). They are all off until
-it does, and turning one off also stops those that wait. The choice will be made
-in the panel, which does not exist yet; for now only the demo business has them
+it does, sending none is fine, and turning one off also stops those that wait.
+Owners and admins choose with the panel API, which [has no pages
+yet](docs/ARCHITECTURE.md#changing-the-settings). The demo business has them all
 on, with a reminder 24 hours before. The booking page does not ask for an email
 address when no email can be sent.
 
@@ -249,8 +250,8 @@ role, which sends them.
   the mail server accepted it. Both copies have the same `Message-ID`.
 - If the mail server fails, sending is tried again for two and a half to five
   hours, and then given up (see the failed jobs in the logs).
-- A reminder that is late is only sent while there is time for it: half of the
-  hours the business chose, and 2 hours at most.
+- A reminder that is late is only sent while at least 30 minutes are left before
+  the appointment.
 - Bookings made before the mail server was configured, or while the business
   had reminders off, get no reminder unless they are moved afterwards.
 - An address gets at most about 20 emails about new, moved or cancelled bookings
@@ -287,7 +288,7 @@ ends after 7 days without use, and 30 days after signing in. How it is protected
 and what it does not cover, is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#signing-in-to-the-panel).
 
-Owners and admins then manage services, professionals, opening hours, days off
+Owners and admins then manage the settings, services, professionals, opening hours, days off
 and the other members: see [Managing the business from the
 panel](docs/ARCHITECTURE.md#managing-the-business-from-the-panel). Only the owner
 names admins.

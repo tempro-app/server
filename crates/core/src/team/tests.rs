@@ -245,3 +245,21 @@ fn debug_output_never_shows_an_email() {
     let shown = format!("{:?} {:?}", team(), TeamChange::Add(member(1, Role::Admin)));
     assert!(!shown.contains("salon"), "{shown}");
 }
+
+/// What every change to the business needs, whatever it changes.
+#[test]
+fn a_manager_with_the_current_version_may_change_the_business() {
+    use TeamError::{Forbidden, NotAMember, StaleVersion};
+    for (actor, current, stale) in [
+        (OWNER, Ok(Role::Owner), StaleVersion),
+        (ADMIN, Ok(Role::Admin), StaleVersion),
+        // Without the right, the version makes no difference.
+        (PROFESSIONAL, Err(Forbidden), Forbidden),
+        (NOBODY, Err(NotAMember), NotAMember),
+    ] {
+        let check = |version| team().check_manager(user(actor), version);
+        assert_eq!(check(7), current, "{actor}");
+        assert_eq!(check(6), Err(stale), "{actor}");
+        assert_eq!(check(8), Err(stale), "{actor}");
+    }
+}

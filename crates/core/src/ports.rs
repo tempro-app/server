@@ -27,10 +27,13 @@
 //! member's [`StaffConfig::config_version`]
 //! ([`BusinessDirectory::load_business`]); the adapter locks the staff row inside the
 //! command transaction and rejects a stale version with
-//! [`StorageError::StaleConfiguration`]. Every write through
-//! [`BusinessConfigStore`] and [`ConfigurationStore`] (and
+//! [`StorageError::StaleConfiguration`]. A write through
+//! [`BusinessConfigStore`] or [`ConfigurationStore`] (and
 //! [`StaffRegistry::bump_config_version`]) takes the same lock and bumps the
-//! version, so changes and bookings race safely.
+//! version of every professional whose bookings it affects, so changes and
+//! bookings race safely. [`ConfigurationStore::change_settings`] affects all of
+//! them or none: nobody's when only the name, the locale or the emails change
+//! ([`SettingsChange::affects_bookings`](crate::SettingsChange::affects_bookings)).
 //!
 //! All of them also bump the one version the whole configuration of the
 //! business has ([`crate::Configuration::version`]). It keeps two people at the

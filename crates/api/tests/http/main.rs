@@ -22,6 +22,7 @@ mod panel;
 mod qr;
 mod rate_limit;
 mod requests;
+mod settings;
 mod team;
 mod verification;
 
@@ -124,6 +125,14 @@ api_tests! {
     team::a_business_has_a_limited_number_of_members,
     team::a_change_of_role_takes_effect_at_once,
     team::a_removed_member_is_out_at_once_and_stays_in_the_other_business,
+    settings::the_settings_are_replaced_as_a_whole,
+    settings::an_admin_changes_the_settings_and_a_professional_does_not,
+    settings::every_setting_has_to_be_there,
+    settings::invalid_settings_are_refused_with_their_reason,
+    settings::settings_beyond_the_limits_are_shown,
+    settings::customers_book_by_the_new_policies_at_once,
+    settings::the_emails_are_those_the_panel_chose,
+    settings::a_server_that_sends_nothing_says_so_and_keeps_the_choice,
     failures::a_panic_is_an_answer_and_reveals_nothing,
     failures::a_busy_pool_is_not_an_outage,
     failures::a_closed_database_reveals_nothing,

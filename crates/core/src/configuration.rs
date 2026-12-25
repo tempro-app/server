@@ -91,6 +91,19 @@ pub enum LimitError {
     /// See [`MAX_DAYS_OFF_AHEAD`].
     #[error("the day off is too far ahead")]
     DayOffTooFarAhead,
+    /// See [`MIN_SLOT_STEP`](crate::MIN_SLOT_STEP) and
+    /// [`MAX_SLOT_STEP`](crate::MAX_SLOT_STEP).
+    #[error("the slot step is too short or too long")]
+    SlotStepOutOfRange,
+    /// See [`MAX_ADVANCE`](crate::MAX_ADVANCE).
+    #[error("bookings are taken too far ahead")]
+    AdvanceTooLong,
+    /// See [`MAX_NOTICE`](crate::MAX_NOTICE).
+    #[error("the notice to change a booking is too long")]
+    NoticeTooLong,
+    /// See [`MAX_ACTIVE_PER_PHONE`](crate::MAX_ACTIVE_PER_PHONE).
+    #[error("one phone may hold too many bookings")]
+    PhoneLimitTooHigh,
     /// See [`Collection::max`].
     #[error("the business has the maximum number of {0:?} already")]
     Full(Collection),
@@ -141,7 +154,7 @@ impl ConfigurationChange {
     }
 }
 
-fn within(limit: bool, error: LimitError) -> Result<(), LimitError> {
+pub(crate) fn within(limit: bool, error: LimitError) -> Result<(), LimitError> {
     if limit { Ok(()) } else { Err(error) }
 }
 

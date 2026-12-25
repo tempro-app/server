@@ -19,6 +19,7 @@ pub mod business;
 pub mod jobs;
 pub mod panel;
 pub mod proxy;
+pub mod settings;
 pub mod team;
 
 use std::path::PathBuf;

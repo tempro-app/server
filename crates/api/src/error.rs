@@ -108,6 +108,14 @@ errors! {
         "A day off has 1 to 366 days in order, has not ended, and ends within 1830 days.";
     INVALID_REASON = UNPROCESSABLE_ENTITY, "invalid_reason",
         "The reason must have 1 to 200 characters and no control characters.";
+    INVALID_LOCALE = UNPROCESSABLE_ENTITY, "invalid_locale",
+        "The locale must be a language tag such as es-ES, of 35 characters at most.";
+    INVALID_BOOKING_POLICY = UNPROCESSABLE_ENTITY, "invalid_booking_policy",
+        "Starts are offered every 5 to 240 minutes, from the minimum advance to a maximum that is not shorter and has at most 527040 minutes.";
+    INVALID_CUSTOMER_POLICY = UNPROCESSABLE_ENTITY, "invalid_customer_policy",
+        "The notice to cancel or move has 0 to 527040 minutes, and a phone holds 1 to 50 bookings.";
+    INVALID_REMINDER = UNPROCESSABLE_ENTITY, "invalid_reminder",
+        "A reminder is sent 1 to 168 whole hours before the appointment, or never with null.";
     /// An unknown one, or that of owner for somebody else.
     INVALID_ROLE = UNPROCESSABLE_ENTITY, "invalid_role",
         "The role must be admin or professional. Only the owner has, and keeps, the role of owner.";
@@ -209,6 +217,12 @@ impl From<LimitError> for ApiError {
             LimitError::DayOffTooLong | LimitError::DayOffEnded | LimitError::DayOffTooFarAhead => {
                 Self::INVALID_DAY_OFF
             }
+            LimitError::SlotStepOutOfRange | LimitError::AdvanceTooLong => {
+                Self::INVALID_BOOKING_POLICY
+            }
+            LimitError::NoticeTooLong | LimitError::PhoneLimitTooHigh => {
+                Self::INVALID_CUSTOMER_POLICY
+            }
             LimitError::Full(_) => Self::LIMIT_REACHED,
         }
     }
@@ -309,8 +323,9 @@ impl IntoResponse for ApiError {
 #[cfg(test)]
 mod tests {
     use tempro_core::{
-        DayOffReason, DisplayName, MAX_DAYS_OFF_AHEAD, MAX_DAYS_PER_DAY_OFF, MAX_INTERVALS_PER_DAY,
-        MAX_PRICE_MINOR, MAX_SERVICE_BUFFER, MAX_SERVICE_DURATION,
+        DayOffReason, DisplayName, MAX_ACTIVE_PER_PHONE, MAX_ADVANCE, MAX_DAYS_OFF_AHEAD,
+        MAX_DAYS_PER_DAY_OFF, MAX_INTERVALS_PER_DAY, MAX_NOTICE, MAX_PRICE_MINOR,
+        MAX_SERVICE_BUFFER, MAX_SERVICE_DURATION, MAX_SLOT_STEP, MIN_SLOT_STEP, ReminderLead,
     };
 
     use super::{ApiError, CODES};
@@ -319,6 +334,8 @@ mod tests {
     fn the_messages_state_the_limits_that_are_checked() {
         let (max, longest) = (MAX_INTERVALS_PER_DAY, MAX_SERVICE_DURATION.as_mins());
         let buffer = MAX_SERVICE_BUFFER.as_mins();
+        let steps = (MIN_SLOT_STEP.as_mins(), MAX_SLOT_STEP.as_mins());
+        let leads = (ReminderLead::MIN_HOURS, ReminderLead::MAX_HOURS);
         for (error, limits) in [
             (
                 ApiError::INVALID_DISPLAY_NAME,
@@ -334,6 +351,26 @@ mod tests {
             (
                 ApiError::INVALID_SERVICE,
                 format!("{MAX_PRICE_MINOR} at most"),
+            ),
+            (
+                ApiError::INVALID_BOOKING_POLICY,
+                format!("every {} to {} minutes", steps.0, steps.1),
+            ),
+            (
+                ApiError::INVALID_BOOKING_POLICY,
+                format!("most {} minutes", MAX_ADVANCE.as_mins()),
+            ),
+            (
+                ApiError::INVALID_CUSTOMER_POLICY,
+                format!("0 to {} minutes", MAX_NOTICE.as_mins()),
+            ),
+            (
+                ApiError::INVALID_CUSTOMER_POLICY,
+                format!("1 to {MAX_ACTIVE_PER_PHONE} bookings"),
+            ),
+            (
+                ApiError::INVALID_REMINDER,
+                format!("{} to {} whole hours", leads.0, leads.1),
             ),
             (
                 ApiError::INVALID_DAY_OFF,

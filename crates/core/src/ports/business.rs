@@ -8,8 +8,9 @@ use super::{AppointmentView, IdempotencyRequest, LoadedAgenda, Operation, Storag
 use crate::booking::BookingDetails;
 use crate::business::{Business, BusinessSettings, Professional, Service, Slug};
 use crate::configuration::{Configuration, ConfigurationChange, ConfigurationSaved};
-use crate::ids::{BookingId, StaffId, TenantId};
+use crate::ids::{BookingId, StaffId, TenantId, UserId};
 use crate::manage_token::ManageTokenHash;
+use crate::settings::SettingsChange;
 use crate::time_range::TimeRange;
 
 /// Reads of the business configuration.
@@ -121,6 +122,27 @@ pub trait ConfigurationStore: Send + Sync {
         tenant: TenantId,
         based_on: u64,
         change: ConfigurationChange,
+    ) -> impl Future<Output = Result<ConfigurationSaved, StorageError>> + Send;
+
+    /// Replaces the settings for the member `actor`, if
+    /// [`Team::check_manager`](crate::Team::check_manager) accepts it on what is
+    /// stored once the change has its turn: what `actor` was when they asked
+    /// for it does not count. Bumps the version of the configuration, and those
+    /// of every professional only if
+    /// [`SettingsChange::affects_bookings`]. No appointment changes.
+    ///
+    /// # Errors
+    /// [`StorageError::StaleVersion`] for another version than `based_on`,
+    /// [`StorageError::LimitExceeded`], [`StorageError::Team`] when `actor` may
+    /// not, [`StorageError::NotFound`] without settings, or a backend failure.
+    /// Nothing is written then, except perhaps after
+    /// [`StorageError::OutcomeUnknown`].
+    fn change_settings(
+        &self,
+        tenant: TenantId,
+        actor: UserId,
+        based_on: u64,
+        change: SettingsChange,
     ) -> impl Future<Output = Result<ConfigurationSaved, StorageError>> + Send;
 }
 

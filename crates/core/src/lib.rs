@@ -32,6 +32,7 @@ pub mod manage_token;
 pub mod member;
 pub mod ports;
 pub mod schedule;
+pub mod settings;
 pub mod sign_in;
 pub mod system;
 pub mod team;
@@ -52,7 +53,7 @@ pub use booking::{
 };
 pub use booking_email::{
     BOOKING_ID_FIELD, BookingChange, BookingEmail, EmailSkip, NEWS_LIMIT, NEWS_PERIOD,
-    REMINDER_TOLERANCE, reminder_job,
+    REMINDER_MIN_NOTICE, REMINDER_TOLERANCE, reminder_job,
 };
 pub use business::{
     Business, BusinessError, BusinessSettings, BusinessTimeZone, Currency, DisplayName, Locale,
@@ -88,6 +89,9 @@ pub use ports::{
     VerificationError, VerificationFuture, VerificationToken,
 };
 pub use schedule::{DailyInterval, ScheduleError, WeeklySchedule};
+pub use settings::{
+    MAX_ACTIVE_PER_PHONE, MAX_ADVANCE, MAX_NOTICE, MAX_SLOT_STEP, MIN_SLOT_STEP, SettingsChange,
+};
 pub use sign_in::{
     CODE_LIMITS, CODE_TTL, CodeHash, CodeSlot, CodeVerdict, DEVICE_TTL, DeviceToken, MAX_DEVICES,
     MAX_WRONG_CODES, PendingCode, SESSION_IDLE, SESSION_MAX, SESSION_TOUCH, SIGN_IN_CODE,

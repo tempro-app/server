@@ -12,12 +12,14 @@ mod smtp_server;
 mod panel;
 mod server;
 
+use std::time::{Duration, Instant};
+
 use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan as _};
 use panel::{Browser, Database, OWNER, code, start};
 use serde_json::{Value, json};
 use server::Server;
-use smtp_server::SmtpServer;
+use smtp_server::{Received, SmtpServer};
 
 const REASON: &str = "Appendectomy";
 
@@ -201,6 +203,92 @@ async fn an_owner_names_and_removes_an_admin(database: &Database) {
     for private in [HIRED, OWNER, "eva@"] {
         assert!(!logs.contains(private), "{private}");
     }
+}
+
+/// Each message that arrives is the next one that was wanted: one too many
+/// would take its place.
+async fn an_owner_chooses_the_emails(database: &Database) {
+    let mail = SmtpServer::start(&[]).await;
+    let server = start(database, &mail);
+    let mut owner = Browser {
+        server: &server,
+        cookies: Vec::new(),
+    };
+    sign_in(&mut owner, &mail, OWNER, 1).await;
+    let path = "businesses/demo/configuration";
+    let (status, first) = owner.send("GET", path, None);
+    assert_eq!((status, &first["emails_available"]), (200, &json!(true)));
+    let mut settings = first["settings"].clone();
+    let mut version = first["version"].clone();
+    let mut choose = |confirmation: bool, cancelled: bool| {
+        settings["emails"] = json!({
+            "confirmation": confirmation,
+            "rescheduled": false,
+            "cancelled": cancelled,
+            "reminder_hours": null,
+        });
+        let replace = ("PUT", "settings");
+        let (status, saved) = change(&mut owner, &version, replace, Some(&settings));
+        assert_eq!(status, 200, "{saved}");
+        version = saved["version"].clone();
+    };
+
+    let service = first["services"][0]["id"].as_str().expect("id");
+    let today = Timestamp::now().in_tz("Europe/Madrid").expect("zone");
+    let days = openings(&server, service, today.date().saturating_add(2.days()));
+    let open = days.iter().find(|day| !starts(day).is_empty());
+    let booking = json!({
+        "service_id": service,
+        "start": starts(open.expect("an open day in two weeks"))[0],
+        "customer": { "name": "Ana", "phone": "+34600111222", "email": "ana@mail.example" },
+    });
+    let book = || server.send(("POST", "/bookings"), None, Some(&booking), 201);
+
+    choose(false, false);
+    let booked = book();
+    choose(false, true);
+    let token = booked["manage_token"].as_str().expect("token");
+    server.send(("POST", "/booking/cancel"), Some(token), None, 200);
+    let cancellation = arrived(&mail, &server, 2).await;
+    assert_eq!(cancellation.to, "ana@mail.example");
+    // The only one without a link to manage the booking.
+    let link = "/b/demo/booking#";
+    assert!(!cancellation.part("text/plain").contains(link));
+
+    choose(true, false);
+    book();
+    let confirmation = arrived(&mail, &server, 3).await;
+    assert_eq!(confirmation.to, "ana@mail.example");
+    assert!(confirmation.part("text/plain").contains(link));
+    assert!(
+        server
+            .logs()
+            .contains("the settings of a business were changed")
+    );
+}
+
+/// Waits for the message number `count`.
+async fn arrived(mail: &SmtpServer, server: &Server, count: usize) -> Received {
+    let started = Instant::now();
+    while mail.messages().len() < count {
+        let waited = started.elapsed();
+        assert!(waited < Duration::from_secs(20), "{}", server.logs());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    mail.messages()[count - 1].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn emails_on_sqlite() {
+    an_owner_chooses_the_emails(&Database::Sqlite).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn emails_on_postgres() {
+    let Some(database) = support::postgres_database().await else {
+        return;
+    };
+    an_owner_chooses_the_emails(&Database::Postgres(database)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

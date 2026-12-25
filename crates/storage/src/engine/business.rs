@@ -83,7 +83,7 @@ fn schedule_of(
     Ok(schedule)
 }
 
-fn settings_row(settings: &BusinessSettings) -> SettingsRow {
+pub(super) fn settings_row(settings: &BusinessSettings) -> SettingsRow {
     let policy = &settings.booking_policy;
     let customer = &settings.customer_policy;
     let emails = &settings.emails;
@@ -110,7 +110,7 @@ fn settings_row(settings: &BusinessSettings) -> SettingsRow {
     }
 }
 
-fn settings_of(
+pub(super) fn settings_of(
     row: &SettingsRow,
     hours: Vec<IntervalRow>,
 ) -> Result<BusinessSettings, StorageError> {

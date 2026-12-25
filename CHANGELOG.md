@@ -35,6 +35,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   holidays of the business and the vacations of a professional). Each change
   says in `If-Match` which version it is based on, so nobody overwrites the
   change of somebody else. There are no panel pages yet.
+- Owners and admins change the settings of the business with
+  `PUT /v1/panel/businesses/{slug}/settings`: name, locale, how customers book,
+  move and cancel, and which emails they get, each on its own, or none. The
+  configuration now has `slug`, `settings` and `emails_available`, which says
+  whether the server has a mail server. New error codes: `invalid_locale`,
+  `invalid_booking_policy`, `invalid_customer_policy`, `invalid_reminder`.
 - Owners and admins manage the members of the business, under
   `/v1/panel/businesses/{slug}/members`: who signs in, with which role and as
   which professional. Only the owner adds, changes or removes admins, and the
@@ -68,7 +74,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   gets a limited number of them a day from each business.
 - Each business chooses which of those emails its customers get, and how many
   hours before the appointment the reminder is sent (1 to 168). All are off by
-  default, and will be set from the panel; the demo business has them on. The
+  default, and are set with the panel API; the demo business has them on. The
   booking page only asks for an email address where some email can be sent.
 - Migrations PostgreSQL 0005 and SQLite 0004: the `booking_email_tokens` table
   and the emails each business chose, in `business_settings`. They only add.

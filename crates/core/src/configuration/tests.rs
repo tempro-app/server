@@ -155,6 +155,10 @@ fn errors_describe_themselves() {
         (LimitError::DurationTooLong, "the service is too long"),
         (LimitError::DayOffEnded, "the day off is in the past"),
         (
+            LimitError::SlotStepOutOfRange,
+            "the slot step is too short or too long",
+        ),
+        (
             LimitError::Full(Collection::DaysOff),
             "the business has the maximum number of DaysOff already",
         ),

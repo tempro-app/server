@@ -46,7 +46,7 @@ impl<B: Backend> Engine<B> {
         team
     }
 
-    async fn team_in(session: &mut B::Session) -> Result<Option<Team>, StorageError> {
+    pub(super) async fn team_in(session: &mut B::Session) -> Result<Option<Team>, StorageError> {
         let Some(version) = session.config_version().await? else {
             return Ok(None);
         };

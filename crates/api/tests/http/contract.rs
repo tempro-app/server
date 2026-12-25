@@ -39,7 +39,7 @@ async fn every_documented_operation_is_served() {
         );
         served += 1;
     }
-    assert_eq!(served, 26);
+    assert_eq!(served, 27);
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn every_example_follows_its_schema() {
             check(resolve(response), &format!("{method} {path} {status}"));
         }
     }
-    assert_eq!(checked, 38);
+    assert_eq!(checked, 40);
     let error = &CONTRACT["components"]["schemas"]["Error"];
     validate(error, &error["example"], "$").expect("error example");
 }

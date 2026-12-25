@@ -10,8 +10,8 @@ use tempro_api::{BusinessStore, PanelStore, Protection, PublicUrl, RateLimit, Tr
 use tempro_core::{
     CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, Configuration, ConfigurationChange,
     ConfigurationSaved, ConfigurationStore, MemberEmail, MemberStore, Membership, NewMember,
-    OpenedSession, Role, SecretHash, SignIn, SignInStore, StorageError, Team, TeamChange, TenantId,
-    UserId,
+    OpenedSession, Role, SecretHash, SettingsChange, SignIn, SignInStore, StorageError, Team,
+    TeamChange, TenantId, UserId,
 };
 
 use super::browser::{Browser, DEVICE, Panel, SESSION};
@@ -242,6 +242,16 @@ impl<S: ConfigurationStore> ConfigurationStore for Blind<S> {
         _: TenantId,
         _: u64,
         _: ConfigurationChange,
+    ) -> Result<ConfigurationSaved, StorageError> {
+        Err(LOST)
+    }
+
+    async fn change_settings(
+        &self,
+        _: TenantId,
+        _: UserId,
+        _: u64,
+        _: SettingsChange,
     ) -> Result<ConfigurationSaved, StorageError> {
         Err(LOST)
     }

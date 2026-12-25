@@ -24,6 +24,12 @@ use crate::ports::EntryStatus;
 /// jobs are whole seconds, and clocks are corrected now and then.
 pub const REMINDER_TOLERANCE: SignedDuration = SignedDuration::from_mins(1);
 
+/// How much time must be left for a reminder that comes late, because it was
+/// held up or the appointment moved closer: with less it is no use. Half of the
+/// shortest lead, whatever the lead is now: a job keeps the time of the lead it
+/// was stored for, and a longer one must not make it late.
+pub const REMINDER_MIN_NOTICE: SignedDuration = SignedDuration::from_mins(30);
+
 /// How many emails of [`BookingEmail::LIMITED`] one address gets from one
 /// business within [`NEWS_PERIOD`]. Whoever books may give the address of
 /// somebody else, and move the booking, or book and cancel, again and again.
@@ -70,7 +76,7 @@ pub enum EmailSkip {
     /// It moved to a later start, or the business reminds closer to it now.
     /// Another job was stored for the right time.
     TooEarly,
-    /// Too little time is left: [`ReminderLead::min_notice`].
+    /// Too little time is left: less than [`REMINDER_MIN_NOTICE`].
     TooLate,
     /// Another job already reminded of the same start.
     AlreadyReminded,
@@ -167,7 +173,7 @@ impl BookingEmail {
             (Self::Reminder, Some(lead)) if left > lead.duration() + REMINDER_TOLERANCE => {
                 Err(EmailSkip::TooEarly)
             }
-            (Self::Reminder, Some(lead)) if left < lead.min_notice() => Err(EmailSkip::TooLate),
+            (Self::Reminder, _) if left < REMINDER_MIN_NOTICE => Err(EmailSkip::TooLate),
             _ => Ok(()),
         }
     }

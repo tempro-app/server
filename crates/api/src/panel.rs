@@ -1,6 +1,6 @@
 //! The API of the business panel: signing in with a code sent by email, the
-//! session, who may act on which business, managing it ([`configuration`]) and
-//! its members ([`team`]).
+//! session, who may act on which business, managing it ([`configuration`],
+//! [`settings`]) and its members ([`team`]).
 //!
 //! A session travels in a cookie, so every request that changes something is
 //! checked against forgery by other sites first ([`guard`]).
@@ -10,6 +10,7 @@ mod configuration;
 mod cookies;
 mod dto;
 mod guard;
+mod settings;
 mod team;
 
 use std::fmt;
@@ -56,7 +57,8 @@ pub struct PanelApi<S> {
     entropy: Arc<dyn Entropy>,
     protection: Protection,
     public_url: Option<PublicUrl>,
-    /// Whether somebody sends the codes this API leaves in the queue.
+    /// Whether somebody sends the codes this API leaves in the queue, and the
+    /// emails to the customers.
     emails: bool,
     code_reply_time: Duration,
 }
@@ -133,6 +135,7 @@ pub(crate) fn routes<S: PanelStore>(api: PanelApi<S>) -> Router {
             post(sign_out_everywhere::<S>),
         )
         .merge(configuration::routes())
+        .merge(settings::routes())
         .merge(team::routes());
     protected(routes, api)
 }
