@@ -15,6 +15,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::Request;
 use common::support::business::business;
+use common::support::ownership::hands_over;
 use common::support::panel::{line_with, member};
 use common::support::{Store, now, postgres, sqlite};
 use common::{
@@ -23,7 +24,7 @@ use common::{
 };
 use serde_json::{Value, json};
 use tempro_api::{BusinessStore, PanelStore, Protection, RateLimit, TrustedProxies};
-use tempro_core::{CodeToIssue, Role, SignInCode, SignInId};
+use tempro_core::{CodeToIssue, PreviousOwner, Role, SignInCode, SignInId, TenantId};
 use tracing_subscriber::filter::LevelFilter;
 use uuid::Uuid;
 
@@ -194,6 +195,52 @@ async fn manage_members(router: &Router, slug: &str, cookies: &str) -> Vec<Strin
         .to_vec()
 }
 
+/// Offers the ownership to somebody new, with successes and refusals, and takes
+/// it back. Returns what must not be logged.
+async fn transfer<S: Store>(
+    store: &S,
+    tenant: TenantId,
+    router: &Router,
+    slug: &str,
+    cookies: &str,
+) -> Vec<String> {
+    let heir = member(tenant, "the.heir@salon.example", Role::Admin);
+    let id = heir.member.as_uuid();
+    store.add_member(heir).await.expect("heir");
+    let ask = async |method: &str, rest: &str, body: Value| {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!(
+                "/v1/panel/businesses/{slug}/ownership-transfer{rest}"
+            ))
+            .header("origin", ORIGIN)
+            .header("content-type", "application/json")
+            .header("cookie", cookies)
+            .body(Body::from(body.to_string()));
+        send(router, request.expect("request")).await
+    };
+    let offer = json!({ "member_id": id, "previous_owner": "admin" });
+    let odd = json!({ "member_id": id, "previous_owner": "odd.plan" });
+    ask("POST", "", odd).await.ok(422);
+    let made = ask("POST", "", offer.clone()).await.ok(201);
+    assert!(made.to_string().contains("the.heir"));
+    ask("POST", "", offer).await.ok(409);
+    ask("GET", "", json!({})).await.ok(200);
+    let own = format!("/{}", made["transfer"]["id"].as_str().expect("id"));
+    let accept = format!("{own}/accept");
+    ask("POST", &accept, json!({})).await.ok(403);
+    ask("DELETE", &own, json!({})).await.ok(200);
+    // Accepted by the operator, who writes the addresses down.
+    let done = hands_over(
+        tenant,
+        "the.heir@salon.example",
+        PreviousOwner::Admin,
+        now(),
+    );
+    store.hand_over_ownership(done).await.expect("hand over");
+    vec!["the.heir".to_owned(), "odd.plan".to_owned()]
+}
+
 /// Changes the settings, with successes and refusals. Returns what must not be
 /// logged.
 async fn manage_settings(router: &Router, slug: &str, cookies: &str) -> Vec<String> {
@@ -275,6 +322,7 @@ async fn sign_in<S: Store + BusinessStore + PanelStore>(store: S) -> Vec<String>
             secrets.extend(manage(&router, slug, &cookies).await);
             secrets.extend(manage_members(&router, slug, &cookies).await);
             secrets.extend(manage_settings(&router, slug, &cookies).await);
+            secrets.extend(transfer(&store, tenant, &router, slug, &cookies).await);
             let everywhere = post("sign-out/everywhere", &cookies, json!({})).await;
             everywhere.ok(200);
             return secrets;
@@ -314,6 +362,9 @@ async fn logs_hold_no_token_and_no_personal_data() {
     assert_eq!(logs.matches(changes).count(), 3 * servers);
     let changes = "the settings of a business were changed";
     assert_eq!(logs.matches(changes).count(), servers);
+    for change in ["was offered", "was closed"] {
+        assert_eq!(logs.matches(change).count(), servers, "{change}");
+    }
     assert!(logs.contains("sqlx"), "the driver logs are captured");
     // One line for all the refusals of this minute.
     let refusals = logs

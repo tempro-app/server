@@ -428,7 +428,7 @@ async fn a_session_works_when_its_last_use_cannot_be_stored() {
     .expect("trigger");
     let later = now() + panel::hours(2);
     let found = env.store.find_session(panel::session(1), later).await;
-    assert_eq!(found, Ok(Some(panel::email(panel::OWNER))));
+    assert!(found.expect("session").is_some());
 }
 
 /// The days are text here, compared as such: only one spelling is stored.
@@ -462,5 +462,57 @@ async fn a_day_off_is_stored_only_as_a_range_of_dates_with_a_short_reason() {
         .execute(env.store.pool())
         .await;
         assert_eq!(stored.is_ok(), accepted, "{first} {last} {stored:?}");
+    }
+}
+
+/// The same cases as on PostgreSQL.
+#[tokio::test]
+async fn a_transfer_is_stored_only_as_a_whole_offer_or_a_whole_transfer() {
+    let env = sqlite().await;
+    let tenant = fixture(&env.store, 0).await.tenant.as_uuid();
+    let offer = "randomblob(16), randomblob(16), 1, 2";
+    let none = "NULL, NULL, NULL, NULL";
+    let emails = "'a@b.example', 'c@d.example'";
+    for (kind, of_offer, completed, addresses, accepted) in [
+        ("admin", offer, "NULL", "NULL, NULL", true),
+        ("admin", offer, "NULL", "NULL, NULL", false),
+        ("leaves", none, "3", emails, true),
+        ("leaves", none, "3", emails, true),
+        ("stays", none, "3", emails, false),
+        ("admin", none, "NULL", "NULL, NULL", false),
+        ("admin", none, "3", "NULL, NULL", false),
+        ("admin", none, "3", "'a@b.example', NULL", false),
+        ("admin", offer, "3", emails, false),
+    ] {
+        let sql = format!(
+            "INSERT INTO ownership_transfers (tenant_id, id, previous_owner, owner_id, \
+             recipient_id, requested_at, expires_at, completed_at, previous_email, new_email) \
+             VALUES (?1, randomblob(16), '{kind}', {of_offer}, {completed}, {addresses})"
+        );
+        let stored = sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
+            .bind(tenant)
+            .execute(env.store.pool())
+            .await;
+        assert_eq!(stored.is_ok(), accepted, "{sql} {stored:?}");
+    }
+    // Without the offer in the way, these are refused for what they are.
+    let delete = "DELETE FROM ownership_transfers";
+    let deleted = sqlx::query(delete).execute(env.store.pool()).await;
+    deleted.expect(delete);
+    for (of_offer, addresses) in [
+        (offer, emails),
+        ("randomblob(16), NULL, 1, 2", "NULL, NULL"),
+        ("randomblob(4), randomblob(16), 1, 2", "NULL, NULL"),
+    ] {
+        let sql = format!(
+            "INSERT INTO ownership_transfers (tenant_id, id, previous_owner, owner_id, \
+             recipient_id, requested_at, expires_at, previous_email, new_email) \
+             VALUES (?1, randomblob(16), 'admin', {of_offer}, {addresses})"
+        );
+        let stored = sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
+            .bind(tenant)
+            .execute(env.store.pool())
+            .await;
+        assert!(stored.is_err(), "{sql}");
     }
 }

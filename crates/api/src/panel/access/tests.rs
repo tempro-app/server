@@ -18,6 +18,10 @@ use uuid::Uuid;
 
 use super::*;
 use crate::{Protection, RateLimit, TrustedProxies};
+use tempro_core::{
+    AcceptOwnership, ForgetTransfer, HandOverOwnership, MemberEmail, OfferOwnership, OpenTransfer,
+    OwnershipNotice, OwnershipNoticeRequest, OwnershipStore, TransferId,
+};
 
 /// One session, and the memberships of its email.
 #[derive(Clone)]
@@ -32,9 +36,10 @@ impl SignInStore for Store {
         &self,
         session: SecretHash,
         _: Timestamp,
-    ) -> Result<Option<MemberEmail>, StorageError> {
+    ) -> Result<Option<LiveSession>, StorageError> {
         let email = MemberEmail::new("ana@salon.example").expect("email");
-        Ok((session == token().hash()).then_some(email))
+        let created = Timestamp::UNIX_EPOCH;
+        Ok((session == token().hash()).then_some(LiveSession { email, created }))
     }
 
     async fn request_code(&self, _: CodeRequest) -> Result<CodeOutcome, StorageError> {
@@ -78,6 +83,53 @@ impl MemberStore for Store {
         _: u64,
         _: TeamChange,
     ) -> Result<ConfigurationSaved, StorageError> {
+        unreachable!("not in these tests")
+    }
+}
+
+impl OwnershipStore for Store {
+    async fn find_transfer(
+        &self,
+        _: TenantId,
+        _: UserId,
+        _: Timestamp,
+    ) -> Result<Option<OpenTransfer>, StorageError> {
+        unreachable!("not in these tests")
+    }
+
+    async fn offer_ownership(&self, _: OfferOwnership) -> Result<OpenTransfer, StorageError> {
+        unreachable!("not in these tests")
+    }
+
+    async fn close_transfer(
+        &self,
+        _: TenantId,
+        _: UserId,
+        _: TransferId,
+        _: Timestamp,
+    ) -> Result<(), StorageError> {
+        unreachable!("not in these tests")
+    }
+
+    async fn accept_ownership(
+        &self,
+        _: AcceptOwnership,
+    ) -> Result<ConfigurationSaved, StorageError> {
+        unreachable!("not in these tests")
+    }
+
+    async fn hand_over_ownership(&self, _: HandOverOwnership) -> Result<(), StorageError> {
+        unreachable!("not in these tests")
+    }
+
+    async fn ownership_notice(
+        &self,
+        _: OwnershipNoticeRequest,
+    ) -> Result<Option<OwnershipNotice>, StorageError> {
+        unreachable!("not in these tests")
+    }
+
+    async fn forget_transfer(&self, _: ForgetTransfer) -> Result<Option<Timestamp>, StorageError> {
         unreachable!("not in these tests")
     }
 }
@@ -136,9 +188,11 @@ fn membership(slug: &str, role: Role) -> Membership {
 }
 
 async fn needs(acting: Acting, Path((_, what)): Path<(String, String)>) -> Result<(), ApiError> {
+    assert_eq!(acting.signed_in, Timestamp::UNIX_EPOCH);
     match what.as_str() {
         "own" => acting.require_agenda_of(OWN),
         "other" => acting.require_agenda_of(OTHER),
+        "transfer" => acting.require(Permission::OfferOwnership),
         "manage" => acting.require(Permission::ManageBusiness),
         _ => acting.require(Permission::NameAdmins),
     }
@@ -179,13 +233,16 @@ async fn status(router: &Router, slug: &str, what: &str, session: Option<&Sessio
 #[tokio::test]
 async fn each_role_gets_exactly_what_it_may_do() {
     for (role, expected) in [
-        (Role::Owner, [200, 200, 200, 200]),
-        (Role::Admin, [200, 200, 200, 403]),
-        (Role::Professional, [200, 403, 403, 403]),
+        (Role::Owner, [200; 5]),
+        (Role::Admin, [200, 200, 200, 403, 403]),
+        (Role::Professional, [200, 403, 403, 403, 403]),
     ] {
         let store = Store(Arc::new(Mutex::new(vec![membership("salon", role)])));
         let router = router(&store);
-        for (what, expected) in ["own", "other", "manage", "admins"].iter().zip(expected) {
+        for (what, expected) in ["own", "other", "manage", "admins", "transfer"]
+            .iter()
+            .zip(expected)
+        {
             let found = status(&router, "salon", what, Some(&token())).await;
             assert_eq!(found, expected, "{role:?} {what}");
         }

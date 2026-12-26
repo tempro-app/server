@@ -184,6 +184,18 @@ fn a_refused_change_to_the_members_keeps_the_errors_others_share() {
 }
 
 #[test]
+fn a_refused_transfer_keeps_the_error_others_share() {
+    use crate::{Collection, LimitError, OwnershipError};
+    let full = LimitError::Full(Collection::Members);
+    let refused = StorageError::from(OwnershipError::Limit(full));
+    assert_eq!(refused, StorageError::LimitExceeded(full));
+    let refused = StorageError::from(OwnershipError::NoOwner);
+    assert_eq!(refused, StorageError::Ownership(OwnershipError::NoOwner));
+    let message = "transfer of the ownership refused: the business has no owner";
+    assert_eq!(refused.to_string(), message);
+}
+
+#[test]
 fn a_verification_token_is_only_shown_on_purpose() {
     let token = VerificationToken::new("proof-123".to_owned());
     assert_eq!(token.expose(), "proof-123");

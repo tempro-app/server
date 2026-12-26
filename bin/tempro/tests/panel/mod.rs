@@ -54,10 +54,21 @@ impl Database {
 
     /// Runs `tempro owner add` beside the server.
     pub fn add_owner(&self, server: &Server, business: &str, email: &str) -> Output {
+        let args = ["owner", "add", "--business", business, "--email", email];
+        self.command(server, &args)
+    }
+
+    /// Runs `tempro` beside the server, without its mail settings.
+    pub fn command(&self, server: &Server, args: &[&str]) -> Output {
+        self.command_with(server, args, &[])
+    }
+
+    pub fn command_with(&self, server: &Server, args: &[&str], more: &[(&str, &str)]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_tempro"))
             .current_dir(&server.dir)
             .envs(self.settings())
-            .args(["owner", "add", "--business", business, "--email", email])
+            .envs(more.iter().copied())
+            .args(args)
             .output()
             .expect("run tempro")
     }

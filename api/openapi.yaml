@@ -31,11 +31,13 @@ info:
     whose answer was lost is safe too.
 
     They also manage its members, the people who sign in, with the same
-    `version`. Only the owner adds, changes or removes admins. Nobody else
-    becomes the owner, and the owner stays.
+    `version`. Only the owner adds, changes or removes admins. There is always
+    one owner, who may offer the ownership to another member: it changes hands
+    when that member accepts.
 
     **Instants** are RFC 3339 with an offset. Responses use the offset of the
-    business at that moment; requests may use any offset.
+    business at that moment, or UTC where they say so; requests may use any
+    offset.
 
     **Errors** share one shape (`Error`). `code` is stable and meant for
     programs; `message` is meant for developers and may change. Each response
@@ -1691,8 +1693,8 @@ paths:
         the member and add another one.
 
         Only the owner changes admins or makes somebody one. The owner keeps the
-        role of `owner`, which nobody else gets, and only they change their own
-        `staff_id`.
+        role of `owner`, which nobody else gets here: it changes hands with
+        `offerOwnership`. Only the owner changes their own `staff_id`.
       tags: [panel]
       security:
         - panelSession: []
@@ -1755,7 +1757,7 @@ paths:
       description: |
         They lose access with their next request, and stay signed in to their
         other businesses. Only the owner removes admins, and nobody removes the
-        owner.
+        owner, who can leave by transferring the ownership.
       tags: [panel]
       security:
         - panelSession: []
@@ -1792,6 +1794,193 @@ paths:
         "412": { $ref: "#/components/responses/StaleVersion" }
         "415": { $ref: "#/components/responses/NotJson" }
         "428": { $ref: "#/components/responses/VersionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/ownership-transfer:
+    get:
+      operationId: getOwnershipTransfer
+      summary: The open offer of the ownership
+      description: |
+        For the owner who made it and the member it was made to. `transfer` is
+        `null` when there is none, also for any other member: they are not told
+        that there is one. An offer is over after 7 days, or when the member is
+        removed.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: The offer, if there is one for the caller to know of.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipTransfer"
+              example:
+                transfer:
+                  id: 9c4e2a71-5b0d-4f38-a6c2-1e7d8b3f5a60
+                  member_id: 3d1f6c52-8a4b-4f0e-9c37-5b2a7e8d9f10
+                  email: marta@example.com
+                  previous_owner: admin
+                  requested_at: "2030-03-01T09:30:00Z"
+                  expires_at: "2030-03-08T09:30:00Z"
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "404":
+          description: There is no such business for the caller.
+          x-error-codes: [business_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Busy" }
+    post:
+      operationId: offerOwnership
+      summary: Offer the ownership to a member
+      description: |
+        Only the owner, and only within 10 minutes of signing in: otherwise the
+        answer is `recent_sign_in_required`, and the panel signs them in again
+        and repeats the request. Nothing changes until the member accepts. To
+        give the business to somebody new, add them as a member first.
+
+        There is one open offer at most. On a server that sends emails, the
+        member gets an invitation and the owner a notice.
+
+        It takes no `If-Match`: the member is who they are whatever else changes.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OwnershipOfferInput"
+            example:
+              member_id: 3d1f6c52-8a4b-4f0e-9c37-5b2a7e8d9f10
+              previous_owner: admin
+      responses:
+        "201":
+          description: Offered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipTransfer"
+              example:
+                transfer:
+                  id: 9c4e2a71-5b0d-4f38-a6c2-1e7d8b3f5a60
+                  member_id: 3d1f6c52-8a4b-4f0e-9c37-5b2a7e8d9f10
+                  email: marta@example.com
+                  previous_owner: admin
+                  requested_at: "2030-03-01T09:30:00Z"
+                  expires_at: "2030-03-08T09:30:00Z"
+        "400":
+          description: The body is not valid JSON.
+          x-error-codes: [malformed_json]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenTransfer" }
+        "404":
+          description: The business has no such member.
+          x-error-codes: [business_not_found, member_not_found]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: There is an open offer, or the member is the owner.
+          x-error-codes: [transfer_pending, already_owner]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413": { $ref: "#/components/responses/BodyTooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "422":
+          description: A field is missing, unknown or not valid.
+          x-error-codes: [invalid_request]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/ownership-transfer/{id}:
+    delete:
+      operationId: closeOwnershipTransfer
+      summary: Cancel or decline an offer of the ownership
+      description: |
+        The owner cancels it and the member it was made to declines it. Neither
+        has to sign in again. For anybody else it does not exist.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/OwnershipTransferId"
+      responses:
+        "200":
+          description: Closed. `transfer` is `null`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipTransfer"
+              example:
+                transfer: null
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403":
+          description: The request does not come from a page of this server.
+          x-error-codes: [cross_site_request]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404": { $ref: "#/components/responses/NoTransfer" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerErrorOnChange" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /v1/panel/businesses/{slug}/ownership-transfer/{id}/accept:
+    post:
+      operationId: acceptOwnership
+      summary: Accept the ownership
+      description: |
+        Only the member it was offered to, and only within 10 minutes of signing
+        in, as when it was offered. They become the owner at once, and the
+        previous owner becomes an admin or stops being a member. Both stay the
+        professionals they are.
+
+        On a server that sends emails, both get a notice. It takes no body and
+        no `If-Match`: the `id` says which offer is accepted. The version of the
+        configuration does change, as with any change to the members.
+      tags: [panel]
+      security:
+        - panelSession: []
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - $ref: "#/components/parameters/OwnershipTransferId"
+      responses:
+        "200":
+          description: The caller is the owner.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigurationSaved"
+              example:
+                version: 9
+        "401": { $ref: "#/components/responses/NotSignedIn" }
+        "403": { $ref: "#/components/responses/ForbiddenTransfer" }
+        "404": { $ref: "#/components/responses/NoTransfer" }
+        "415": { $ref: "#/components/responses/NotJson" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/ServerErrorOnChange" }
         "503": { $ref: "#/components/responses/Busy" }
@@ -1857,6 +2046,24 @@ components:
     ForbiddenChange:
       description: The role of the caller in this business is not enough, or the request does not come from a page of this server.
       x-error-codes: [forbidden, cross_site_request]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ForbiddenTransfer:
+      description: |
+        The caller is not who has to do it, signed in more than 10 minutes ago,
+        or the request does not come from a page of this server.
+      x-error-codes: [forbidden, recent_sign_in_required, cross_site_request]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NoTransfer:
+      description: |
+        There is no such business for the caller, or no such open offer. One
+        that is over and one between other members look the same as none.
+      x-error-codes: [business_not_found, transfer_not_found]
       content:
         application/json:
           schema:
@@ -1937,6 +2144,12 @@ components:
       required: true
       description: The id of what is changed.
       schema: { type: string, format: uuid }
+    OwnershipTransferId:
+      name: id
+      in: path
+      required: true
+      description: The id of the offer the caller has seen.
+      schema: { type: string, format: uuid }
     BasedOn:
       name: If-Match
       in: header
@@ -1974,9 +2187,11 @@ components:
                 - staff_not_found
                 - day_off_not_found
                 - member_not_found
+                - transfer_not_found
                 - invalid_manage_token
                 - not_signed_in
                 - forbidden
+                - recent_sign_in_required
                 - cross_site_request
                 - verification_failed
                 - malformed_json
@@ -2008,6 +2223,8 @@ components:
                 - already_member
                 - staff_already_linked
                 - owner_required
+                - already_owner
+                - transfer_pending
                 - limit_reached
                 - configuration_changed
                 - version_required
@@ -2621,11 +2838,55 @@ components:
         role:
           type: string
           enum: [owner, admin, professional]
-          description: "`owner` only for the owner, who has to keep it."
+          description: "`owner` only for the owner, who has to keep it here."
         staff_id:
           type: [string, "null"]
           format: uuid
           description: As in `MemberInput`. `null` unlinks the professional.
+    OwnershipTransfer:
+      type: object
+      required: [transfer]
+      properties:
+        transfer:
+          type: [object, "null"]
+          required: [id, member_id, email, previous_owner, requested_at, expires_at]
+          properties:
+            id: { type: string, format: uuid }
+            member_id:
+              type: string
+              format: uuid
+              description: The member it was made to.
+            email:
+              type: string
+              format: email
+              description: Of that member.
+            previous_owner:
+              type: string
+              enum: [admin, leaves]
+              description: What the owner becomes, as in `OwnershipOfferInput`.
+            requested_at:
+              type: string
+              format: date-time
+              description: In UTC.
+            expires_at:
+              type: string
+              format: date-time
+              description: 7 days later, in UTC. From then on it cannot be accepted.
+    OwnershipOfferInput:
+      type: object
+      required: [member_id, previous_owner]
+      additionalProperties: false
+      properties:
+        member_id:
+          type: string
+          format: uuid
+          description: Any other member, whatever their role.
+        previous_owner:
+          type: string
+          enum: [admin, leaves]
+          description: |
+            What happens to the owner when it is accepted: they stay as an
+            `admin`, or the owner `leaves` and is no longer a member.
     ConfigurationSaved:
       type: object
       required: [version]

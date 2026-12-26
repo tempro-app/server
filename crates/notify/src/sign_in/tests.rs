@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use jiff::Timestamp;
 use tempro_core::{
     CodeOutcome, CodeRequest, DeliveryError, DeliveryFuture, EmailAddress, EntropyError,
-    JobErrorCode, Locale, MemberEmail, OpenedSession, SecretHash, SignIn, StorageError,
-    StoredPayload, TenantId,
+    JobErrorCode, LiveSession, Locale, MemberEmail, OpenedSession, SecretHash, SignIn,
+    StorageError, StoredPayload, TenantId,
 };
 use uuid::Uuid;
 
@@ -65,7 +65,7 @@ impl SignInStore for Store {
         &self,
         _: SecretHash,
         _: Timestamp,
-    ) -> Result<Option<MemberEmail>, StorageError> {
+    ) -> Result<Option<LiveSession>, StorageError> {
         unreachable!("the job only issues")
     }
 

@@ -7,7 +7,8 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use tempro_core::{
-    CustomerError, DayOffError, LimitError, StorageError, TeamError, VerificationError,
+    CustomerError, DayOffError, LimitError, OwnershipError, StorageError, TeamError,
+    VerificationError,
 };
 
 use crate::business::dto::DayDto;
@@ -71,6 +72,9 @@ errors! {
         "The professional does not exist or is not available for this.";
     DAY_OFF_NOT_FOUND = NOT_FOUND, "day_off_not_found", "The day off does not exist.";
     MEMBER_NOT_FOUND = NOT_FOUND, "member_not_found", "The business has no such member.";
+    /// One that is over and one between others look the same as none.
+    TRANSFER_NOT_FOUND = NOT_FOUND, "transfer_not_found",
+        "There is no such offer of the ownership any more.";
     /// Missing, malformed, unknown, expired and foreign tokens all look the
     /// same.
     INVALID_MANAGE_TOKEN = UNAUTHORIZED, "invalid_manage_token",
@@ -80,6 +84,9 @@ errors! {
     /// A member of the business whose role is not enough. Somebody who is no
     /// member gets [`ApiError::BUSINESS_NOT_FOUND`].
     FORBIDDEN = FORBIDDEN, "forbidden", "Your role in this business does not allow it.";
+    /// The session is valid for everything else.
+    RECENT_SIGN_IN_REQUIRED = FORBIDDEN, "recent_sign_in_required",
+        "Sign in again with a new code, and repeat this within 10 minutes.";
     CROSS_SITE_REQUEST = FORBIDDEN, "cross_site_request",
         "The request does not come from a page of this server.";
     /// Missing, invalid, expired, spent and foreign proofs all look the same.
@@ -118,7 +125,7 @@ errors! {
         "A reminder is sent 1 to 168 whole hours before the appointment, or never with null.";
     /// An unknown one, or that of owner for somebody else.
     INVALID_ROLE = UNPROCESSABLE_ENTITY, "invalid_role",
-        "The role must be admin or professional. Only the owner has, and keeps, the role of owner.";
+        "The role must be admin or professional. The role of owner only changes hands with a transfer.";
     INVALID_PHONE = UNPROCESSABLE_ENTITY, "invalid_phone",
         "The phone must be international: +, the country code and 8 to 15 digits in total.";
     INVALID_EMAIL = UNPROCESSABLE_ENTITY, "invalid_email", "The email is not a valid address.";
@@ -142,7 +149,10 @@ errors! {
     STAFF_ALREADY_LINKED = CONFLICT, "staff_already_linked",
         "Another member is this professional. Unlink that member first.";
     OWNER_REQUIRED = CONFLICT, "owner_required",
-        "The owner of the business cannot be removed or get another role.";
+        "The owner of the business cannot be removed or get another role. Transfer the ownership first.";
+    ALREADY_OWNER = CONFLICT, "already_owner", "This member is already the owner.";
+    TRANSFER_PENDING = CONFLICT, "transfer_pending",
+        "The ownership is already offered. Cancel that offer first.";
     /// Services, professionals, days off or members.
     LIMIT_REACHED = CONFLICT, "limit_reached",
         "The business has as many of these as it can have.";
@@ -255,6 +265,24 @@ impl From<TeamError> for ApiError {
     }
 }
 
+impl From<OwnershipError> for ApiError {
+    fn from(error: OwnershipError) -> Self {
+        match error {
+            // Since the request was let in, as above.
+            OwnershipError::NotAMember => Self::BUSINESS_NOT_FOUND,
+            OwnershipError::Forbidden => Self::FORBIDDEN,
+            OwnershipError::SignInNotRecent => Self::RECENT_SIGN_IN_REQUIRED,
+            OwnershipError::UnknownMember => Self::MEMBER_NOT_FOUND,
+            OwnershipError::AlreadyOwner => Self::ALREADY_OWNER,
+            OwnershipError::AlreadyOffered => Self::TRANSFER_PENDING,
+            OwnershipError::UnknownTransfer => Self::TRANSFER_NOT_FOUND,
+            // Only whoever runs the server is told this.
+            OwnershipError::NoOwner => Self::internal(&error),
+            OwnershipError::Limit(limit) => limit.into(),
+        }
+    }
+}
+
 impl From<VerificationError> for ApiError {
     fn from(error: VerificationError) -> Self {
         match error {
@@ -280,6 +308,7 @@ impl From<StorageError> for ApiError {
             StorageError::LimitExceeded(limit) => limit.into(),
             StorageError::AlreadyMember => Self::ALREADY_MEMBER,
             StorageError::Team(refused) => refused.into(),
+            StorageError::Ownership(refused) => refused.into(),
             StorageError::Unavailable(_) => {
                 tracing::warn!(%error, "storage temporarily unavailable");
                 Self::TEMPORARILY_UNAVAILABLE
@@ -325,7 +354,8 @@ mod tests {
     use tempro_core::{
         DayOffReason, DisplayName, MAX_ACTIVE_PER_PHONE, MAX_ADVANCE, MAX_DAYS_OFF_AHEAD,
         MAX_DAYS_PER_DAY_OFF, MAX_INTERVALS_PER_DAY, MAX_NOTICE, MAX_PRICE_MINOR,
-        MAX_SERVICE_BUFFER, MAX_SERVICE_DURATION, MAX_SLOT_STEP, MIN_SLOT_STEP, ReminderLead,
+        MAX_SERVICE_BUFFER, MAX_SERVICE_DURATION, MAX_SLOT_STEP, MIN_SLOT_STEP, RECENT_SIGN_IN,
+        ReminderLead,
     };
 
     use super::{ApiError, CODES};
@@ -335,8 +365,13 @@ mod tests {
         let (max, longest) = (MAX_INTERVALS_PER_DAY, MAX_SERVICE_DURATION.as_mins());
         let buffer = MAX_SERVICE_BUFFER.as_mins();
         let steps = (MIN_SLOT_STEP.as_mins(), MAX_SLOT_STEP.as_mins());
+        let recent = RECENT_SIGN_IN.as_mins();
         let leads = (ReminderLead::MIN_HOURS, ReminderLead::MAX_HOURS);
         for (error, limits) in [
+            (
+                ApiError::RECENT_SIGN_IN_REQUIRED,
+                format!("within {recent} minutes"),
+            ),
             (
                 ApiError::INVALID_DISPLAY_NAME,
                 format!("1 to {} characters", DisplayName::MAX_CHARS),

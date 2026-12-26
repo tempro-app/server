@@ -3,9 +3,9 @@
 use jiff::{SignedDuration, Timestamp};
 use tempro_core::{
     CODE_LIMITS, CodeEmail, CodeHash, CodeOutcome, CodeRequest, CodeSlot, CodeToIssue, CodeVerdict,
-    DEVICE_TTL, DisplayName, JobError, Locale, MAX_DEVICES, MemberEmail, Membership, OpenedSession,
-    PendingCode, Role, SESSION_IDLE, SecretHash, SessionTimes, SignIn, Slug, StaffId, StorageError,
-    TenantId, UserId, code_wait, sign_in_job,
+    DEVICE_TTL, DisplayName, JobError, LiveSession, Locale, MAX_DEVICES, MemberEmail, Membership,
+    OpenedSession, PendingCode, Role, SESSION_IDLE, SecretHash, SessionTimes, SignIn, Slug,
+    StaffId, StorageError, TenantId, UserId, code_wait, sign_in_job,
 };
 
 use super::jobs::insert_jobs;
@@ -222,7 +222,7 @@ impl<B: Backend> Engine<B> {
         &self,
         token: SecretHash,
         now: Timestamp,
-    ) -> Result<Option<MemberEmail>, StorageError> {
+    ) -> Result<Option<LiveSession>, StorageError> {
         let mut session = self.backend.begin_panel(false).await?;
         let row = session.session(token.as_bytes()).await;
         let _ = session.rollback().await;
@@ -242,7 +242,10 @@ impl<B: Backend> Engine<B> {
                 tracing::warn!(%error, "the last use of a panel session was not stored");
             }
         }
-        email_of(&row.email).map(Some)
+        Ok(Some(LiveSession {
+            email: email_of(&row.email)?,
+            created: times.created,
+        }))
     }
 
     async fn touch(&self, token: &SecretHash, now: Timestamp) -> Result<(), StorageError> {
@@ -360,7 +363,7 @@ macro_rules! impl_panel_ports {
                 &self,
                 session: tempro_core::SecretHash,
                 now: jiff::Timestamp,
-            ) -> Result<Option<tempro_core::MemberEmail>, tempro_core::StorageError> {
+            ) -> Result<Option<tempro_core::LiveSession>, tempro_core::StorageError> {
                 self.engine.find_session(session, now).await
             }
 

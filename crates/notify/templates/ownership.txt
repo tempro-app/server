@@ -1,0 +1,8 @@
+{{ c.title }}
+{% for line in c.lines %}
+{{ line }}
+{% endfor %}{% if let Some(warning) = c.warning %}
+{{ warning }}
+{% endif %}
+--
+{{ c.reason }}

@@ -43,8 +43,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   `invalid_booking_policy`, `invalid_customer_policy`, `invalid_reminder`.
 - Owners and admins manage the members of the business, under
   `/v1/panel/businesses/{slug}/members`: who signs in, with which role and as
-  which professional. Only the owner adds, changes or removes admins, and the
-  owner stays. It takes effect with the next request of the member.
+  which professional. Only the owner adds, changes or removes admins. It takes
+  effect with the next request of the member.
+- The owner can transfer the business to another member, under
+  `/v1/panel/businesses/{slug}/ownership-transfer`. The offer lasts 7 days; the
+  recipient accepts or declines it, and the owner may cancel it. The previous
+  owner stays as an admin or leaves, as the offer says. Offering and accepting
+  need a sign-in of the last 10 minutes. Both get an email when it is offered and
+  when it is done. New error codes: `transfer_not_found`,
+  `recent_sign_in_required`, `already_owner`, `transfer_pending`.
+- `tempro owner transfer --business <slug> --email <email> [--remove-previous]`
+  names another owner at once, for when the owner lost access.
+- Migrations PostgreSQL 0009 and SQLite 0007: the `ownership_transfers` table.
+  They only add. Reverting them drops the open offers and the notices that were
+  not sent yet; who the owner is stays as it is.
 - Migration PostgreSQL 0008: lets the application remove members and change
   their role and professional. It only grants; SQLite needs none.
 - The public availability, booking and rescheduling respect the days off.
@@ -85,8 +97,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   new setting `TEMPRO_PUBLIC_URL`, the address visitors use.
 - Job queue in the database, run by the `worker` role: work stored in the
   transaction of a booking command is not lost when the server restarts, and
-  is retried with backoff when it fails. Without a mail server there are no
-  jobs, and the worker does not read the database.
+  is retried with backoff when it fails. Without a mail server no emails are
+  stored, and the worker only looks for finished transfers to forget.
 - Migrations PostgreSQL 0004 and SQLite 0003: the `jobs` table. They only add.
   Reverting them deletes the jobs that did not run and the record of the
   failed ones.

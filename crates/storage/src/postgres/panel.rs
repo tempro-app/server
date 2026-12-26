@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::business::known;
 use super::{PgBackend, PgSession};
 use crate::error::db;
+use crate::ownership_session::{DoneRow, OfferRow, OwnershipSession, ownership_queries};
 use crate::panel_session::{
     CodeKey, CodeRow, Ended, MemberRow, PanelSession, SessionRow, panel_queries,
 };
@@ -85,4 +86,8 @@ impl PanelSession for PgSession {
 
 impl TeamSession for PgSession {
     team_queries!();
+}
+
+impl OwnershipSession for PgSession {
+    ownership_queries!(at, secs);
 }
