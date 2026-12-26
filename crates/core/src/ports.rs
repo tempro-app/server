@@ -42,6 +42,7 @@
 mod business;
 mod email;
 mod jobs;
+mod ownership;
 mod panel;
 mod verification;
 
@@ -56,6 +57,7 @@ use crate::configuration::LimitError;
 use crate::days_off::DayRange;
 use crate::ids::{AppointmentId, BlockId, BookingId, IdempotencyKey, StaffId, TenantId, UserId};
 use crate::job::NewJob;
+use crate::ownership::OwnershipError;
 use crate::schedule::WeeklySchedule;
 use crate::team::TeamError;
 use crate::time_range::TimeRange;
@@ -68,9 +70,13 @@ pub use email::{
     EmailRequest, EmailSender,
 };
 pub use jobs::{ClaimRequest, ClaimedJobs, JobQueue, Settlement};
+pub use ownership::{
+    AcceptOwnership, ForgetTransfer, HandOverOwnership, OfferOwnership, OwnershipNotice,
+    OwnershipNoticeRequest, OwnershipStore,
+};
 pub use panel::{
-    CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, MemberStore, OpenedSession, SignIn,
-    SignInStore,
+    CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, LiveSession, MemberStore, OpenedSession,
+    SignIn, SignInStore,
 };
 pub use verification::{
     HumanVerifier, Verification, VerificationError, VerificationFuture, VerificationToken,
@@ -411,6 +417,9 @@ pub enum StorageError {
     /// The change to the members of the business is refused.
     #[error("change to the members refused: {0}")]
     Team(TeamError),
+    /// The ownership of the business does not change hands.
+    #[error("transfer of the ownership refused: {0}")]
+    Ownership(OwnershipError),
     /// The range to block overlaps active appointments; move or cancel them.
     #[error("the range overlaps {} active appointment(s)", .0.len())]
     BlockConflict(Vec<ConflictingAppointment>),
@@ -448,6 +457,16 @@ impl From<TeamError> for StorageError {
             TeamError::AlreadyMember => Self::AlreadyMember,
             TeamError::Limit(limit) => Self::LimitExceeded(limit),
             other => Self::Team(other),
+        }
+    }
+}
+
+/// As above.
+impl From<OwnershipError> for StorageError {
+    fn from(error: OwnershipError) -> Self {
+        match error {
+            OwnershipError::Limit(limit) => Self::LimitExceeded(limit),
+            other => Self::Ownership(other),
         }
     }
 }

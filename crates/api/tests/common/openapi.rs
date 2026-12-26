@@ -90,11 +90,12 @@ pub fn validate(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
             "maxItems" => value.as_array().map(|v| v.len() as u64) <= rule.as_u64(),
             "maxLength" => value.as_str().map(|v| v.chars().count() as u64) <= rule.as_u64(),
             "format" => value.as_str().is_none_or(|v| is_format(rule, v)),
-            "required" => rule
-                .as_array()
-                .expect("required")
-                .iter()
-                .all(|name| value.get(name.as_str().expect("name")).is_some()),
+            // Of objects only: a `null` lacks nothing.
+            "required" => {
+                let mut names = rule.as_array().expect("required").iter();
+                !value.is_object()
+                    || names.all(|name| value.get(name.as_str().expect("name")).is_some())
+            }
             "items" => {
                 for (i, item) in value.as_array().into_iter().flatten().enumerate() {
                     validate(rule, item, &format!("{at}[{i}]"))?;

@@ -133,6 +133,7 @@ impl<S: Store + BusinessStore + PanelStore> Panel<S> {
 
     async fn deliver_to(&self, address: &str, code: &str) {
         let mut jobs = self.store.stored_jobs(self.tenant()).await;
+        jobs.retain(|job| job.kind == "panel.sign_in_code");
         jobs.sort_by_key(|job| job.id);
         let payload: Value =
             serde_json::from_str(&jobs.last().expect("a job").payload).expect("JSON");

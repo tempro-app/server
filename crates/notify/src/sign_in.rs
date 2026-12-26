@@ -23,8 +23,9 @@ use uuid::Builder;
 use crate::handler::{ENTROPY, PAYLOAD, delivery_failure, id_in, storage_failure};
 use crate::smtp::CONTENT;
 
-/// The sender. Not a business: one code opens all those of the member.
-const PRODUCT: &str = "tempro";
+/// The sender of the emails about an account. Not a business: one code opens
+/// all those of the member.
+pub(crate) const PRODUCT: &str = "tempro";
 
 /// Sends the codes.
 pub struct SignInEmails<S> {

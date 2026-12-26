@@ -12,9 +12,9 @@ use std::io;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use tempro_core::{BookingEmailStore, BusinessDirectory, JobQueue, SignInStore};
+use tempro_core::{BookingEmailStore, BusinessDirectory, JobQueue, OwnershipStore, SignInStore};
 use tempro_jobs::{JobRegistry, RegistryError, Worker, WorkerOptions, WorkerSettings};
-use tempro_notify::{BookingEmails, SignInEmails};
+use tempro_notify::{BookingEmails, ForgetTransfers, OwnershipEmails, SignInEmails};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -22,14 +22,16 @@ use crate::mail::Mail;
 use crate::serve::{ShutdownSettings, next_signal};
 use crate::system::{SystemClock, SystemEntropy};
 
-/// The handlers of this version: the emails, when there is a mail server.
-fn handlers<S: BookingEmailStore + BusinessDirectory + SignInStore + Clone + 'static>(
-    store: S,
-    mail: Option<Mail>,
-) -> Result<JobRegistry, RegistryError> {
+/// The handlers of this version: the emails, when there is a mail server, and
+/// always the one that removes the addresses kept for some of them.
+fn handlers<S>(store: S, mail: Option<Mail>) -> Result<JobRegistry, RegistryError>
+where
+    S: BookingEmailStore + BusinessDirectory + OwnershipStore + SignInStore + Clone + 'static,
+{
     let mut registry = JobRegistry::default();
+    let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
+    ForgetTransfers::new(store.clone(), clock.clone(), entropy.clone()).register(&mut registry)?;
     if let Some(Mail { sender, links }) = mail {
-        let (clock, entropy) = (Arc::new(SystemClock), Arc::new(SystemEntropy));
         SignInEmails::new(
             store.clone(),
             sender.clone(),
@@ -37,6 +39,8 @@ fn handlers<S: BookingEmailStore + BusinessDirectory + SignInStore + Clone + 'st
             entropy.clone(),
         )
         .register(&mut registry)?;
+        OwnershipEmails::new(store.clone(), sender.clone(), clock.clone())
+            .register(&mut registry)?;
         BookingEmails::new(store, sender, links, clock, entropy).register(&mut registry)?;
     }
     Ok(registry)
@@ -59,7 +63,13 @@ pub(crate) fn build<Q>(
     shutdown: ShutdownSettings,
 ) -> anyhow::Result<Worker<Q>>
 where
-    Q: JobQueue + BookingEmailStore + BusinessDirectory + SignInStore + Clone + 'static,
+    Q: JobQueue
+        + BookingEmailStore
+        + BusinessDirectory
+        + OwnershipStore
+        + SignInStore
+        + Clone
+        + 'static,
 {
     let settings = WorkerSettings::new(options(shutdown))?;
     let handlers = handlers(queue.clone(), mail)?;
@@ -232,7 +242,7 @@ mod tests {
     async fn the_server_goes_on_without_a_worker() {
         let (server, to_server) = server();
         let (trigger, signals) = mpsc::unbounded_channel();
-        // As the worker does when it has no handlers.
+        // The one of `tempro-jobs` does so when it has no handlers.
         let run = tokio::spawn(run_beside(server, to_server, signals, |_| async {}));
         sleep(Duration::from_millis(100)).await;
         assert!(!run.is_finished());

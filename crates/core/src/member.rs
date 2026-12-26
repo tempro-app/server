@@ -43,11 +43,13 @@ impl MemberEmail {
 pub enum Permission {
     /// See and change the agenda of the professional the member is.
     OwnAgenda,
-    /// Everything about the business but its admins: every agenda, the
-    /// services, the staff, the settings.
+    /// Everything about the business but its admins and its owner: every
+    /// agenda, the services, the staff, the settings.
     ManageBusiness,
     /// Name and remove admins.
     NameAdmins,
+    /// Offer the ownership to somebody else.
+    OfferOwnership,
 }
 
 /// A stored role that this version does not know.
@@ -96,7 +98,10 @@ impl Role {
     pub const fn allows(self, permission: Permission) -> bool {
         match self {
             Self::Owner => true,
-            Self::Admin => !matches!(permission, Permission::NameAdmins),
+            Self::Admin => !matches!(
+                permission,
+                Permission::NameAdmins | Permission::OfferOwnership
+            ),
             Self::Professional => matches!(permission, Permission::OwnAgenda),
         }
     }

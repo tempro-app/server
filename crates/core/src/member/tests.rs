@@ -20,13 +20,14 @@ fn debug_output_never_shows_the_email() {
 /// Every role against every permission.
 #[test]
 fn each_role_has_exactly_these_permissions() {
-    use Permission::{ManageBusiness, NameAdmins, OwnAgenda};
+    use Permission::{ManageBusiness, NameAdmins, OfferOwnership, OwnAgenda};
     for (role, expected) in [
-        (Role::Owner, [true, true, true]),
-        (Role::Admin, [true, true, false]),
-        (Role::Professional, [true, false, false]),
+        (Role::Owner, [true; 4]),
+        (Role::Admin, [true, true, false, false]),
+        (Role::Professional, [true, false, false, false]),
     ] {
-        let allowed = [OwnAgenda, ManageBusiness, NameAdmins].map(|p| role.allows(p));
+        let all = [OwnAgenda, ManageBusiness, NameAdmins, OfferOwnership];
+        let allowed = all.map(|p| role.allows(p));
         assert_eq!(allowed, expected, "{role:?}");
     }
 }

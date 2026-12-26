@@ -23,7 +23,9 @@ use tempro_core::StorageError;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_panel_ports, impl_ports};
+use crate::engine::{
+    DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ownership_port, impl_panel_ports, impl_ports,
+};
 use crate::error::{
     ACQUIRE_TIMEOUT, DEADLOCK_DETECTED, EXCLUSION_VIOLATION, FOREIGN_KEY_VIOLATION,
     SERIALIZATION_FAILURE, backend, committed, db, sqlstate,
@@ -151,6 +153,7 @@ impl PostgresStore {
 
 impl_ports!(PostgresStore);
 impl_panel_ports!(PostgresStore);
+impl_ownership_port!(PostgresStore);
 
 #[derive(Debug, Clone)]
 pub(crate) struct PgBackend {
@@ -226,8 +229,8 @@ impl PgSession {
 }
 
 /// How long the job queue, its handlers, a request for a code, signing out
-/// everywhere, a change from the panel and adding a member wait for one lock. It
-/// ends before the worker gives up on the call (25 s) and drops it: a dropped
+/// everywhere, a change from the panel and those of `tempro owner` wait for one
+/// lock. It ends before the worker gives up on the call (25 s) and drops it: a dropped
 /// call leaves its connection waiting in the server, and there are few for
 /// everybody.
 const LOCK_TIMEOUT: &str = "10s";

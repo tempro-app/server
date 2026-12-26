@@ -30,6 +30,7 @@ pub mod ids;
 pub mod job;
 pub mod manage_token;
 pub mod member;
+pub mod ownership;
 pub mod ports;
 pub mod schedule;
 pub mod settings;
@@ -69,7 +70,7 @@ pub use days_off::{DayOff, DayOffError, DayOffReason, DayRange};
 pub use email_preferences::{EmailPreferences, EmailPreferencesError, ReminderLead};
 pub use ids::{
     AppointmentId, BlockId, BookingId, DayOffId, IdempotencyKey, JobId, ServiceId, SignInId,
-    StaffId, TenantId, UserId,
+    StaffId, TenantId, TransferId, UserId,
 };
 pub use job::{
     ClaimedJob, JobClaim, JobError, JobErrorCode, JobKind, JobPayload, MAX_JOB_NAME_LEN, NewJob,
@@ -77,16 +78,23 @@ pub use job::{
 };
 pub use manage_token::{MANAGE_TOKEN_GRACE, ManageToken, ManageTokenHash, manage_token_expiry};
 pub use member::{MemberEmail, Membership, NewMember, Permission, Role, UnknownRole};
+pub use ownership::{
+    FORGET_TRANSFER, Handover, OpenTransfer, Ownership, OwnershipEmail, OwnershipError,
+    OwnershipOffer, PreviousOwner, TRANSFER_FIELD, TRANSFER_KEPT, TRANSFER_KEPT_MAX, TRANSFER_TTL,
+    TransferParties, forget_job, forget_later, handover_jobs, offer_jobs,
+};
 pub use ports::{
-    AgendaReader, AppointmentView, BlockOutcome, BlockRequest, BlockStore, BookRequest,
-    BookingDirectory, BookingEmailStore, BookingLinks, BookingStore, BusinessConfigStore,
-    BusinessDirectory, Caller, CancelRequest, ClaimRequest, ClaimedJobs, CodeEmail, CodeOutcome,
-    CodeRequest, CodeToIssue, CommandOutcome, ConfigurationStore, ConflictingAppointment,
-    DeliveryError, DeliveryFuture, EmailDecision, EmailMessage, EmailRequest, EmailSender,
-    EntryStatus, HumanVerifier, IDEMPOTENCY_TTL, IdempotencyRequest, JobQueue, LoadedAgenda,
-    MemberStore, OpenedSession, Operation, PayloadHash, RescheduleRequest, Settlement, SignIn,
-    SignInStore, StaffConfig, StaffRegistry, StorageError, StorageHealth, Verification,
-    VerificationError, VerificationFuture, VerificationToken,
+    AcceptOwnership, AgendaReader, AppointmentView, BlockOutcome, BlockRequest, BlockStore,
+    BookRequest, BookingDirectory, BookingEmailStore, BookingLinks, BookingStore,
+    BusinessConfigStore, BusinessDirectory, Caller, CancelRequest, ClaimRequest, ClaimedJobs,
+    CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, CommandOutcome, ConfigurationStore,
+    ConflictingAppointment, DeliveryError, DeliveryFuture, EmailDecision, EmailMessage,
+    EmailRequest, EmailSender, EntryStatus, ForgetTransfer, HandOverOwnership, HumanVerifier,
+    IDEMPOTENCY_TTL, IdempotencyRequest, JobQueue, LiveSession, LoadedAgenda, MemberStore,
+    OfferOwnership, OpenedSession, Operation, OwnershipNotice, OwnershipNoticeRequest,
+    OwnershipStore, PayloadHash, RescheduleRequest, Settlement, SignIn, SignInStore, StaffConfig,
+    StaffRegistry, StorageError, StorageHealth, Verification, VerificationError,
+    VerificationFuture, VerificationToken,
 };
 pub use schedule::{DailyInterval, ScheduleError, WeeklySchedule};
 pub use settings::{
@@ -94,9 +102,9 @@ pub use settings::{
 };
 pub use sign_in::{
     CODE_LIMITS, CODE_TTL, CodeHash, CodeSlot, CodeVerdict, DEVICE_TTL, DeviceToken, MAX_DEVICES,
-    MAX_WRONG_CODES, PendingCode, SESSION_IDLE, SESSION_MAX, SESSION_TOUCH, SIGN_IN_CODE,
-    SIGN_IN_FIELD, SecretHash, SessionTimes, SessionToken, SignInChallenge, SignInCode, code_wait,
-    sign_in_job,
+    MAX_WRONG_CODES, PendingCode, RECENT_SIGN_IN, SESSION_IDLE, SESSION_MAX, SESSION_TOUCH,
+    SIGN_IN_CODE, SIGN_IN_FIELD, SecretHash, SessionTimes, SessionToken, SignInChallenge,
+    SignInCode, code_wait, is_recent_sign_in, sign_in_job,
 };
 pub use system::{Clock, Entropy, EntropyError};
 pub use team::{Team, TeamChange, TeamError, TeamMember};

@@ -28,6 +28,7 @@ mod emails;
 mod isolation;
 mod jobs;
 mod network;
+mod ownership;
 mod panel;
 mod settings;
 mod team;

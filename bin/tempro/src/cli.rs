@@ -61,6 +61,26 @@ pub(crate) enum OwnerAction {
         #[arg(long)]
         email: String,
     },
+    /// Make somebody else the owner of a business, at once and without asking
+    /// anybody: for an owner who lost access. An owner who can sign in offers
+    /// the ownership from the panel instead. Any offer that is open there is
+    /// dropped. Both get an email, which the worker of the server sends, if
+    /// this command has the settings of the mail server (`TEMPRO_SMTP__*`).
+    /// Fails, without changing anything, when the business has no owner or the
+    /// email is that of the owner.
+    Transfer {
+        /// The name of the business in its public address.
+        #[arg(long, value_name = "SLUG")]
+        business: String,
+        /// Where the new owner gets the codes. Somebody who is not a member
+        /// yet becomes one.
+        #[arg(long)]
+        email: String,
+        /// Remove the previous owner from the business. Without this they stay
+        /// as an admin.
+        #[arg(long)]
+        remove_previous: bool,
+    },
 }
 
 #[cfg(test)]
@@ -177,5 +197,32 @@ mod tests {
             assert!(parse(&[&add[..], args].concat()).is_err(), "{args:?}");
         }
         assert!(parse(&["tempro", "owner"]).is_err());
+    }
+
+    #[test]
+    fn owner_transfer_keeps_the_previous_owner_unless_told() {
+        let transfer = ["tempro", "owner", "transfer"];
+        let (business, email) = (["--business", "demo"], ["--email", "ana@mail.example"]);
+        for (more, removes) in [(&[][..], false), (&["--remove-previous"], true)] {
+            let args = [&transfer[..], &business, &email, more].concat();
+            let cli = parse(&args).expect("valid");
+            let Command::Owner {
+                action:
+                    OwnerAction::Transfer {
+                        business,
+                        email,
+                        remove_previous,
+                    },
+            } = cli.command
+            else {
+                panic!("expected owner transfer");
+            };
+            assert_eq!((&*business, &*email), ("demo", "ana@mail.example"));
+            assert_eq!(remove_previous, removes);
+        }
+        for args in [&business[..], &email, &[]] {
+            let args = [&transfer[..], args].concat();
+            assert!(parse(&args).is_err(), "{args:?}");
+        }
     }
 }

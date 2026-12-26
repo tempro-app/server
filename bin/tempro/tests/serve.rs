@@ -121,18 +121,27 @@ fn clients_behind_a_trusted_proxy_have_a_limit_each() {
     }
 }
 
-/// Without a mail server no kind of job has a handler: an idle worker must
-/// cost nothing.
+/// Without a mail server it sends nothing, but it still forgets the addresses
+/// of a transfer. While nothing is due it only reads.
 #[test]
-fn the_worker_role_leaves_the_database_alone_without_handlers() {
+fn without_a_mail_server_the_worker_only_forgets_transfers() {
     let database = [("TEMPRO_DATABASE_URL", "sqlite://data/tempro.db?mode=rwc")];
     let server = Server::start(&database);
     // More than one poll interval.
     std::thread::sleep(Duration::from_secs(3));
     let logs = server.logs();
     let lines = |text: &str| logs.lines().filter(|line| line.contains(text)).count();
-    assert_eq!(lines("the job queue is not polled"), 1, "{logs}");
-    assert_eq!(lines("FROM jobs") + lines("UPDATE jobs"), 0, "{logs}");
+    let started = logs
+        .lines()
+        .find(|line| line.contains("job worker started"));
+    let started = started.expect("a worker");
+    assert!(started.contains("panel.ownership_forget"), "{started}");
+    assert_eq!(started.matches("JobKind").count(), 1, "{started}");
+    assert_eq!(
+        lines("cannot claim jobs") + lines("UPDATE jobs"),
+        0,
+        "{logs}"
+    );
     // The other roles still say so.
     let missing = "role selected but not implemented yet";
     assert_eq!(lines(missing), 2, "{logs}");

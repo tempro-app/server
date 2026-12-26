@@ -89,6 +89,15 @@ pub struct SignIn {
     pub now: Timestamp,
 }
 
+/// A session that works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveSession {
+    /// Whose it is.
+    pub email: MemberEmail,
+    /// When they signed in ([`is_recent_sign_in`](crate::is_recent_sign_in)).
+    pub created: Timestamp,
+}
+
 /// The session that a code opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenedSession {
@@ -139,7 +148,7 @@ pub trait SignInStore: Send + Sync {
         request: SignIn,
     ) -> impl Future<Output = Result<Option<OpenedSession>, StorageError>> + Send;
 
-    /// Who a live session belongs to. Stores its use now and then; failing to do
+    /// A session, if it is live. Stores its use now and then; failing to do
     /// so is logged and does not fail the call.
     ///
     /// # Errors
@@ -148,7 +157,7 @@ pub trait SignInStore: Send + Sync {
         &self,
         session: SecretHash,
         now: Timestamp,
-    ) -> impl Future<Output = Result<Option<MemberEmail>, StorageError>> + Send;
+    ) -> impl Future<Output = Result<Option<LiveSession>, StorageError>> + Send;
 
     /// Ends one session, if it exists.
     ///

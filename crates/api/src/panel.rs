@@ -1,6 +1,6 @@
 //! The API of the business panel: signing in with a code sent by email, the
 //! session, who may act on which business, managing it ([`configuration`],
-//! [`settings`]) and its members ([`team`]).
+//! [`settings`]), its members ([`team`]) and its owner ([`ownership`]).
 //!
 //! A session travels in a cookie, so every request that changes something is
 //! checked against forgery by other sites first ([`guard`]).
@@ -10,6 +10,7 @@ mod configuration;
 mod cookies;
 mod dto;
 mod guard;
+mod ownership;
 mod settings;
 mod team;
 
@@ -24,8 +25,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use tempro_core::{
-    Clock, CodeOutcome, CodeRequest, ConfigurationStore, DeviceToken, Entropy, JobId, MemberEmail,
-    MemberStore, SessionToken, SignIn, SignInChallenge, SignInId, SignInStore,
+    Clock, CodeOutcome, CodeRequest, ConfigurationStore, DeviceToken, Entropy, JobId, LiveSession,
+    MemberEmail, MemberStore, OwnershipStore, SessionToken, SignIn, SignInChallenge, SignInId,
+    SignInStore,
 };
 use tokio::time::{Instant, sleep_until};
 
@@ -44,9 +46,15 @@ use crate::random;
 const CODE_REPLY_TIME: Duration = Duration::from_millis(250);
 
 /// The storage ports the panel needs.
-pub trait PanelStore: SignInStore + MemberStore + ConfigurationStore + Clone + 'static {}
+pub trait PanelStore:
+    SignInStore + MemberStore + OwnershipStore + ConfigurationStore + Clone + 'static
+{
+}
 
-impl<T> PanelStore for T where T: SignInStore + MemberStore + ConfigurationStore + Clone + 'static {}
+impl<T> PanelStore for T where
+    T: SignInStore + MemberStore + OwnershipStore + ConfigurationStore + Clone + 'static
+{
+}
 
 /// The API of the panel over a storage adapter, a clock and a source of
 /// randomness, with its protection against abuse.
@@ -57,8 +65,8 @@ pub struct PanelApi<S> {
     entropy: Arc<dyn Entropy>,
     protection: Protection,
     public_url: Option<PublicUrl>,
-    /// Whether somebody sends the codes this API leaves in the queue, and the
-    /// emails to the customers.
+    /// Whether somebody sends the codes this API leaves in the queue, the emails
+    /// about a transfer and those to the customers.
     emails: bool,
     code_reply_time: Duration,
 }
@@ -136,7 +144,8 @@ pub(crate) fn routes<S: PanelStore>(api: PanelApi<S>) -> Router {
         )
         .merge(configuration::routes())
         .merge(settings::routes())
-        .merge(team::routes());
+        .merge(team::routes())
+        .merge(ownership::routes());
     protected(routes, api)
 }
 
@@ -224,7 +233,7 @@ async fn sign_in<S: PanelStore>(
 
 async fn session<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    SignedIn(email): SignedIn,
+    SignedIn(LiveSession { email, .. }): SignedIn,
 ) -> Result<Json<SessionDto>, ApiError> {
     let memberships = api.store.memberships(email.clone()).await?;
     Ok(Json(SessionDto::new(&email, &memberships)))
@@ -244,7 +253,7 @@ async fn sign_out<S: PanelStore>(
 
 async fn sign_out_everywhere<S: PanelStore>(
     State(api): State<PanelApi<S>>,
-    SignedIn(email): SignedIn,
+    SignedIn(LiveSession { email, .. }): SignedIn,
 ) -> Result<Response, ApiError> {
     api.store
         .sign_out_everywhere(email, api.clock.now())

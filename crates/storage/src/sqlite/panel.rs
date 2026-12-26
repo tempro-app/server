@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::SqliteSession;
 use super::business::known;
 use crate::error::db;
+use crate::ownership_session::{DoneRow, OfferRow, OwnershipSession, ownership_queries};
 use crate::panel_session::{
     CodeKey, CodeRow, Ended, MemberRow, PanelSession, SessionRow, panel_queries,
 };
@@ -55,4 +56,8 @@ impl PanelSession for SqliteSession {
 
 impl TeamSession for SqliteSession {
     team_queries!();
+}
+
+impl OwnershipSession for SqliteSession {
+    ownership_queries!(at, secs);
 }

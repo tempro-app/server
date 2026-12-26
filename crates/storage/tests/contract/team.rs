@@ -378,7 +378,8 @@ pub(super) async fn a_removed_member_keeps_a_session_that_opens_nothing<S: Store
     }
 
     let found = store.find_session(session(1), now()).await;
-    assert_eq!(found, Ok(Some(email(ADMIN))));
+    let found = found.expect("session").map(|live| live.email);
+    assert_eq!(found, Some(email(ADMIN)));
     let left = store.memberships(email(ADMIN)).await.expect("left");
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].tenant, elsewhere);

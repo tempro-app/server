@@ -13,7 +13,8 @@ Short overview of the server.
 > [emails to customers](#emails-to-customers) from it. Members of a business can
 > [sign in to the panel](#signing-in-to-the-panel), whose API manages
 > [the business](#managing-the-business-from-the-panel) and
-> [its members](#managing-the-members). The agenda and the pages of the panel, realtime and the `hub`, `hub-client` and `identity`
+> [its members](#managing-the-members), and whose owner can
+> [transfer it](#transferring-the-ownership). The agenda and the pages of the panel, realtime and the `hub`, `hub-client` and `identity`
 > crates are not implemented yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
@@ -400,9 +401,12 @@ command does, and a restart does not lose it. The `worker` role runs it. There
 is no other service to operate, on SQLite or on PostgreSQL.
 
 **Kinds.** Today the [emails to customers](#emails-to-customers) that each
-business chose and the codes to [sign in](#signing-in-to-the-panel), and only
-with a mail server. Without one the API stores no job, and the worker, without
-handlers, logs it once and never reads the database.
+business chose, the codes to [sign in](#signing-in-to-the-panel) and what the
+[transfer of a business](#transferring-the-ownership) needs. Without a mail
+server the API stores no job, and the worker takes only
+`panel.ownership_forget`, which removes addresses and sends nothing: there may
+have been a mail server before. So the worker always polls. While nothing is due
+that writes nothing.
 
 **Pieces.** `tempro-core` has the values (`NewJob`, `JobKind`, `JobPayload`),
 the retry policy (a pure function) and the port `JobQueue`; `tempro-storage`
@@ -469,9 +473,9 @@ that of the codes to sign in, whose transaction also opens the tables of
 [the panel](#signing-in-to-the-panel). With neither setting no row is visible.
 The application role can update the columns of the progress, not the kind, the
 payload or the tenant.
-These transactions, those that prepare an email and, in the panel, a request for
-a code, signing out everywhere and a change of the configuration or the members,
-wait 10 seconds at most for a lock (`lock_timeout`, local to the transaction), less than the limit of a
+These transactions, those that prepare an email, those of `tempro owner` and, in
+the panel, a request for a code, signing out everywhere and a change of the
+configuration, the members or the owner, wait 10 seconds at most for a lock (`lock_timeout`, local to the transaction), less than the limit of a
 call: a blocked worker lets go of its connection and tries again.
 
 **SQLite.** `BEGIN IMMEDIATE`, after a read that finds something due: an idle
@@ -608,7 +612,8 @@ several. `professional`: only their own agenda, through the optional link to a
 staff row. `admin`: manages the business. `owner`: everything, also naming
 admins. A unique index allows one owner per business. The operator adds that
 one with `tempro owner add`; the others are [managed from the
-panel](#managing-the-members).
+panel](#managing-the-members), where the owner can also [give the business to
+another member](#transferring-the-ownership).
 
 **Codes.** Whoever asks for a code gets a *challenge*, 32 random bytes that only
 that browser has, and the member gets the code. Signing in takes both.
@@ -856,9 +861,9 @@ is told that they were added or removed.
 **Who may change whom.** `Permission::NameAdmins`, which only the owner has, is
 needed when the member is an admin or the owner before the change, or an admin
 after it. An admin therefore manages professionals only, and cannot change their
-own row. The ownership does not move: nobody is given the role `owner`
+own row. The ownership does not move here: nobody is given the role `owner`
 (`422 invalid_role`), and the owner cannot be removed or get another role
-(`409 owner_required`). The owner may be a professional too, and only they say
+(`409 owner_required`). It is [transferred](#transferring-the-ownership). The owner may be a professional too, and only they say
 which one.
 
 **Decided when it is written.** `Team::check` in `tempro-core` is the whole
@@ -884,11 +889,105 @@ for `SELECT`, so it lets nobody write in another business.
 
 **Limitations.**
 
-- An owner who loses their email account cannot be replaced from the panel or
-  with `tempro owner add`.
 - During a deployment, `tempro owner add` of the previous binary neither takes
   the lock nor raises the version.
 - The limit does not apply to `tempro owner add`, which adds only the owner.
+
+### Transferring the ownership
+
+There is always one owner. They offer the ownership to another member, whatever
+their role, and it changes hands when that member accepts. To give the business
+to somebody new, the owner first [adds them as a member](#managing-the-members).
+The rules are in `tempro-core` (`ownership`), behind the port `OwnershipStore`;
+the endpoints are in `tempro-api::panel::ownership`.
+
+| Endpoint | Who | What it does |
+|---|---|---|
+| `GET /ownership-transfer` | Any member | The open offer, for its owner and its recipient; `null` for the others and when there is none |
+| `POST /ownership-transfer` | The owner | Offers it to `member_id`; `previous_owner` says whether the owner stays as an admin (`admin`) or stops being a member (`leaves`) |
+| `DELETE /ownership-transfer/{id}` | Both | The owner cancels the offer, or the recipient declines it |
+| `POST /ownership-transfer/{id}/accept` | The recipient | Makes them the owner |
+
+**The offer.** It lasts 7 days, and a business has one at most
+(`409 transfer_pending`). It counts as none when it expires, when whoever made it
+is not the owner any more or when its recipient is not a member any more; the next
+one takes its place. For the other members the answer is that of an offer that
+does not exist (`404 transfer_not_found`), and `GET` does not tell them that there
+is one.
+
+**The change** is one transaction. The previous owner becomes an admin or is
+removed, and then the recipient becomes the owner, because the index allows one
+owner at every statement. Both keep their professional, if they are still
+members. Sessions stay, but roles are read on every request, so the previous owner
+has the permissions of an admin, or none, from the next one on.
+
+**A recent sign-in.** Offering and accepting need a session that began at most 10
+minutes ago, or up to a minute ahead, by the clock of another server. With an
+older one the answer is `403 recent_sign_in_required`, and the client signs in
+again and repeats the request. So a stolen session that is older cannot give the
+business away nor take it: that takes a code from the email. Cancelling and declining do not need it, because they change nothing else.
+
+**Decided when it is written.** `Ownership` in `tempro-core` is the whole decision.
+It runs in the transaction of the write, under the configuration lock, with the
+members and the offer read there. So of two that accept, cancel or offer at once
+one is refused, a recipient who is removed cannot accept, and an offer does not
+survive a transfer by the operator. There is no `If-Match`: the id of the member,
+whose email never changes, and the id of the offer say what is agreed on. A
+transfer raises `config_version`, so a panel that is open gets
+`412 configuration_changed`, but not the versions of the staff rows.
+
+**Emails.** With an offer, the recipient gets an invitation and the owner a
+notice, in case it was not them. When it is done, the new and the previous owner
+get one each. Like the codes to sign in, they are about the account of a member
+and do not depend on the emails that the business chose. They are in the language
+of the business. They have no link, because the panel has no pages yet.
+
+A job holds the id of the transfer only. The handler reads the offer, and sends
+nothing when it is over. The previous owner may not be a member when their email
+is sent, so a transfer that is done leaves a row in `ownership_transfers` with both
+addresses, written with the jobs. The job `panel.ownership_forget` deletes it 7
+days later, unless one of the two emails is neither sent nor given up, because no
+worker with a mail server ran meanwhile. Then it stores another job for the next
+day, with all its attempts, in the transaction that looked. 30 days after the
+transfer it deletes the row regardless, and an email that was still waiting is
+not sent. Every worker has this job, also without a mail server. A transfer made
+without the settings of one stores no jobs and no such row. An offer holds ids and no address, and its row is deleted
+when it is cancelled, declined, accepted or replaced; one that expires stays until
+then, unseen.
+
+**When the owner lost access**, whoever runs the server gives the business to
+somebody else:
+
+```sh
+tempro owner transfer --business my-salon --email luis@example.com
+```
+
+It happens at once, without an offer or a recent sign-in: whoever can run it can
+write in the database anyway. Somebody who is not a member becomes one, and the
+limit of members counts them after the previous owner has left. The previous owner
+stays as an admin, or is removed with `--remove-previous`, which is what an account
+that somebody else controls needs. An open offer is dropped. Both get the emails
+of a transfer that is done, sent by the worker of the server, when the command
+runs with its mail settings; without them it says that nobody is told.
+
+**Row-level security.** The table is isolated by tenant like any other. The
+application role may insert and delete its rows, not change them. It has no
+foreign keys to `members`, so removing a member always works, also from the
+previous binary during a deployment.
+
+**Limitations.**
+
+- There are no passkeys nor codes of an application yet. Whoever controls the
+  mailbox of the owner can offer the business, and whoever controls the mailbox
+  of the recipient can accept it.
+- An offer that is cancelled while its email is being sent cannot stop it.
+- An owner who offers and cancels again and again sends that many emails to the
+  member. Only the limits per address and the recent sign-in slow it down.
+- An offer that expires sends no email.
+- If the job that deletes the addresses is itself given up, after 12 attempts that
+  fail, they stay until somebody deletes the row.
+- The recovery of a business through the hub, with the identity verified and a
+  wait of 7 days, does not exist yet.
 
 ## Persistence decisions
 

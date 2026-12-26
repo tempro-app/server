@@ -12,6 +12,7 @@ mod commands;
 mod configuration;
 mod emails;
 mod jobs;
+mod ownership;
 mod panel;
 mod ports;
 mod settings;
@@ -26,6 +27,7 @@ use tempro_core::{
 };
 use uuid::Uuid;
 
+pub(crate) use ownership::impl_ownership_port;
 pub(crate) use panel::impl_panel_ports;
 pub(crate) use ports::impl_ports;
 

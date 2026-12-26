@@ -103,6 +103,7 @@ async fn every_tenant_table_enables_and_forces_rls_with_using_and_with_check() {
             "idempotency_keys",
             "jobs",
             "members",
+            "ownership_transfers",
             "services",
             "staff",
             "staff_services",
@@ -151,6 +152,7 @@ async fn the_application_role_has_minimal_grants() {
         // Plus UPDATE of some columns: see the tests of the jobs and the panel.
         ("jobs", "DELETE,INSERT,SELECT"),
         ("members", "DELETE,INSERT,SELECT"),
+        ("ownership_transfers", "DELETE,INSERT,SELECT"),
         ("panel_codes", "DELETE,INSERT,SELECT"),
         ("panel_sessions", "DELETE,INSERT,SELECT"),
         ("panel_devices", "DELETE,INSERT,SELECT"),

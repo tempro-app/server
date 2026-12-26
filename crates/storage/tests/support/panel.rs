@@ -3,9 +3,9 @@
 use jiff::{SignedDuration, Timestamp};
 use sqlx::Row as _;
 use tempro_core::{
-    CodeOutcome, CodeRequest, CodeToIssue, DeviceToken, JobId, MemberEmail, MemberStore, NewMember,
-    Role, SecretHash, SessionToken, SignIn, SignInChallenge, SignInCode, SignInId, SignInStore,
-    StorageError, TenantId, UserId,
+    CodeOutcome, CodeRequest, CodeToIssue, DeviceToken, JobId, LiveSession, MemberEmail,
+    MemberStore, NewMember, Role, SecretHash, SessionToken, SignIn, SignInChallenge, SignInCode,
+    SignInId, SignInStore, StorageError, TenantId, UserId,
 };
 use tempro_storage::{PostgresStore, SqliteStore};
 use uuid::Uuid;
@@ -76,6 +76,12 @@ pub fn answers(n: u8, text: &str, now: Timestamp) -> SignIn {
         old_device: None,
         now,
     }
+}
+
+/// The session of `address`, who signed in at `created`.
+pub fn live(address: &str, created: Timestamp) -> LiveSession {
+    let email = email(address);
+    LiveSession { email, created }
 }
 
 /// Whether the answer opened a session.

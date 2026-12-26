@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use tempro_core::PreviousOwner;
 use tempro_storage::{
     Backend, PostgresStore, SqliteStore, migrate_postgres, revert_postgres, revert_sqlite,
 };
@@ -158,6 +159,40 @@ impl Database {
             Self::Postgres(store) => owner::add(store, business, email).await,
         }?;
         tracing::info!(business, "owner added: they can sign in to the panel");
+        Ok(())
+    }
+
+    /// Makes `email` the owner of a business that has another one (see
+    /// [`owner`]). `emails` says whether this command has the settings of a mail
+    /// server: only then it leaves the notices for the worker of the server.
+    ///
+    /// # Errors
+    /// Says what is wrong with the business or the email.
+    pub(crate) async fn transfer(
+        &self,
+        business: &str,
+        email: &str,
+        previous: PreviousOwner,
+        emails: bool,
+    ) -> anyhow::Result<()> {
+        match self {
+            Self::Sqlite(store) => owner::transfer(store, business, email, previous, emails).await,
+            Self::Postgres(store) => {
+                owner::transfer(store, business, email, previous, emails).await
+            }
+        }?;
+        tracing::info!(business, "the business has a new owner");
+        if emails {
+            tracing::info!(
+                "the worker of the server, if it has a mail server, emails the new owner and the \
+                 previous one"
+            );
+        } else {
+            tracing::warn!(
+                "no mail server (TEMPRO_SMTP__HOST): neither the new owner nor the previous one \
+                 gets an email about it"
+            );
+        }
         Ok(())
     }
 
