@@ -60,6 +60,15 @@ pub(crate) fn build(
     }))
 }
 
+/// Whether this configuration has a mail server, for the commands that leave
+/// emails in the queue for the worker of the server.
+///
+/// # Errors
+/// As [`build`], for incomplete settings.
+pub(crate) fn is_set(config: &Config) -> anyhow::Result<bool> {
+    settings(&config.smtp).map(|settings| settings.is_some())
+}
+
 /// `None` when nothing is set.
 fn settings(smtp: &SmtpConfig) -> anyhow::Result<Option<SmtpSettings>> {
     let texts = [
@@ -138,6 +147,14 @@ mod tests {
         assert_eq!(built(""), Ok(false));
         assert_eq!(built("host = ' '\nfrom = ''\npassword = ''"), Ok(false));
         assert!(build(&config(""), None).expect("valid").is_none());
+    }
+
+    #[test]
+    fn a_command_knows_whether_the_server_sends_emails() {
+        let set = |smtp: &str| is_set(&config(smtp)).ok();
+        assert_eq!(set(""), Some(false));
+        assert_eq!(set(&format!("{HOST}{FROM}")), Some(true));
+        assert_eq!(set(HOST), None);
     }
 
     #[test]

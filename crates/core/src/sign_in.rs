@@ -51,6 +51,13 @@ pub const SESSION_IDLE: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// A session ends this long after signing in, used or not.
 pub const SESSION_MAX: SignedDuration = SignedDuration::from_hours(30 * 24);
 
+/// How long after signing in a session may offer or accept the ownership of a
+/// business.
+pub const RECENT_SIGN_IN: SignedDuration = SignedDuration::from_mins(10);
+
+/// How far apart the clocks of two servers may be.
+const CLOCK_SKEW: SignedDuration = SignedDuration::from_mins(1);
+
 /// How stale the stored last use of a session may be: writing it on every
 /// request would make each of them a write.
 pub const SESSION_TOUCH: SignedDuration = SignedDuration::from_hours(1);
@@ -278,6 +285,18 @@ impl PendingCode {
             CodeVerdict::Wrong
         }
     }
+}
+
+/// Whether a session that began at `created` may do what an older one, perhaps
+/// stolen since, must not: it began with a code from the email of the member at
+/// most [`RECENT_SIGN_IN`] ago. That says nothing about who uses it now.
+///
+/// Another server may have written `created`, so it may be up to a minute after
+/// `now`.
+#[must_use]
+pub fn is_recent_sign_in(created: Timestamp, now: Timestamp) -> bool {
+    let age = now.duration_since(created);
+    -CLOCK_SKEW <= age && age <= RECENT_SIGN_IN
 }
 
 /// When a session began and was last used.

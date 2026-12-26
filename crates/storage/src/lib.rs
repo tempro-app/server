@@ -25,6 +25,7 @@ mod engine;
 mod error;
 mod job_session;
 mod migrations;
+mod ownership_session;
 mod panel_session;
 mod postgres;
 mod session;

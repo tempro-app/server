@@ -51,6 +51,8 @@ id_types! {
     JobId;
     /// A request for a code to sign in to the panel.
     SignInId;
+    /// A transfer of the ownership of a business, offered or done.
+    TransferId;
 }
 
 #[cfg(test)]
@@ -71,6 +73,7 @@ mod tests {
         assert_eq!(IdempotencyKey::new(uuid).as_uuid(), uuid);
         assert_eq!(JobId::new(uuid).as_uuid(), uuid);
         assert_eq!(SignInId::new(uuid).as_uuid(), uuid);
+        assert_eq!(TransferId::new(uuid).as_uuid(), uuid);
     }
 
     #[test]

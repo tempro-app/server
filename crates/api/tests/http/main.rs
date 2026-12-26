@@ -17,6 +17,7 @@ mod days_off;
 mod emails;
 mod failures;
 mod manage;
+mod ownership;
 mod pages;
 mod panel;
 mod qr;
@@ -125,6 +126,16 @@ api_tests! {
     team::a_business_has_a_limited_number_of_members,
     team::a_change_of_role_takes_effect_at_once,
     team::a_removed_member_is_out_at_once_and_stays_in_the_other_business,
+    ownership::the_owner_offers_and_the_member_accepts,
+    ownership::an_owner_who_leaves_is_out_at_once,
+    ownership::each_member_does_only_what_is_theirs,
+    ownership::invalid_offers_are_refused_with_their_reason,
+    ownership::offering_and_accepting_need_a_recent_sign_in,
+    ownership::signing_in_again_is_recent_again,
+    ownership::an_offer_is_over_after_a_week_or_without_its_member,
+    ownership::strangers_and_other_sites_get_no_further_than_elsewhere,
+    ownership::a_server_without_emails_transfers_in_silence,
+    ownership::of_all_who_decide_at_once_one_does,
     settings::the_settings_are_replaced_as_a_whole,
     settings::an_admin_changes_the_settings_and_a_professional_does_not,
     settings::every_setting_has_to_be_there,

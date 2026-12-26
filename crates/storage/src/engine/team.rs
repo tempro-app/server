@@ -28,7 +28,7 @@ fn member_of(row: &MemberRow) -> Result<TeamMember, StorageError> {
     })
 }
 
-fn row_of(tenant: TenantId, member: &TeamMember) -> MemberRow {
+pub(super) fn row_of(tenant: TenantId, member: &TeamMember) -> MemberRow {
     MemberRow {
         tenant: tenant.as_uuid(),
         id: member.id.as_uuid(),

@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::support::business::business;
 use crate::support::panel::{
-    OWNER, answers, asks, asks_from, challenge, device, email, hours, issue, member, opens, sent,
-    session, sign_in, sign_in_with,
+    OWNER, answers, asks, asks_from, challenge, device, email, hours, issue, live, member, opens,
+    sent, session, sign_in, sign_in_with,
 };
 use crate::support::{Store, fixture, mins, now};
 
@@ -49,7 +49,7 @@ pub(crate) async fn a_code_opens_one_session_once<S: Store>(store: S) {
     let right = answers(1, "123456", now() + mins(9));
     assert_eq!(opens(&store, right).await, Ok(true));
     let found = store.find_session(session(1), now() + mins(9)).await;
-    assert_eq!(found, Ok(Some(email(OWNER))));
+    assert_eq!(found, Ok(Some(live(OWNER, now() + mins(9)))));
 
     let again = SignIn {
         session: session(3),
@@ -75,7 +75,7 @@ pub(crate) async fn signing_in_replaces_what_the_browser_had<S: Store>(store: S)
     assert_eq!(opens(&store, replaces).await, Ok(true));
     assert_eq!(store.find_session(session(1), now()).await, Ok(None));
     let found = store.find_session(session(2), now()).await;
-    assert_eq!(found, Ok(Some(email(OWNER))));
+    assert_eq!(found, Ok(Some(live(OWNER, now()))));
     assert_eq!(store.panel_rows().await, [2, 1, 1]);
 }
 

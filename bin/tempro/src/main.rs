@@ -20,6 +20,7 @@ use std::io::Write as _;
 compile_error!("the API and the worker contain panics, which needs panic = \"unwind\"");
 
 use clap::Parser;
+use tempro_core::PreviousOwner;
 
 use crate::cli::{Cli, Command, OwnerAction};
 use crate::config::Config;
@@ -90,6 +91,26 @@ async fn main() -> anyhow::Result<()> {
             let added = db.add_owner(&business, &email).await;
             db.close().await;
             added
+        }
+        Command::Owner {
+            action:
+                OwnerAction::Transfer {
+                    business,
+                    email,
+                    remove_previous,
+                },
+        } => {
+            let previous = if remove_previous {
+                PreviousOwner::Leaves
+            } else {
+                PreviousOwner::Admin
+            };
+            // Before anything changes: they may be incomplete.
+            let emails = mail::is_set(&config)?;
+            let db = database::open(&config, Migrations::Skip).await?;
+            let done = db.transfer(&business, &email, previous, emails).await;
+            db.close().await;
+            done
         }
     }
 }

@@ -26,6 +26,9 @@ mod idempotency;
 mod job_atomicity;
 mod jobs;
 mod lifecycle;
+mod ownership;
+mod ownership_notices;
+mod ownership_races;
 mod panel;
 mod settings;
 mod team;
@@ -198,6 +201,27 @@ contract_tests!(
     team::simultaneous_links_to_one_professional_make_one,
     team::a_full_team_takes_no_more,
     team::a_removed_member_keeps_a_session_that_opens_nothing,
+    ownership::an_offer_changes_nothing_but_is_there_for_both,
+    ownership::accepting_makes_the_recipient_the_only_owner,
+    ownership::the_previous_owner_only_has_the_rights_that_are_left,
+    ownership::a_refused_transfer_writes_nothing,
+    ownership::either_of_the_two_closes_an_offer,
+    ownership::an_offer_that_is_over_makes_room_for_another,
+    ownership::the_recipient_may_change_role_meanwhile,
+    ownership::the_operator_hands_over_at_once,
+    ownership::a_full_business_changes_owner_when_the_previous_one_leaves,
+    ownership::a_handover_that_fails_halfway_changes_nothing,
+    ownership_notices::an_email_about_an_offer_needs_the_offer,
+    ownership_notices::the_notices_of_a_transfer_reach_both_until_it_is_forgotten,
+    ownership_notices::the_addresses_stay_while_a_notice_is_unfinished,
+    ownership_notices::after_a_month_the_addresses_go_whatever_waits,
+    ownership_notices::without_emails_no_address_is_kept,
+    ownership_races::simultaneous_offers_make_one,
+    ownership_races::an_offer_is_accepted_once,
+    ownership_races::accepting_and_closing_at_once_do_one_of_them,
+    ownership_races::accepting_and_removing_the_recipient_at_once_do_one_of_them,
+    ownership_races::the_operator_wins_over_whoever_accepts_at_once,
+    ownership::the_first_owner_is_added_and_not_handed_over,
     settings::the_settings_are_replaced_and_nothing_else,
     settings::only_a_change_of_the_policies_makes_bookings_start_again,
     settings::appointments_stay_whatever_the_new_policies,

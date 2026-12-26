@@ -24,7 +24,9 @@ use sqlx::{Connection, Executor, Row, Sqlite, SqliteConnection, Transaction};
 use tempro_core::StorageError;
 use uuid::Uuid;
 
-use crate::engine::{DEFAULT_BLOCK_ATTEMPTS, Engine, impl_panel_ports, impl_ports};
+use crate::engine::{
+    DEFAULT_BLOCK_ATTEMPTS, Engine, impl_ownership_port, impl_panel_ports, impl_ports,
+};
 use crate::error::{ACQUIRE_TIMEOUT, backend, committed, db};
 use crate::migrations::{RevertError, check_target, revert};
 use crate::session::{
@@ -159,6 +161,7 @@ impl SqliteStore {
 
 impl_ports!(SqliteStore);
 impl_panel_ports!(SqliteStore);
+impl_ownership_port!(SqliteStore);
 
 #[derive(Debug, Clone)]
 pub(crate) struct SqliteBackend {

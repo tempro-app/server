@@ -14,6 +14,7 @@ use crate::business_session::BusinessSession;
 use crate::configuration_session::ConfigurationSession;
 use crate::email_session::EmailSession;
 use crate::job_session::JobSession;
+use crate::ownership_session::OwnershipSession;
 use crate::panel_session::PanelSession;
 use crate::team_session::TeamSession;
 
@@ -195,6 +196,7 @@ pub(crate) trait Backend: Send + Sync {
         + ConfigurationSession
         + EmailSession
         + JobSession
+        + OwnershipSession
         + PanelSession
         + TeamSession;
 

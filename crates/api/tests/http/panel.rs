@@ -8,10 +8,12 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 use tempro_api::{BusinessStore, PanelStore, Protection, PublicUrl, RateLimit, TrustedProxies};
 use tempro_core::{
-    CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, Configuration, ConfigurationChange,
-    ConfigurationSaved, ConfigurationStore, MemberEmail, MemberStore, Membership, NewMember,
-    OpenedSession, Role, SecretHash, SettingsChange, SignIn, SignInStore, StorageError, Team,
-    TeamChange, TenantId, UserId,
+    AcceptOwnership, CodeEmail, CodeOutcome, CodeRequest, CodeToIssue, Configuration,
+    ConfigurationChange, ConfigurationSaved, ConfigurationStore, ForgetTransfer, HandOverOwnership,
+    LiveSession, MemberEmail, MemberStore, Membership, NewMember, OfferOwnership, OpenTransfer,
+    OpenedSession, OwnershipNotice, OwnershipNoticeRequest, OwnershipStore, Role, SecretHash,
+    SettingsChange, SignIn, SignInStore, StorageError, Team, TeamChange, TenantId, TransferId,
+    UserId,
 };
 
 use super::browser::{Browser, DEVICE, Panel, SESSION};
@@ -195,7 +197,7 @@ impl<S: SignInStore> SignInStore for Blind<S> {
         &self,
         _: SecretHash,
         _: Timestamp,
-    ) -> Result<Option<MemberEmail>, StorageError> {
+    ) -> Result<Option<LiveSession>, StorageError> {
         Err(LOST)
     }
 
@@ -228,6 +230,53 @@ impl<S: MemberStore> MemberStore for Blind<S> {
         _: u64,
         _: TeamChange,
     ) -> Result<ConfigurationSaved, StorageError> {
+        Err(LOST)
+    }
+}
+
+impl<S: OwnershipStore> OwnershipStore for Blind<S> {
+    async fn find_transfer(
+        &self,
+        _: TenantId,
+        _: UserId,
+        _: Timestamp,
+    ) -> Result<Option<OpenTransfer>, StorageError> {
+        Err(LOST)
+    }
+
+    async fn offer_ownership(&self, _: OfferOwnership) -> Result<OpenTransfer, StorageError> {
+        Err(LOST)
+    }
+
+    async fn close_transfer(
+        &self,
+        _: TenantId,
+        _: UserId,
+        _: TransferId,
+        _: Timestamp,
+    ) -> Result<(), StorageError> {
+        Err(LOST)
+    }
+
+    async fn accept_ownership(
+        &self,
+        _: AcceptOwnership,
+    ) -> Result<ConfigurationSaved, StorageError> {
+        Err(LOST)
+    }
+
+    async fn hand_over_ownership(&self, _: HandOverOwnership) -> Result<(), StorageError> {
+        Err(LOST)
+    }
+
+    async fn ownership_notice(
+        &self,
+        _: OwnershipNoticeRequest,
+    ) -> Result<Option<OwnershipNotice>, StorageError> {
+        Err(LOST)
+    }
+
+    async fn forget_transfer(&self, _: ForgetTransfer) -> Result<Option<Timestamp>, StorageError> {
         Err(LOST)
     }
 }

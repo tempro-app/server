@@ -230,6 +230,20 @@ fn a_session_ends_after_a_week_idle_or_a_month() {
 }
 
 #[test]
+fn a_sign_in_is_recent_for_ten_minutes() {
+    assert!(is_recent_sign_in(at(0), at(0)));
+    assert!(is_recent_sign_in(at(0), at(600)));
+    assert!(!is_recent_sign_in(at(0), at(601)));
+}
+
+/// Another server, whose clock is a little ahead, may have written it.
+#[test]
+fn a_sign_in_of_the_future_is_recent_for_a_minute_only() {
+    assert!(is_recent_sign_in(at(60), at(0)));
+    assert!(!is_recent_sign_in(at(61), at(0)));
+}
+
+#[test]
 fn the_job_only_names_the_request() {
     let (id, request) = (Uuid::from_u128(1), Uuid::from_u128(2));
     let job = sign_in_job(JobId::new(id), SignInId::new(request), at(0)).expect("job");

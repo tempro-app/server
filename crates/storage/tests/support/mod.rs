@@ -17,6 +17,7 @@
 
 pub mod business;
 pub mod jobs;
+pub mod ownership;
 pub mod panel;
 pub mod proxy;
 pub mod settings;
@@ -35,8 +36,9 @@ use tempro_core::{
     AgendaReader, AppointmentId, BlockStore, BookRequest, BookingDirectory, BookingEmailStore,
     BookingId, BookingPolicy, BookingStore, BufferPolicy, BusinessCalendar, BusinessConfigStore,
     BusinessDirectory, Caller, CancelRequest, ConfigurationStore, DailyInterval, IdempotencyKey,
-    IdempotencyRequest, JobQueue, MemberStore, PayloadHash, RescheduleRequest, ServiceTiming,
-    SignInStore, StaffConfig, StaffId, StaffRegistry, TenantId, TimeRange, UserId, WeeklySchedule,
+    IdempotencyRequest, JobQueue, MemberStore, OwnershipStore, PayloadHash, RescheduleRequest,
+    ServiceTiming, SignInStore, StaffConfig, StaffId, StaffRegistry, TenantId, TimeRange, UserId,
+    WeeklySchedule,
 };
 use tempro_storage::{PostgresStore, SqliteStore, migrate_postgres};
 use uuid::Uuid;
@@ -54,7 +56,9 @@ pub trait Store:
     + BookingEmailStore
     + JobQueue
     + MemberStore
+    + OwnershipStore
     + SignInStore
+    + ownership::TransferProbe
     + panel::PanelProbe
     + Probe
     + jobs::JobProbe
@@ -77,7 +81,9 @@ impl<T> Store for T where
         + BookingEmailStore
         + JobQueue
         + MemberStore
+        + OwnershipStore
         + SignInStore
+        + ownership::TransferProbe
         + panel::PanelProbe
         + Probe
         + jobs::JobProbe

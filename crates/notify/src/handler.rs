@@ -24,7 +24,7 @@ pub(crate) const PAYLOAD: JobErrorCode = JobErrorCode::new("email_payload");
 pub(crate) const STORAGE: JobErrorCode = JobErrorCode::new("email_storage");
 /// The business has no settings.
 pub(crate) const BUSINESS: JobErrorCode = JobErrorCode::new("email_business");
-/// No token could be created.
+/// No token or identifier could be created.
 pub(crate) const ENTROPY: JobErrorCode = JobErrorCode::new("email_entropy");
 
 /// Sends the emails about bookings, one handler for each [`BookingEmail`].
@@ -75,14 +75,7 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
 
     /// 32 bytes that nobody can guess.
     fn random(&self) -> Result<[u8; 32], JobFailure> {
-        let random = self.entropy.random();
-        random.map_err(|_| JobFailure::Retry(ENTROPY))
-    }
-
-    fn fresh_id(&self) -> Result<JobId, JobFailure> {
-        let random = self.random()?;
-        let bytes = core::array::from_fn(|i| random[i]);
-        Ok(JobId::new(Builder::from_random_bytes(bytes).into_uuid()))
+        random(&*self.entropy)
     }
 
     async fn run(&self, email: BookingEmail, job: &ClaimedJob) -> Result<(), JobFailure> {
@@ -99,7 +92,7 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
             email,
             job: job.id,
             now,
-            next: self.fresh_id()?,
+            next: fresh_job_id(&*self.entropy)?,
             token: token.hash(),
         };
         let decision = self.store.prepare_email(request).await;
@@ -128,6 +121,18 @@ impl<S: BookingEmailStore + BusinessDirectory + 'static> BookingEmails<S> {
     }
 }
 
+fn random(entropy: &dyn Entropy) -> Result<[u8; 32], JobFailure> {
+    let random = entropy.random();
+    random.map_err(|_| JobFailure::Retry(ENTROPY))
+}
+
+/// The identifier of the job that takes the place of this one.
+pub(crate) fn fresh_job_id(entropy: &dyn Entropy) -> Result<JobId, JobFailure> {
+    let random = random(entropy)?;
+    let bytes = core::array::from_fn(|i| random[i]);
+    Ok(JobId::new(Builder::from_random_bytes(bytes).into_uuid()))
+}
+
 pub(crate) fn delivery_failure(error: DeliveryError) -> JobFailure {
     match error {
         DeliveryError::Temporary(code) => JobFailure::Retry(code),
@@ -136,7 +141,7 @@ pub(crate) fn delivery_failure(error: DeliveryError) -> JobFailure {
 }
 
 pub(crate) fn storage_failure(error: &StorageError) -> JobFailure {
-    tracing::warn!(%error, "the database failed while an email was prepared");
+    tracing::warn!(%error, "the database failed while a job needed it");
     JobFailure::Retry(STORAGE)
 }
 

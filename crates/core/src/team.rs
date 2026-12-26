@@ -1,8 +1,8 @@
 //! The members of a business, and who may change them.
 //!
 //! Owners and admins manage them from the panel. Only the owner names and
-//! removes admins, and the ownership does not move here: there is one owner,
-//! who stays.
+//! removes admins. There is one owner, and none of these changes makes it
+//! another one: that is a transfer ([`crate::ownership`]).
 
 #[cfg(test)]
 mod tests;
@@ -65,10 +65,10 @@ pub enum TeamError {
     /// The member to change does not exist.
     #[error("unknown member")]
     UnknownMember,
-    /// Nobody becomes the owner.
+    /// Nobody becomes the owner this way.
     #[error("the role of owner cannot be given")]
     RoleNotGiven,
-    /// The owner cannot be removed or get another role.
+    /// The owner cannot be removed or get another role this way.
     #[error("the owner stays the owner")]
     OwnerStays,
     /// The email is a member already.
@@ -168,7 +168,12 @@ impl Team {
         }
     }
 
-    fn find(&self, id: UserId) -> Option<&TeamMember> {
+    /// The owner. A business has none until whoever runs the server adds one.
+    pub(crate) fn owner(&self) -> Option<&TeamMember> {
+        self.members.iter().find(|m| m.role == Role::Owner)
+    }
+
+    pub(crate) fn find(&self, id: UserId) -> Option<&TeamMember> {
         self.members.iter().find(|member| member.id == id)
     }
 

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="{{ c.language.tag() }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ c.title }}</title>
+<style>
+@media (prefers-color-scheme: dark) {
+  .page { background: #14171a !important; color: #eceff1 !important; }
+  .quiet { color: #a3adb5 !important; }
+}
+</style>
+</head>
+<body class="page" style="margin:0;padding:0;background:#fcfcfb;color:#16191d;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td align="center" style="padding:32px 20px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;text-align:left">
+<tr><td class="quiet" style="color:#586069">{{ c.product }}</td></tr>
+<tr><td><h1 style="margin:4px 0 16px;font-size:26px;line-height:1.25">{{ c.title }}</h1></td></tr>
+<tr><td>{% for line in c.lines %}<p style="margin:0 0 12px">{{ line }}</p>
+{% endfor %}{% if let Some(warning) = c.warning %}<p style="margin:0 0 12px;font-weight:600">{{ warning }}</p>
+{% endif %}</td></tr>
+<tr><td class="quiet" style="color:#586069;font-size:13px"><p style="margin:20px 0 0">{{ c.reason }}</p></td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
