@@ -132,6 +132,16 @@ fn dangerous_elements_and_attributes() {
     }
 }
 
+/// RUSTSEC-2026-0756 panics while filtering the CSS of an allowed `style`
+/// attribute. It does not affect this server, which removes the attribute
+/// without parsing it; this test keeps it that way.
+#[test]
+fn deeply_nested_css_in_a_style_attribute_is_removed() {
+    let css = format!("color:{}{}", "(".repeat(2_000), ")".repeat(2_000));
+    let html = rendered(&format!(r#"<div style="{css}">x</div>"#));
+    assert_eq!(html, "<div>x</div>");
+}
+
 #[test]
 fn protocol_relative_and_backslash_urls_are_stripped() {
     for source in [
