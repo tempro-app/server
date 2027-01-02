@@ -29,7 +29,7 @@ Design overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `crates/locale` | working | Languages, calling codes and how prices are written, for the pages and the emails, and dates and times for the emails. The pages format those in the browser. |
 | `bin/tempro` | working | CLI: `serve` (applies migrations on start), `migrate` (and `migrate --down-to`), `schema-version`, `seed-demo`, `owner add`, `owner transfer`, `--version`. The `api` role serves the public booking API and the panel API; the `worker` role runs the job queue, which sends the emails; the `realtime` and `hub` roles are accepted but only serve the probes and `/v1/meta`. |
 | `web/booking` | working | Browser and unit tests of the booking page. Its templates, scripts and styles are in `crates/api`, embedded in the binary without a build step. |
-| `web/panel` | started | Business panel skeleton (Vite + React + TypeScript), to be embedded in the binary. |
+| `web/panel` | started | Business panel (Vite, React, TypeScript, Tailwind), in English and Spanish: signing in and out, and choosing a business. The pages to manage it are planned. They run from Vite for now: they are not embedded in the binary yet, so no release or image serves them. |
 | `api/openapi.yaml` | working | HTTP contract of the endpoints above. |
 
 ## Requirements
@@ -88,7 +88,8 @@ just dev      # database + migrations + demo data, then server and panel
 applies the migrations, inserts the demo business, then runs the server on
 http://localhost:8080 (rebuilt and restarted on every change with
 [cargo-watch](https://github.com/watchexec/cargo-watch); without it, plain
-`cargo run`) and the panel on http://localhost:5173 (Vite, proxies the API).
+`cargo run`) and the panel on http://localhost:5173/panel/ (Vite, proxies the API; to sign
+in it needs [a mail server](#signing-in-to-the-panel)).
 Ctrl+C stops both; the database keeps running until `just down`.
 
 | Recipe | What it does |
@@ -96,6 +97,7 @@ Ctrl+C stops both; the database keeps running until `just down`.
 | `just dev` | Everything above. |
 | `just test` | All Rust tests (PostgreSQL tests included, against the dev database) and the unit tests of the web packages. |
 | `just test-pages` | The booking page in Chromium, against the real server on SQLite. |
+| `just test-panel` | The same for the panel. |
 | `just check` | `cargo fmt --check`, clippy with warnings as errors, `cargo deny` (if installed), lint and typecheck of the web packages. |
 | `just db-reset` | Delete the dev database and start again with fresh demo data. |
 | `just down` | Stop the dev database (data is kept). |
@@ -166,6 +168,11 @@ gate.
 cd web/panel
 pnpm install
 pnpm lint && pnpm typecheck && pnpm test --run
+
+# Its build, in a browser and against the real binary, with the codes of its emails
+cargo build --bin tempro
+pnpm exec playwright install chromium
+pnpm e2e
 ```
 
 ```sh
@@ -227,7 +234,7 @@ can read the email can also move or cancel it.
 **Each business chooses** which of them its customers get, and how many hours
 before the appointment the reminder is sent (1 to 168). They are all off until
 it does, sending none is fine, and turning one off also stops those that wait.
-Owners and admins choose with the panel API, which [has no pages
+Owners and admins choose with the panel API, which [has no pages for it
 yet](docs/ARCHITECTURE.md#changing-the-settings). The demo business has them all
 on, with a reminder 24 hours before. The booking page does not ask for an email
 address when no email can be sent.
@@ -271,7 +278,8 @@ version keeps its settings, so it sends none: use a new database.
 
 The people of a business sign in with a code sent to their email, so it needs the
 mail server of the previous section and `TEMPRO_PUBLIC_URL` with `https://`.
-The panel does not have its pages yet; the API is under `/v1/panel` (see
+The pages are in `web/panel` and run from Vite, for development; the server does
+not serve them yet. The API is under `/v1/panel` (see
 [`api/openapi.yaml`](api/openapi.yaml)). Whoever runs the server adds the first
 owner of each business:
 
@@ -311,6 +319,17 @@ ownership](docs/ARCHITECTURE.md#transferring-the-ownership).
 the cookies work without HTTPS. The demo business has the owner
 `owner@example.com`. Codes are never logged: read them at
 <http://127.0.0.1:8025>.
+
+```sh
+docker compose -f compose.dev.yml --profile mail up -d --wait
+export TEMPRO_PUBLIC_URL=http://localhost:8080
+export TEMPRO_SMTP__HOST=127.0.0.1 TEMPRO_SMTP__PORT=1025 TEMPRO_SMTP__TLS=none
+export TEMPRO_SMTP__FROM=panel@book.example
+just dev      # then open http://localhost:5173/panel/
+```
+
+Vite sends the API to `http://localhost:8080`, or to `PANEL_API` if it is set.
+Without the pages:
 
 ```sh
 panel=http://localhost:8080/v1/panel

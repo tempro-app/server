@@ -66,5 +66,7 @@ lcov.info
 mutants.out*/
 *.profraw
 web/panel/.vite/
+web/panel/test-results/
+web/panel/playwright-report/
 web/booking/test-results/
 web/booking/playwright-report/

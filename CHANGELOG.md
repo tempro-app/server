@@ -30,11 +30,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The first pages of the panel, in `web/panel`: signing in with a code, signing
+  out of this browser or of all, and choosing a business, in English and
+  Spanish. They run from Vite (`just dev`, <http://localhost:5173/panel/>); the
+  server does not serve them yet.
 - Owners and admins manage the business under `/v1/panel/businesses/{slug}`:
   services, professionals with their shifts, opening hours, and days off (the
   holidays of the business and the vacations of a professional). Each change
   says in `If-Match` which version it is based on, so nobody overwrites the
-  change of somebody else. There are no panel pages yet.
+  change of somebody else. There are no pages for it yet.
 - Owners and admins change the settings of the business with
   `PUT /v1/panel/businesses/{slug}/settings`: name, locale, how customers book,
   move and cancel, and which emails they get, each on its own, or none. The
@@ -69,7 +73,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - Signing in to the business panel with a code of six digits sent by email,
   under `/v1/panel`: ask for a code, sign in, see the session, and sign out of
   this browser or of all. Members have a role: owner, admin or professional.
-  There are no panel pages yet. It needs a mail server (`TEMPRO_SMTP__*`) and a
+  It needs a mail server (`TEMPRO_SMTP__*`) and a
   `TEMPRO_PUBLIC_URL` with `https://`; without the first the answer is
   `503 sign_in_unavailable` and everything else works as before.
 - `tempro owner add --business <slug> --email <email>` adds the first owner of a

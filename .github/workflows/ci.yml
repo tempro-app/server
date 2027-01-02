@@ -59,6 +59,38 @@ jobs:
           name: booking-pages-report
           path: web/booking/playwright-report/
 
+  # Lint, types, unit tests and coverage are in the `panel` job.
+  panel-pages:
+    name: panel pages (Chromium)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/panel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/panel/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: web/panel/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the server
+        run: cargo build --locked --bin tempro
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm e2e
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: panel-pages-report
+          path: web/panel/playwright-report/
+
   file-length:
     uses: tempro-app/.github/.github/workflows/file-length.yml@main
 

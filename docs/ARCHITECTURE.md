@@ -14,7 +14,8 @@ Short overview of the server.
 > [sign in to the panel](#signing-in-to-the-panel), whose API manages
 > [the business](#managing-the-business-from-the-panel) and
 > [its members](#managing-the-members), and whose owner can
-> [transfer it](#transferring-the-ownership). The agenda and the pages of the panel, realtime and the `hub`, `hub-client` and `identity`
+> [transfer it](#transferring-the-ownership). The [panel](#the-pages-of-the-panel)
+> has its first pages. The agenda, realtime and the `hub`, `hub-client` and `identity`
 > crates are not implemented yet. See the crate status table in the [README](../README.md).
 
 ## One binary, several roles
@@ -601,8 +602,8 @@ calendars move the event instead of adding another; it has no link.
 ## Signing in to the panel
 
 A member signs in with a code of six digits sent by email; there are no
-passwords. The endpoints are under `/v1/panel` in the `api` role, and the panel
-itself does not use them yet. The rules are in `tempro-core` (`member`,
+passwords. The endpoints are under `/v1/panel` in the `api` role, and
+[the panel](#the-pages-of-the-panel) uses them. The rules are in `tempro-core` (`member`,
 `sign_in`), behind the ports `SignInStore` and `MemberStore`; the email is in
 `tempro-notify`, and the cookies and checks of each request in
 `tempro-api::panel`.
@@ -706,11 +707,66 @@ it keeps rows of anybody locked, and must not wait for a lock meanwhile.
 - A member whose mail server delays the message more than 10 minutes gets a code
   that no longer works.
 
+## The pages of the panel
+
+`web/panel` is a React application built by Vite for the path `/panel/`. It is
+not embedded in the binary yet: it runs from Vite, which passes `/v1` on to the
+server, so that both have one origin as they will have then. It has the screens to
+sign in and out, and the frame of each business at `/panel/{slug}`.
+
+**Policy.** The build works with `script-src 'self'; style-src 'self'` and no
+other origin: nothing inline, no fonts or images from elsewhere. That is why the
+dialog is the one of the browser; the libraries for it write inline styles.
+`vite preview` sends the policy and the browser tests fail if something breaks it.
+
+**Who is signed in.** No script can read the cookies, so the page asks
+`GET /v1/panel/session` when it opens. Only `401 not_signed_in` leads to
+the screens to sign in; any other failure offers to try again, because a server
+that does not answer has not ended the session. The page stores nothing about
+the session.
+
+**Several tabs** share the cookie, so another one may sign out or sign in
+somebody else. The page reads the session again when it becomes visible or comes
+back from the back/forward cache: it shows another person or other businesses,
+says so when the person changed, and goes to the screen for the email when the
+session ended. An outage changes nothing there, and an answer that arrives
+during or after another action is dropped. Before signing out everywhere it reads
+the session once more, and does nothing if it is of somebody else. Between that
+and the request there is still a moment in which it could change; the API has
+no way to say whose session is meant. Signing out only here has no such check:
+it ends the session of this browser, whoever has it, and claims no more.
+
+**Results in doubt.** When the answer of a sign-in is lost or is
+`outcome_unknown`, the page reads the session before saying that it failed, and
+takes only one of the email that was written. The same goes for signing out.
+After signing out everywhere it only claims what the server confirmed, also when
+an earlier try was in doubt. A code asked for in doubt may arrive, but its
+challenge was in the lost answer: the page says that it will not work and that
+another one is needed.
+
+**The attempt to sign in** survives a reload, because phones may reload a page
+that was in the background while its user reads the email. The page keeps the
+email, the challenge and when it expires in `sessionStorage`: only for that tab,
+never in `localStorage`, an address or a log, and never the code. Another code
+replaces it. It is removed when somebody signs in or out, when a session is found
+on load, when the email is changed, and when it expires: at the time the server
+said, but at most 10 minutes later by the clock of the device. A device whose
+clock is more ahead than that stores nothing, and signs in as long as the page is
+not reloaded; the same without storage. What does not have the right shape is
+removed and ignored.
+
+The price is that a script running in the page could read the challenge there.
+It does not sign in without the code of the email, and such a script could read
+as well what is written in the page; the policy above is what keeps it out.
+
+**Addresses.** A business that does not exist and one of somebody else show the
+same message, as in the API.
+
 ## Managing the business from the panel
 
 An owner or an admin changes the settings, the services, the professionals, the
-opening hours and the days off under `/v1/panel/businesses/{slug}`. There are no pages for it
-yet. The rules are in `tempro-core` (`settings`, `configuration`, `days_off`), behind the
+opening hours and the days off under `/v1/panel/businesses/{slug}`. There are no
+pages for it yet. The rules are in `tempro-core` (`settings`, `configuration`, `days_off`), behind the
 port `ConfigurationStore`; the endpoints are in
 `tempro-api::panel::configuration` and `panel::settings`.
 
@@ -940,7 +996,7 @@ transfer raises `config_version`, so a panel that is open gets
 notice, in case it was not them. When it is done, the new and the previous owner
 get one each. Like the codes to sign in, they are about the account of a member
 and do not depend on the emails that the business chose. They are in the language
-of the business. They have no link, because the panel has no pages yet.
+of the business. They have no link, because the panel has no page for it yet.
 
 A job holds the id of the transfer only. The handler reads the offer, and sends
 nothing when it is over. The previous owner may not be a member when their email
@@ -1215,7 +1271,7 @@ closed).
 | `tempro-core` | 100% line coverage (CI fails below), property tests, mutation tests (`cargo-mutants`, CI fails if a mutant survives) |
 | Adapters | Integration tests against real SQLite and PostgreSQL; every response in the API tests is checked against `api/openapi.yaml`; the real binary runs a whole booking on both databases, and again from the links of the emails it sends to a mail server of the test, signs in to the panel with the code of one, and manages the business there |
 | Booking page | Rust tests of the HTML, headers and caching; Vitest for phones, dates and calendar files; Playwright and axe on the real binary (Chromium in CI) |
-| Panel | Vitest + Testing Library, Playwright end-to-end tests planned |
+| Panel | Vitest + Testing Library, with coverage thresholds; Playwright and axe on its build and the real binary, with the codes of the emails it sends (Chromium in CI) |
 | Everything | `rustfmt`, `clippy -D warnings` (pedantic), `cargo-deny`, at most 600 lines per source file (shared `file-length` workflow, settings in `.file-length.json`) |
 
 ## API contract

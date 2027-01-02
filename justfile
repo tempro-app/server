@@ -49,7 +49,7 @@ server:
 server:
     if (Get-Command cargo-watch -ErrorAction SilentlyContinue) { {{ watch }} } else { Write-Output '{{ no_watch }}'; cargo run --locked -- serve }
 
-# Run the panel dev server (http://localhost:5173, proxies the API to :8080).
+# Run the panel dev server (http://localhost:5173/panel/, proxies the API to :8080).
 panel:
     pnpm --dir web/panel dev
 
@@ -89,6 +89,12 @@ test-pages: booking-deps
     cargo build --locked --bin tempro
     pnpm --dir web/booking exec playwright install chromium
     pnpm --dir web/booking e2e
+
+# The panel in Chromium, built and on the real server with its own SQLite and mail server.
+test-panel: panel-deps
+    cargo build --locked --bin tempro
+    pnpm --dir web/panel exec playwright install chromium
+    pnpm --dir web/panel e2e
 
 # Formatting, lints (warnings are errors) and dependency policy, like CI.
 check: panel-deps booking-deps lint deny
