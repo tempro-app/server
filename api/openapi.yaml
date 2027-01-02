@@ -2425,8 +2425,10 @@ components:
         challenge:
           type: string
           description: |
-            A secret of this browser, 64 hexadecimal characters. Keep it in
-            memory until the code is written, and never show or log it.
+            A secret of this browser, 64 hexadecimal characters. A page may
+            keep it in the storage of its tab (`sessionStorage`) until the code
+            is written or expires. Never keep it in lasting storage, show it or
+            log it.
         expires_at: { type: string, format: date-time }
     SignIn:
       type: object

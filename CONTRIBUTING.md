@@ -19,7 +19,8 @@ Pick one (details in the [README Quick start](README.md#quick-start)):
   ```
 
   The booking page is on http://localhost:8080/b/demo and the panel on
-  http://localhost:5173. No `just`? The README lists the plain commands.
+  http://localhost:5173/panel/ ([how to sign
+  in](README.md#signing-in-to-the-panel)). No `just`? The README lists the plain commands.
 
 ## Before you open a pull request
 
@@ -27,10 +28,12 @@ Pick one (details in the [README Quick start](README.md#quick-start)):
 just check    # fmt, clippy -D warnings, cargo deny, lint + typecheck of the web packages
 just test     # every test, PostgreSQL included (uses the dev database)
 just test-pages  # the booking page in Chromium, if you touched it or its API
+just test-panel  # the same for the panel
 ```
 
-The browser tests use ports 4180 and 4181; set `E2E_PORT` to use another one and
-the port after it, for example to run two at once.
+The browser tests use ports 4180 and 4181, and those of the panel 4190 to 4192;
+set `E2E_PORT` to use another one and those after it, for example to run two at
+once.
 
 - Work test-first: a failing test, the change, then the refactor.
 - `tempro-core` keeps 100% line coverage (see the README, "Running tests").
@@ -52,6 +55,11 @@ the port after it, for example to run two at once.
   into `SOURCES` (`crates/api/src/pages/assets.rs`) after those it imports. Keep
   them small (a test enforces 15 KB with gzip) and never put data into the page
   as HTML. `web/booking` lints, type-checks and tests them.
+- The panel (`web/panel`) has to work under a Content-Security-Policy without
+  inline scripts or styles and without other origins: `pnpm preview` and the
+  browser tests send one. Its components in `src/components/ui` follow
+  [shadcn/ui](https://ui.shadcn.com); add only those that are used. Its texts
+  are in `src/text`, in both languages.
 - Documentation and code comments are in English. The booking page speaks
   English and Spanish, so a new text needs both: those of the templates are in
   `crates/api/src/pages/text.rs`, those of the scripts in `crates/api/text`.
@@ -89,7 +97,7 @@ the port after it, for example to run two at once.
 |---|---|
 | `just dev` | Run everything for development. |
 | `just server` / `just panel` | Run only one of them. |
-| `just test-pages` | Test the booking page in a browser. |
+| `just test-pages` / `just test-panel` | Test the booking page or the panel in a browser. |
 | `just seed` | Apply migrations and insert the demo data. |
 | `just db-reset` | Start again from an empty database. |
 | `just down` | Stop the development database. |
