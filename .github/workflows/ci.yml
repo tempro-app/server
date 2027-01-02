@@ -112,8 +112,14 @@ jobs:
         run: cargo llvm-cov report --package tempro-core --summary-only
 
   core-mutants:
-    name: tempro-core mutation tests (no survivors)
+    name: tempro-core mutation tests (no survivors, shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    # Each shard tests a different quarter of the mutants; together they test all.
+    # The cargo-mutants version is pinned below so every shard splits the same list.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - name: Install toolchain from rust-toolchain.toml
@@ -121,15 +127,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-mutants
+          tool: cargo-mutants@27.1.0
       # Fails (exit 2) when a mutant survives and (exit 3) when one times out.
       - name: Run mutation tests
-        run: cargo mutants --package tempro-core --file 'crates/core/src/**/*.rs' --no-shuffle
+        run: cargo mutants --package tempro-core --file 'crates/core/src/**/*.rs' --no-shuffle --shard ${{ matrix.shard }}/4
       - name: Upload the report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: mutants-report
+          name: mutants-report-${{ matrix.shard }}
           path: mutants.out/
 
   postgres-adapter:
